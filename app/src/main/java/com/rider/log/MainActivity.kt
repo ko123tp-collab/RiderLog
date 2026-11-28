@@ -558,6 +558,9 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun moneySetBoss(json: String) = Money.setBoss(this@MainActivity, json)
 
+        @JavascriptInterface
+        fun moneySprint(target: String, minutes: String) = Money.startSprint(this@MainActivity, target.toIntOrNull() ?: 5000, minutes.toIntOrNull() ?: 30)
+
         /** 알림 문구를 직접 붙여 넣어 기록 (알림을 놓쳤을 때) */
         @JavascriptInterface
         fun moneyIngest(text: String): String {

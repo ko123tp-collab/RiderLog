@@ -617,7 +617,12 @@ function applyThemeClass() {
 }
 function setThemeMode(m) { if (A.setTheme) A.setTheme(m); applyThemeClass(); render(); }
 function startShift() { A.startShift(); setTimeout(render, 900); }
-function endShift() { if (confirm('운행을 종료할까요?')) { A.endShift(); setTimeout(render, 700); } }
+function endShift() {
+  let C = null;
+  try { if (A.moneyState) { C = moneyCtx(); st.mc = C; } } catch (e) {}
+  if (C && C.work && C.bossEff > 0 && C.gross < C.bossEff) { st.gate = true; render(); return; }
+  if (confirm('운행을 종료할까요?')) { A.endShift(); setTimeout(render, 700); }
+}
 
 /* ================= 배달 건별 묶기 ================= */
 function buildTrips(data) {
@@ -928,10 +933,10 @@ function gameCard() {
   h += '<div class="chips"><button class="chip" onclick="setTab(\'rpg\')"><div class="k">⚔️ 사냥터</div><div class="v">' + esc(rpgStageText()) + '</div></button>' +
     '<button class="chip" onclick="setTab(\'vault\')"><div class="k">🪙 보상 금고</div><div class="v">' + num(g.vault.pending) + '원</div></button>' +
     '<button class="chip" onclick="setTab(\'vault\')"><div class="k">🎟️ 퇴근권</div><div class="v">' + unused + '장</div></button></div></div>';
-  h += '<div class="card"><div class="row between" style="margin-bottom:2px"><h2 style="margin:0">오늘의 퀘스트</h2><span class="muted" style="font-size:12px">완료 시 +3,000원 · +3,000 XP</span></div>';
+  h += '<div class="card"><div class="row between" style="margin-bottom:2px"><h2 style="margin:0">오늘의 퀘스트</h2><span class="muted" style="font-size:12px">완료 시 +3,000 XP</span></div>';
   for (const q of g.quests) {
     const p = Math.min(1, q.progress / q.target);
-    h += '<div class="quest' + (q.done ? ' done' : '') + '"><div class="qicon">' + (q.done ? '✅' : (QICON[q.kind] || '⭐')) + '</div><div style="flex:1;min-width:0"><div class="row between"><b style="font-size:14px">' + esc(q.title) + '</b><span class="reward">' + (q.done ? '완료' : '+3,000') + '</span></div>' +
+    h += '<div class="quest' + (q.done ? ' done' : '') + '"><div class="qicon">' + (q.done ? '✅' : (QICON[q.kind] || '⭐')) + '</div><div style="flex:1;min-width:0"><div class="row between"><b style="font-size:14px">' + esc(q.title) + '</b><span class="reward">' + (q.done ? '완료' : '+3천 XP') + '</span></div>' +
       '<div class="qbar"><i style="width:' + (p * 100).toFixed(0) + '%"></i></div><div class="muted" style="font-size:11px;margin-top:3px">' + (q.kind === 'INCOME' ? num(Math.min(q.progress, q.target)) + ' / ' + num(q.target) + '원' : Math.min(q.progress, q.target) + ' / ' + q.target) + '</div></div></div>';
   }
   if (!g.quests.length) h += '<div class="empty">퀘스트를 준비하고 있어요</div>';
@@ -991,7 +996,7 @@ function renderVault() {
   let h = '<div class="card game"><div style="position:relative;z-index:1"><div style="font-size:12px;opacity:.7">🪙 보상 금고 · 쓸 수 있는 돈</div><div style="font-size:34px;font-weight:900;letter-spacing:-1px">' + num(g.vault.pending) + '원</div>' +
     '<div style="font-size:12px;opacity:.7;margin-top:4px">지금까지 적립 ' + num(g.vault.total) + '원 · 사용 ' + num(g.vault.paid) + '원</div>' +
     '<div class="row" style="margin-top:14px"><button class="btn pri" onclick="vaultSpend()"' + (g.vault.pending > 0 ? '' : ' disabled') + '>쓰기</button><button class="btn" onclick="vaultReset()"' + (g.vault.pending > 0 ? '' : ' disabled') + '>0원으로 초기화</button></div></div></div>';
-  h += '<div class="muted" style="margin:0 4px 12px">퀘스트 하나를 깰 때마다 3,000원이 쌓여요. 실제로 따로 모아 둔 돈에서 쓸 때 \'쓰기\'로 빼 주세요. 게임 아이템이든 맛있는 거든 죄책감 없이 쓰는 돈이에요.</div>';
+  h += '<div class="muted" style="margin:0 4px 12px">오늘 목표(보스+저축)를 넘겨서 번 돈의 10%가 쌓여요. 목표 이상으로 일한 만큼만 생기는 돈이라 돈 계획이 안 꼬여요. 실제로 쓸 때 \'쓰기\'로 빼 주세요. 죄책감 없이 쓰는 돈이에요.</div>';
   h += '<div class="card"><h2>금고 내역</h2>';
   for (const x of (g.vaultLog || [])) {
     const plus = x.amount > 0;
@@ -1512,7 +1517,7 @@ function moneyCtx(again) {
   const work = !mIsOff(M, tk);
   const boss = work ? Math.ceil((P.T + M.settings.workSpend + P.immediate.fixed) / 1000) * 1000 : 0;
   const goal = work ? boss + P.quest.target : 0;
-  if (A.moneySetBoss) A.moneySetBoss(JSON.stringify({ day: tk, boss, goal, rate: fee.rate }));
+
   // 앱(배민) 화면에 찍히는 금액 기준으로 환산
   const r1000 = x => Math.ceil(x / 1000) * 1000;
   const bossG = work ? r1000(grossFor(boss, fee)) : 0, goalG = work ? r1000(grossFor(goal, fee)) : 0;
@@ -1527,13 +1532,132 @@ function moneyCtx(again) {
     const diff = bossG - parts.reduce((a, x) => a + x[1], 0);
     if (parts.length) parts[0][1] += diff;
   }
+  // 필수선 (약한 날 모드): 고정비 + 생활비만
+  const essG = work ? Math.min(bossG, parts.filter(x => x[0] === '고정비 모으기' || x[0] === '생활비' || x[0] === '오늘 낼 고정비').reduce((a, x) => a + x[1], 0)) : 0;
+  const weakDays = M.settings.weakDays || [];
+  const weak = work && weakDays.indexOf(tk) >= 0;
+  const mon = key(addDays(today, -((today.getDay() + 6) % 7)));
+  const weakUsed = weakDays.filter(k => k >= mon && k !== tk).length;
+  const bossEff = weak ? essG : bossG, goalEff = weak ? essG : goalG;
+  if (A.moneySetBoss) A.moneySetBoss(JSON.stringify({ day: tk, boss, goal, rate: fee.rate, bossG, goalG, essG, weak }));
   let spent = 0;
   for (const t of M.txs) if (t.kind === 'out' && t.target.indexOf('cat:') === 0 && key(workDate(t.ts)) === tk) spent += t.amount;
   return {
     M, P, fee, today, tk, pending, pendingSum, passHeld, bank, free: bank == null ? null : bank - pendingSum - passHeld,
-    sd, netToday: netOf(sd.income, sd.c.DELIVER, fee), boss, goal, bossG, goalG, parts, gross: sd.income, work, spent,
+    sd, netToday: netOf(sd.income, sd.c.DELIVER, fee), boss, goal, bossG, goalG, essG, weak, weakUsed, bossEff, goalEff, parts, gross: sd.income, work, spent,
+    rank: rankState(M, tk), hours: sd.work / H, sprint: M.sprint && M.sprint.day === tk && Date.now() < M.sprint.end ? M.sprint : null,
     ask: M.txs.filter(t => t.status === 'ask')
   };
+}
+const TIERS = [[0, '브론즈', '🥉'], [3, '실버', '🥈'], [7, '골드', '🥇'], [15, '다이아', '💎'], [30, '마스터', '👑']];
+/** 랭크: 보스를 잡으면 +1점, 놓치면 한 단계만 내려감. 약한 날 필수선은 연속 기록만 유지 */
+function rankState(M, tk) {
+  const log = M.bossLog || {}, days = Object.keys(log).sort();
+  const tierOf = p => { let i = 0; TIERS.forEach((t, j) => { if (p >= t[0]) i = j; }); return i; };
+  let pts = 0, streak = 0, best = 0, kills = 0;
+  for (const k of days) {
+    const e = log[k], g = e.gross || 0;
+    if (!(e.g > 0)) continue;
+    if (k === tk && g < e.g) continue; // 오늘은 아직 진행 중
+    if (k > tk) continue;
+    if (g >= e.g) { if (!e.w) { pts++; kills++; } streak++; best = Math.max(best, streak); }
+    else { streak = 0; const t = tierOf(pts); pts = t > 0 ? TIERS[t - 1][0] : 0; }
+  }
+  const t = tierOf(pts);
+  return { pts, streak, best, kills, tier: t, name: TIERS[t][1], icon: TIERS[t][2], toNext: TIERS[t + 1] ? TIERS[t + 1][0] - pts : null, nextName: TIERS[t + 1] ? TIERS[t + 1][1] : null, floor: TIERS[t][0], ceil: TIERS[t + 1] ? TIERS[t + 1][0] : null };
+}
+function weekRaid(C) {
+  const mon = addDays(C.today, -((C.today.getDay() + 6) % 7));
+  let target = 0, earned = 0, leftDays = 0;
+  for (let i = 0; i < 7; i++) {
+    const d = addDays(mon, i), k = key(d);
+    if (k < C.tk) { const e = (C.M.bossLog || {})[k]; if (e && e.g > 0) { target += e.g; earned += e.gross || 0; } }
+    else if (!mIsOff(C.M, k)) { target += C.bossEff; leftDays++; if (k === C.tk) earned += C.gross; }
+  }
+  const left = Math.max(0, target - earned);
+  return { target, earned, leftDays, left, perDay: leftDays ? left / leftDays : 0, mon };
+}
+function paceEta(C, left) {
+  if (left <= 0 || C.hours < 0.25 || C.gross <= 0) return '';
+  const m = Math.round(left / (C.gross / C.hours) * 60);
+  return m >= 60 ? Math.floor(m / 60) + '시간 ' + (m % 60) + '분' : m + '분';
+}
+function toggleWeak() {
+  const C = st.mc, ks = (C.M.settings.weakDays || []).filter(k => k >= key(addDays(C.today, -14)));
+  const i = ks.indexOf(C.tk);
+  if (i >= 0) ks.splice(i, 1);
+  else {
+    if (C.weakUsed >= 2) { alert('약한 날 모드는 한 주에 두 번까지예요. 이번 주는 다 썼어요.'); return false; }
+    ks.push(C.tk);
+  }
+  A.moneySettings(JSON.stringify({ weakDays: ks }));
+  return true;
+}
+function startSprint() {
+  const C = st.mc;
+  const pace = C.hours >= 0.25 && C.gross > 0 ? C.gross / C.hours : 16000;
+  const target = Math.max(5000, Math.round(pace * 0.5 / 1000) * 1000);
+  if (A.moneySprint) A.moneySprint(String(target), '30');
+  st.gate = false;
+  alert('30분 스프린트 시작! ' + num(target) + '원 벌면 성공이에요. 상단 알림에서 남은 시간이 보여요.');
+  render();
+}
+function gateSheet() {
+  let C; try { C = moneyCtx(); st.mc = C; } catch (e) { st.gate = false; return ''; }
+  const hp = C.bossEff - C.gross, eta = paceEta(C, hp);
+  const wd7 = Math.max(1, (C.P.wd[8] || 1) - 1);
+  const canWeak = !C.weak && C.weakUsed < 2 && C.essG < C.bossG;
+  let h = '<div class="msheet" onclick="if(event.target===this){st.gate=false;render()}"><div class="in"><div style="font-size:40px;text-align:center">⚔️</div><b style="font-size:19px;display:block;text-align:center">보스가 아직 살아 있어요</b>' +
+    '<div style="text-align:center;margin:10px 0 4px"><span class="muted">남은 체력</span><div style="font-size:30px;font-weight:900;color:var(--bad)">' + num(hp) + '원</div>' + (eta ? '<div class="muted">지금 페이스면 약 <b>' + eta + '</b></div>' : '') + '</div>' +
+    '<div class="card" style="background:var(--card2);box-shadow:none;margin:12px 0"><div class="muted" style="font-size:13px">지금 퇴근하면 모자란 돈은 앞으로 근무일 목표에 얹혀요.<br>일주일 동안 하루 약 <b style="color:var(--ink)">+' + num(Math.ceil(hp / wd7 / 1000) * 1000) + '원</b>씩 · 연속 처치 ' + C.rank.streak + '일이 끊기고 랭크가 한 단계 내려가요.</div></div>';
+  h += '<button class="big" onclick="startSprint()">⏱ 딱 30분만 더 (스프린트)</button>';
+  if (canWeak) {
+    if (C.gross >= C.essG) h += '<button class="btn" style="width:100%;margin-top:10px;padding:14px;white-space:normal;line-height:1.4" onclick="if(toggleWeak()){st.gate=false;A.endShift();setTimeout(render,700)}">🛡️ 약한 날 모드로 퇴근 (필수선 ' + num(C.essG) + '원 달성 · 연속 기록 유지)</button>';
+    else h += '<button class="btn" style="width:100%;margin-top:10px;padding:14px;white-space:normal;line-height:1.4" onclick="if(toggleWeak()){st.gate=false;render()}">🛡️ 약한 날 모드 켜기 (필수선 ' + num(C.essG) + '원까지 ' + num(C.essG - C.gross) + '원 남음)</button>';
+  }
+  h += '<div class="row" style="margin-top:10px"><button class="btn" style="flex:1" onclick="st.gate=false;render()">계속 달리기</button><button class="btn" style="flex:1;color:var(--bad)" onclick="st.gate=false;A.endShift();setTimeout(render,700)">그래도 퇴근</button></div>' +
+    '<div class="muted" style="font-size:12px;margin-top:10px;text-align:center">약한 날 모드는 한 주에 두 번까지 · 이번 주 ' + C.weakUsed + '번 사용</div></div></div>';
+  return h;
+}
+function bossCard(C) {
+  const B = C.bossEff, G = C.goalEff, g = C.gross;
+  const killed = g >= B, all = g >= G;
+  const ph = killed ? 4 : Math.min(3, Math.floor(g * 3 / Math.max(1, B)) + 1);
+  let h = '<div class="card"><div class="row between"><h2 style="margin:0">⚔️ 오늘의 보스' + (C.weak ? ' <span class="dd soon">약한 날</span>' : '') + '</h2>' +
+    (all && G > B ? '<span class="badge b-hi">🔥 버닝 타임</span>' : killed ? '<span class="badge b-hi">처치!</span>' : '<span class="badge b-na">' + ph + '페이즈 · HP ' + num(B - g) + '원</span>') + '</div>' +
+    '<div class="muted" style="font-size:12px;margin-top:4px">배민 앱에 찍히는 금액 기준</div>';
+  // 페이즈 3칸
+  h += '<div class="row" style="gap:6px;margin-top:12px">';
+  for (let i = 1; i <= 3; i++) {
+    const lo = B * (i - 1) / 3, hi = B * i / 3, f = Math.max(0, Math.min(1, (g - lo) / (hi - lo)));
+    h += '<div style="flex:1"><div class="mbar" style="margin-top:0;height:14px"><i class="' + (f >= 1 ? 'goal' : '') + '" style="width:' + (f * 100).toFixed(0) + '%"></i></div><div class="muted" style="font-size:11px;margin-top:4px;text-align:center">' + (f >= 1 ? '✅ ' : '') + i + '페이즈 · ' + num(Math.round(hi / 1000) * 1000) + '</div></div>';
+  }
+  h += '</div>';
+  h += '<div class="row" style="margin-top:12px;gap:16px"><div><div class="muted" style="font-size:12px">' + (C.weak ? '필수선' : '본전') + '</div><div style="font-size:19px;font-weight:900;white-space:nowrap">' + num(B) + '원</div></div>' + (G > B ? '<div><div class="muted" style="font-size:12px">+ 저축 퀘스트</div><div style="font-size:19px;font-weight:900;color:var(--ok);white-space:nowrap">' + num(G) + '원</div></div>' : '') + '<div style="margin-left:auto;text-align:right"><div class="muted" style="font-size:12px">지금</div><div style="font-size:19px;font-weight:900;color:var(--acc);white-space:nowrap">' + num(g) + '원</div></div></div>';
+  const eta = paceEta(C, (killed ? G : B) - g);
+  h += '<div class="muted" style="font-size:12px;margin-top:6px">' + C.sd.c.DELIVER + '건' + (C.hours >= 0.25 && g > 0 ? ' · 시간당 ' + num(Math.round(g / C.hours / 100) * 100) + '원' : '') + (eta ? ' · ' + (killed ? '저축까지' : '처치까지') + ' 약 ' + eta : '') + '</div>';
+  if (all && G > B) h += '<div class="card" style="background:color-mix(in srgb, var(--acc) 12%, transparent);box-shadow:none;margin:10px 0 0;padding:12px"><b>🔥 추가 수익 +' + num(g - G) + '원</b><div class="muted" style="font-size:12px">보상 금고에 10% +' + num(Math.floor((g - G) / 10 / 100) * 100) + '원 적립 중. 지금부터는 전부 보너스예요!</div></div>';
+  else if (killed) h += '<div class="muted" style="font-size:12px;margin-top:6px;color:var(--ok);font-weight:700">지금 버는 돈은 전부 저축 몫이에요. 저축까지 ' + num(G - g) + '원!</div>';
+  if (C.sprint) h += (g - C.sprint.base >= C.sprint.target ? '<div style="margin-top:8px;font-weight:800;color:var(--ok)">✅ 스프린트 성공! +2,000 XP (' + num(g - C.sprint.base) + '원)</div>' : '<div class="warn" style="margin-top:8px;font-weight:800">⏱ 스프린트 ' + Math.max(1, Math.ceil((C.sprint.end - Date.now()) / 60000)) + '분 남음 · ' + num(Math.max(0, g - C.sprint.base)) + ' / ' + num(C.sprint.target) + '원</div>');
+  h += '<div style="margin-top:10px">' + C.parts.map(x => '<div class="row between" style="padding:3px 0"><span class="muted" style="font-size:13px">' + x[0] + '</span><b style="font-size:13px">' + num(x[1]) + '원</b></div>').join('') + (C.weak ? '<div class="muted" style="font-size:12px">약한 날이라 필수선 ' + num(C.essG) + '원(고정비+생활비)만 깨면 연속 기록이 유지돼요</div>' : '') + '</div>';
+  h += '<div class="row" style="margin-top:12px">' + (!killed ? '<button class="btn" style="flex:1" onclick="startSprint()">⏱ 30분 스프린트</button>' : '') +
+    (C.weak ? '<button class="btn" style="flex:1" onclick="toggleWeak();render()">약한 날 모드 끄기</button>' : (!killed && C.essG < C.bossG ? '<button class="btn" style="flex:1" onclick="if(confirm(\'오늘은 필수선 ' + num(C.essG) + '원만 목표로 할까요? (한 주 2번까지, 이번 주 ' + C.weakUsed + '번 사용)\')){toggleWeak();render()}">🛡️ 약한 날 모드</button>' : '')) + '</div>';
+  h += '<div class="muted" style="font-size:11px;margin-top:8px">실수령 기준 본전 ' + num(C.boss) + '원 · 차감률 ' + (C.fee.rate * 100).toFixed(1) + '%' + (C.fee.learned ? ' (실제 입금 ' + C.fee.learned + '번으로 계산)' : ' (기본값)') + ' + 건당 77원</div></div>';
+  return h;
+}
+function rankCard(C) {
+  const r = C.rank;
+  const p = r.ceil ? (r.pts - r.floor) / (r.ceil - r.floor) * 100 : 100;
+  return '<div class="card"><div class="row between"><h2 style="margin:0">' + r.icon + ' ' + r.name + ' 랭크</h2><span class="reward">🔥 연속 ' + r.streak + '일</span></div>' +
+    '<div class="mbar"><i class="goal" style="width:' + p.toFixed(0) + '%"></i></div>' +
+    '<div class="muted" style="font-size:12px;margin-top:6px">' + (r.nextName ? '보스 ' + r.toNext + '번 더 잡으면 ' + r.nextName + ' 승급' : '최고 랭크예요!') + ' · 지금까지 처치 ' + r.kills + '번 · 최장 연속 ' + r.best + '일<br>놓친 날엔 한 단계만 내려가요. 처치 +5,000 XP · 저축 완료 +3,000 XP · 스프린트 성공 +2,000 XP</div></div>';
+}
+function weekCard(C) {
+  const w = weekRaid(C);
+  const p = Math.min(100, w.earned / Math.max(1, w.target) * 100);
+  const ahead = w.leftDays && w.perDay < C.bossEff;
+  return '<div class="card"><div class="row between"><h2 style="margin:0">🗓️ 주간 레이드</h2><b>' + num(w.earned) + ' / ' + num(w.target) + '원</b></div><div class="mbar"><i class="' + (p >= 100 ? 'goal' : '') + '" style="width:' + p.toFixed(0) + '%"></i></div>' +
+    '<div class="muted" style="font-size:12px;margin-top:6px">' + (w.left <= 0 ? '이번 주 목표 달성! 🎉' : '남은 근무 ' + w.leftDays + '일 · 하루 평균 <b style="color:' + (ahead ? 'var(--ok)' : 'var(--warn)') + '">' + num(Math.ceil(w.perDay / 1000) * 1000) + '원</b>이면 주간 클리어' + (ahead ? ' (앞서는 중)' : ' (밀리는 중)')) + '</div></div>';
 }
 function ddText(o) { return o.i < 0 ? (-o.i) + '일 지남' : o.i === 0 ? '오늘' : 'D-' + o.i; }
 function ddCls(o) { return o.paid ? 'ok' : o.i < 0 ? 'late' : o.i <= 3 ? 'soon' : ''; }
@@ -1589,17 +1713,8 @@ function moneyToday(C) {
   h += '</div></div>';
 
   // 오늘의 보스
-  if (C.work) {
-    const pBoss = Math.min(100, C.gross / Math.max(1, C.goalG) * 100), mark = C.bossG / Math.max(1, C.goalG) * 100;
-    const killed = C.gross >= C.bossG, all = C.gross >= C.goalG;
-    h += '<div class="card"><div class="row between"><h2 style="margin:0">⚔️ 오늘의 보스</h2>' + (all ? '<span class="badge b-hi">저축까지 완료</span>' : killed ? '<span class="badge b-hi">처치!</span>' : '<span class="badge b-na">남은 ' + num(C.bossG - C.gross) + '원</span>') + '</div>' +
-      '<div class="muted" style="font-size:12px;margin-top:4px">배민 앱에 찍히는 금액 기준</div>' +
-      '<div class="row" style="margin-top:8px;gap:16px"><div><div class="muted" style="font-size:12px">본전</div><div style="font-size:22px;font-weight:900">' + num(C.bossG) + '원</div></div><div><div class="muted" style="font-size:12px">+ 저축 퀘스트</div><div style="font-size:22px;font-weight:900;color:var(--ok)">' + num(C.goalG) + '원</div></div></div>' +
-      '<div class="mbar"><i class="' + (killed ? 'goal' : '') + '" style="width:' + pBoss.toFixed(1) + '%"></i><b style="left:' + mark.toFixed(1) + '%"></b></div>' +
-      '<div class="muted" style="font-size:12px;margin-top:6px">지금 ' + num(C.gross) + '원 · ' + C.sd.c.DELIVER + '건</div>' +
-      '<div style="margin-top:10px">' + C.parts.map(x => '<div class="row between" style="font-size:13px;padding:3px 0"><span class="muted" style="font-size:13px">' + x[0] + '</span><b>' + num(x[1]) + '원</b></div>').join('') + '</div>' +
-      '<div class="muted" style="font-size:12px;margin-top:8px">실제로 통장에 들어오는 돈 기준으로는 본전 ' + num(C.boss) + '원이에요. 앱 금액에서 ' + (C.fee.rate * 100).toFixed(1) + '%(3.3%·보험료' + (C.fee.learned ? ', 실제 입금 ' + C.fee.learned + '번으로 계산' : ', 기본값') + ')와 건당 77원을 빼고 계산했어요. 고정비 몫은 금고가 채워질수록 줄어요.</div></div>';
-  } else {
+  if (C.work) h += bossCard(C) + rankCard(C) + weekCard(C);
+  else {
     h += '<div class="card"><h2 style="margin:0 0 6px">🌙 오늘은 휴무</h2><div class="muted">당근페이 휴무 용돈 <b>' + num(M.pots.off) + '원</b>은 마음껏 써도 되는 돈이에요.' + (P.quest.bonus ? ' 이번 주 저축 퀘스트를 다 깨서 보너스 용돈이에요!' : '') + '</div></div>';
   }
 
@@ -2060,10 +2175,13 @@ function moneyHomeCard() {
   let C;
   try { C = moneyCtx(); st.mc = C; } catch (e) { return ''; }
   const next = C.P.occ.find(o => o.kind === 'bill' && !o.paid && o.i >= 0);
-  let h = '<div class="card" onclick="setTab(\'money\')" style="cursor:pointer"><div class="row between"><h2 style="margin:0">' + (C.work ? '⚔️ 오늘의 보스 ' + num(C.bossG) + '원' : '🌙 오늘은 휴무') + '</h2><svg class="i" viewBox="0 0 24 24" style="color:var(--faint)"><path d="m9 6 6 6-6 6"/></svg></div>';
+  const B = C.bossEff, G = C.goalEff, g = C.gross;
+  let h = '<div class="card" onclick="setTab(\'money\')" style="cursor:pointer"><div class="row between"><h2 style="margin:0">' + (C.work ? '⚔️ 오늘의 보스 ' + num(B) + '원' + (C.weak ? ' (약한 날)' : '') : '🌙 오늘은 휴무') + '</h2><span class="reward">' + C.rank.icon + ' ' + C.rank.name + ' · 🔥' + C.rank.streak + '</span></div>';
   if (C.work) {
-    const p = Math.min(100, C.gross / Math.max(1, C.goalG) * 100), mark = C.bossG / Math.max(1, C.goalG) * 100;
-    h += '<div class="mbar"><i class="' + (C.gross >= C.bossG ? 'goal' : '') + '" style="width:' + p.toFixed(1) + '%"></i><b style="left:' + mark.toFixed(1) + '%"></b></div><div class="muted" style="font-size:12px;margin-top:6px">지금 ' + num(C.gross) + '원 · ' + (C.gross >= C.bossG ? '처치! 저축까지 ' + num(Math.max(0, C.goalG - C.gross)) + '원 남음' : '본전까지 ' + num(C.bossG - C.gross) + '원 (배민 앱 기준)') + '</div>';
+    const p = Math.min(100, g / Math.max(1, G) * 100), mark = B / Math.max(1, G) * 100;
+    const ph = g >= B ? 0 : Math.min(3, Math.floor(g * 3 / Math.max(1, B)) + 1);
+    h += '<div class="mbar"><i class="' + (g >= B ? 'goal' : '') + '" style="width:' + p.toFixed(1) + '%"></i><b style="left:' + mark.toFixed(1) + '%"></b></div><div class="muted" style="font-size:12px;margin-top:6px">지금 ' + num(g) + '원 · ' +
+      (g >= G && G > B ? '🔥 버닝 타임! 추가 수익 +' + num(g - G) + '원' : g >= B ? '처치! 저축까지 ' + num(G - g) + '원' : ph + '페이즈 · 처치까지 ' + num(B - g) + '원') + '</div>';
   }
   h += '<div class="grid two" style="margin-top:10px">' + stat('써도 되는 돈', C.free == null ? '-' : won(C.free)) +
     stat(next ? esc(next.name) + ' ' + ddText(next) : '다음 고정비', next ? won(next.amount) : '-', next ? (next.short ? num(next.short) + '원 모자람' : '다 모임') : '') + '</div>';
@@ -2083,7 +2201,7 @@ function render() {
   document.getElementById('setbtn').classList.toggle('on', st.tab === 'settings' || st.tab === 'cams');
   const fn = { home: renderHome, money: renderMoney, rec: renderRec, map: renderMap, dex: renderDexTab, settings: renderSettings, cams: renderCams, vault: renderVault, rpg: renderRpg }[st.tab] || renderHome;
   try {
-    document.getElementById('view').innerHTML = fn();
+    document.getElementById('view').innerHTML = fn() + (st.gate ? gateSheet() : '');
   } catch (e) {
     document.getElementById('view').innerHTML = '<div class="card warn">화면 오류: ' + esc(e.message) + '</div>';
   }
@@ -2091,6 +2209,7 @@ function render() {
 window.refresh = function () {
   if (st.tab === 'rpg') { if (window.RPGAPP && document.getElementById('rpgCv')) RPGAPP.resume(); else render(); return; }
   if (st.tab === 'cams' || st.tab === 'map' || (st.tab === 'rec' && st.trip != null)) return;
+  if (st.gate) return;
   if (st.tab === 'settings' && document.activeElement && document.activeElement.tagName === 'INPUT') return;
   if (st.tab === 'dex' && document.activeElement && document.activeElement.tagName === 'INPUT') return;
   if (st.tab === 'money' && (st.assign != null || st.bill || st.xfer || st.mix || (document.activeElement && document.activeElement.tagName === 'INPUT'))) return;
@@ -2125,7 +2244,8 @@ function mockMoney() {
     settings: { living: 20000, workSpend: 20000, offBase: 30000, offBonus: 50000, offWeekdays: [1], saveSteps: [5000, 10000, 15000, 20000, 30000], streakUp: 5 },
     start: key(addDays(workDate(now), -6)),
     bills: [[1, '월세', 400000, 'month', 5], [2, '쿠팡 멤버십', 8000, 'month', 6], [3, '케어원', 60000, 'month', 20], [4, '관리비', 100000, 'month', 25], [5, '운전자보험', 31000, 'month', 26], [6, '유튜브 프리미엄', 14900, 'month', 26], [7, '고고로', 130900, 'week', 4], [8, '핸드폰 요금', 10000, 'week', 5], [9, '마운자로', 430000, 'month', 1, true]].map(b => ({ id: b[0], name: b[1], amount: b[2], cycle: b[3], day: b[4], date: null, paused: !!b[5] })),
-    paid: [], off: {}, overs: [], loans: [], lastCheck: '',
+    paid: [], off: {}, overs: [], loans: [], lastCheck: '', sprint: {},
+    bossLog: (() => { const o = {}; [[-5, 140000, 152000], [-4, 135000, 160000], [-3, 150000, 151000], [-2, 145000, 120000], [-1, 140000, 141000]].forEach(x => { o[key(addDays(workDate(now), x[0]))] = { g: x[1], G: x[1] + 5000, e: 100000, w: false, gross: x[2] }; }); return o; })(),
     txs: [
       { id: 3, ts: now - 2 * H, kind: 'out', amount: 5900, balance: 33359, party: '씨유서초청동점', target: 'cat:편의점', status: 'auto' },
       { id: 2, ts: now - 5 * H, kind: 'out', amount: 12000, balance: 39259, party: '카카오페이', target: 'cat:기타', status: 'ask' },
@@ -2161,7 +2281,7 @@ function mockMoney() {
     moneyAssign: (id, t) => { const x = M.txs.find(y => y.id === +id); x.target = t; x.status = 'ok'; M.potLog = M.potLog.filter(l => l.tx !== x.id); if (t.indexOf('pot:') === 0) addPot(t.slice(4), x.amount, '새마을금고에서 옮김', x.id); },
     moneySavePlan: (tx, j) => { if (M.planned.indexOf(+tx) < 0) { M.planned.push(+tx); M.plans.push({ tx: +tx, moves: JSON.parse(j) }); } },
     moneyMoveDone: (tx, i) => { const p = M.plans.find(x => x.tx === +tx); const m = p.moves[+i]; m.done = 2; addPot(m.pot, m.amount, '직접 옮김 체크'); },
-    moneySetBoss: () => {}, moneyIngest: () => 'fail'
+    moneySetBoss: () => {}, moneyIngest: () => 'fail', moneySprint: (t, m) => { M.sprint = { day: key(workDate(Date.now())), start: Date.now(), end: Date.now() + m * 60000, base: 53000, target: +t }; }
   };
 }
 function makeMock() {

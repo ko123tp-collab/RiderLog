@@ -97,7 +97,7 @@ object Game {
         val d = db(ctx)
         val fares = scalarLong(d, "SELECT SUM(amount) FROM events WHERE type='DELIVER' AND amount IS NOT NULL")
         val quests = scalarLong(d, "SELECT COUNT(*) FROM quests WHERE done_ts IS NOT NULL")
-        val checks = try { Money.checkXp(ctx) } catch (e: Exception) { 0L }
+        val checks = try { Money.checkXp(ctx) + Money.bossXp(ctx) } catch (e: Exception) { 0L }
         return fares + quests * QUEST_XP + Atlas.bonusXp(ctx) + checks
     }
 
@@ -292,10 +292,7 @@ object Game {
             cv.put("progress", p)
             if (p >= r.target) {
                 cv.put("done_ts", now)
-                val v = ContentValues()
-                v.put("ts", now); v.put("amount", QUEST_REWARD); v.put("note", r.title)
-                d.insert("vault", null, v)
-                msgs.add("퀘스트 완료! 보상 금고에 3천원이 적립됐어요.")
+                msgs.add("퀘스트 완료! 경험치 3천을 얻었어요.")
             }
             d.update("quests", cv, "day=? AND idx=?", arrayOf(day, r.idx.toString()))
         }

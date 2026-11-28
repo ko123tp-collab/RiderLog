@@ -533,40 +533,213 @@ object Money {
         }
     }
 
-    // ---------------- 오늘의 보스 (운행 중 음성) ----------------
+    // ---------------- 오늘의 보스 레이드 ----------------
+    // 목표 금액은 화면(index.html)이 계산해서 넘겨 줌 (배민 앱 금액 기준 bossG/goalG/essG).
+    // 여기서는 오늘 번 돈과 비교해서 페이즈 음성·상단 알림·경험치·보상 금고를 처리한다.
 
     fun setBoss(ctx: Context, json: String) {
-        prefs(ctx).edit().putString("boss", json).apply()
+        val p = prefs(ctx)
+        p.edit().putString("boss", json).apply()
+        try {
+            val j = JSONObject(json)
+            val day = j.optString("day")
+            val log = try { JSONObject(p.getString("bossLog", "{}")) } catch (e: Exception) { JSONObject() }
+            if (day.isNotEmpty() && j.optInt("bossG") <= 0 && log.has(day)) {
+                log.remove(day) // 휴무로 바꾼 날은 기록에서 뺌
+                p.edit().putString("bossLog", log.toString()).apply()
+            }
+            if (day.isNotEmpty() && j.optInt("bossG") > 0) {
+                val w = j.optBoolean("weak")
+                log.put(day, JSONObject().put("g", if (w) j.optInt("essG") else j.optInt("bossG")).put("G", if (w) j.optInt("essG") else j.optInt("goalG")).put("e", j.optInt("essG")).put("w", w))
+                // 70일 넘은 기록 정리
+                val old = dayKey(System.currentTimeMillis() - 70 * 24 * 3600_000L)
+                val ks = ArrayList<String>(); for (k in log.keys()) if (k < old) ks.add(k)
+                for (k in ks) log.remove(k)
+                p.edit().putString("bossLog", log.toString()).apply()
+            }
+        } catch (e: Exception) {
+        }
     }
 
-    /** 운행 중 수입이 본전선·저축선을 넘으면 한 번씩 알려 줌 */
-    fun bossCheck(ctx: Context): String? {
-        val p = prefs(ctx)
-        val j = try { JSONObject(p.getString("boss", null) ?: return null) } catch (e: Exception) { return null }
+    /** 30분 스프린트 시작 */
+    fun startSprint(ctx: Context, target: Int, minutes: Int) {
+        val now = System.currentTimeMillis()
+        val j = JSONObject().put("day", dayKey(now)).put("start", now).put("end", now + minutes * 60_000L)
+            .put("base", dayGross(ctx, dayKey(now))).put("target", target)
+        prefs(ctx).edit().putString("sprint", j.toString()).apply()
+    }
+
+    fun dayGross(ctx: Context, day: String): Long {
+        val from = keyToCal(day).timeInMillis
+        return scalar(Db.get(ctx).readableDatabase, "SELECT SUM(amount) FROM events WHERE type='DELIVER' AND ts>=? AND ts<?", from.toString(), (from + 24 * 3600_000L).toString())
+    }
+
+    private fun dayCount(ctx: Context, day: String): Long {
+        val from = keyToCal(day).timeInMillis
+        return scalar(Db.get(ctx).readableDatabase, "SELECT COUNT(*) FROM events WHERE type='DELIVER' AND ts>=? AND ts<?", from.toString(), (from + 24 * 3600_000L).toString())
+    }
+
+    /** 오늘 근무한 시간 (ms) */
+    private fun workMs(ctx: Context, day: String): Long {
+        val from = keyToCal(day).timeInMillis
+        val to = from + 24 * 3600_000L
+        val now = System.currentTimeMillis()
+        var ms = 0L
+        Db.get(ctx).readableDatabase.rawQuery("SELECT start_ts, end_ts FROM shifts WHERE start_ts < ? AND (end_ts IS NULL OR end_ts > ?)", arrayOf(to.toString(), from.toString())).use { c ->
+            while (c.moveToNext()) {
+                val a = maxOf(c.getLong(0), from)
+                val b = minOf(if (c.isNull(1)) now else c.getLong(1), to, now)
+                if (b > a) ms += b - a
+            }
+        }
+        return ms
+    }
+
+    class Raid(val title: String, val text: String, val big: String, val max: Int, val prog: Int)
+
+    private fun won(n: Long) = "%,d".format(n)
+
+    /** 상단 알림바 내용 */
+    fun raid(ctx: Context): Raid {
         val now = System.currentTimeMillis()
         val today = dayKey(now)
-        if (j.optString("day") != today) return null
-        val boss = j.optInt("boss", 0)
-        val goal = j.optInt("goal", 0)
-        val rate = j.optDouble("rate", 0.04)
-        if (boss <= 0) return null
-        val from = Game.dayStart(now)
-        var gross = 0L
-        var n = 0
-        Db.get(ctx).readableDatabase.rawQuery(
-            "SELECT amount FROM events WHERE type='DELIVER' AND ts>=? AND ts<?", arrayOf(from.toString(), (from + 24 * 3600_000L).toString())
-        ).use { c -> while (c.moveToNext()) { n++; if (!c.isNull(0)) gross += c.getInt(0) } }
-        val net = gross * (1 - rate) - FEE_PER_CALL * n
-        val said = p.getString("bossSaid", "") ?: ""
-        if (goal > boss && net >= goal && said != "$today:goal") {
-            p.edit().putString("bossSaid", "$today:goal").apply()
-            return "저축 목표까지 벌었어요! 오늘은 완벽한 날이에요."
+        val gross = dayGross(ctx, today)
+        val n = dayCount(ctx, today)
+        val j = try { JSONObject(prefs(ctx).getString("boss", null) ?: "{}") } catch (e: Exception) { JSONObject() }
+        if (j.optString("day") != today || j.optInt("bossG") <= 0) {
+            return Raid("Rider Log · 운행 중", "오늘 ${won(gross)}원 · ${n}건", "오늘 ${won(gross)}원 · ${n}건\n앱을 한 번 열면 오늘의 보스가 잡혀요", 0, 0)
         }
-        if (net >= boss && said != "$today:boss" && said != "$today:goal") {
-            p.edit().putString("bossSaid", "$today:boss").apply()
-            return "오늘의 보스를 잡았어요! 지금부터 버는 돈은 저축이에요."
+        val weak = j.optBoolean("weak")
+        val boss = (if (weak) j.optInt("essG") else j.optInt("bossG")).toLong()
+        val goal = maxOf(boss, (if (weak) j.optInt("essG") else j.optInt("goalG")).toLong())
+        val hours = workMs(ctx, today) / 3600_000.0
+        val pace = if (hours >= 0.25 && gross > 0) gross / hours else 0.0
+        fun eta(left: Long): String {
+            if (left <= 0) return ""
+            if (pace <= 0) return ""
+            val m = Math.round(left / pace * 60).toInt()
+            return if (m >= 60) " → 약 ${m / 60}시간 ${m % 60}분" else " → 약 ${m}분"
         }
-        return null
+        val paceTxt = if (pace > 0) "시간당 ${won(Math.round(pace / 100.0) * 100)}원" else "페이스 계산 중"
+        // 스프린트
+        var sprint = ""
+        try {
+            val sp = JSONObject(prefs(ctx).getString("sprint", null) ?: "{}")
+            if (sp.optString("day") == today && now < sp.optLong("end")) {
+                val got = gross - sp.optLong("base")
+                val left = ((sp.optLong("end") - now) / 60_000L) + 1
+                sprint = "⏱ 스프린트 ${left}분 · ${won(maxOf(0L, got))} / ${won(sp.optLong("target"))}원\n"
+            }
+        } catch (e: Exception) {
+        }
+        val tag = if (weak) " (약한 날)" else ""
+        return when {
+            gross < boss -> {
+                val ph = minOf(3, (gross * 3 / maxOf(1L, boss)).toInt() + 1)
+                val next = boss * ph / 3
+                val pct = gross * 100 / maxOf(1L, boss)
+                Raid(
+                    "⚔️ ${ph}페이즈$tag · ${won(gross)} / ${won(boss)}원 (${pct}%)",
+                    "$paceTxt${eta(boss - gross)} · 다음 페이즈까지 ${won(next - gross)}원",
+                    sprint + "$paceTxt${eta(boss - gross)} 더 하면 보스 처치\n다음 페이즈까지 ${won(next - gross)}원 · ${n}건",
+                    100, pct.toInt()
+                )
+            }
+            gross < goal -> Raid(
+                "🏆 보스 처치! 저축 퀘스트 진행 중",
+                "저축까지 ${won(goal - gross)}원${eta(goal - gross)} · 오늘 ${won(gross)}원",
+                sprint + "지금부터 버는 돈은 전부 내 저축 몫이에요\n저축까지 ${won(goal - gross)}원${eta(goal - gross)} · 오늘 ${won(gross)}원 · ${n}건",
+                100, ((gross - boss) * 100 / maxOf(1L, goal - boss)).toInt()
+            )
+            else -> {
+                val extra = gross - goal
+                val bonus = extra / 10 / 100 * 100
+                val step = 20000L
+                Raid(
+                    "🔥 버닝 타임! 추가 수익 +${won(extra)}원",
+                    "보상 금고 +${won(bonus)}원 적립 중 · 오늘 ${won(gross)}원",
+                    sprint + "목표 달성 후 더 번 돈 +${won(extra)}원 (보상 금고에 10% +${won(bonus)}원)\n오늘 ${won(gross)}원 · ${n}건 · $paceTxt",
+                    100, ((extra % step) * 100 / step).toInt()
+                )
+            }
+        }
+    }
+
+    /** 운행 중 수입이 페이즈·처치·저축·버닝 구간을 넘으면 한 번씩 음성 안내. 보상 금고 10%도 여기서 갱신 */
+    fun bossCheck(ctx: Context): String? {
+        val p = prefs(ctx)
+        val now = System.currentTimeMillis()
+        val today = dayKey(now)
+        val j = try { JSONObject(p.getString("boss", null) ?: return null) } catch (e: Exception) { return null }
+        if (j.optString("day") != today || j.optInt("bossG") <= 0) return null
+        val weak = j.optBoolean("weak")
+        val boss = (if (weak) j.optInt("essG") else j.optInt("bossG")).toLong()
+        val goal = maxOf(boss, (if (weak) j.optInt("essG") else j.optInt("goalG")).toLong())
+        val gross = dayGross(ctx, today)
+        val saidKey = "said_$today"
+        val said = (p.getString(saidKey, "") ?: "").split(',').filter { it.isNotEmpty() }.toMutableSet()
+        val msgs = ArrayList<String>()
+        fun once(k: String, m: String) { if (k !in said) { said.add(k); msgs.add(m) } }
+        if (gross >= boss / 3 && gross < boss) once("p1", "1페이즈 돌파! 보스 체력 3분의 2 남았어요.")
+        if (gross >= boss * 2 / 3 && gross < boss) once("p2", "2페이즈 돌파! 이제 마지막 페이즈예요.")
+        if (gross >= boss) { said.add("p1"); said.add("p2"); once("kill", if (weak) "약한 날 필수선 달성! 연속 기록을 지켰어요." else "오늘의 보스를 잡았어요! 지금부터 버는 돈은 저축이에요.") }
+        if (goal > boss && gross >= goal) once("goal", "저축 퀘스트까지 완료! 버닝 타임 시작이에요.")
+        if (gross >= goal) {
+            val k = ((gross - goal) / 20000L).toInt()
+            if (k >= 1) once("burn$k", "추가 수익 ${k * 2}만 원 돌파! 보상 금고에 ${won((gross - goal) / 10 / 100 * 100)}원 쌓였어요.")
+        }
+        // 스프린트 성공
+        try {
+            val sp = JSONObject(p.getString("sprint", null) ?: "{}")
+            if (sp.optString("day") == today && !sp.optBoolean("won") && now <= sp.optLong("end") + 60_000L && gross - sp.optLong("base") >= sp.optLong("target")) {
+                sp.put("won", true)
+                p.edit().putString("sprint", sp.toString()).putInt("sprintWins", p.getInt("sprintWins", 0) + 1).apply()
+                msgs.add("스프린트 성공! 경험치 2천을 얻었어요.")
+            }
+        } catch (e: Exception) {
+        }
+        p.edit().putString(saidKey, said.joinToString(",")).apply()
+        // 보상 금고: 목표를 넘겨서 번 돈의 10%
+        try {
+            if (!weak && gross > goal) {
+                val bonus = ((gross - goal) / 10 / 100 * 100).toInt()
+                val c = keyToCal(today)
+                val note = "초과 수익 10% (${c.get(Calendar.MONTH) + 1}/${c.get(Calendar.DAY_OF_MONTH)})"
+                val d = db(ctx)
+                d.execSQL("CREATE TABLE IF NOT EXISTS vault(id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, amount INTEGER NOT NULL, note TEXT)")
+                d.delete("vault", "note=?", arrayOf(note))
+                if (bonus > 0) {
+                    val cv = ContentValues()
+                    cv.put("ts", now); cv.put("amount", bonus); cv.put("note", note)
+                    d.insert("vault", null, cv)
+                }
+            }
+        } catch (e: Exception) {
+        }
+        return if (msgs.isEmpty()) null else msgs.joinToString(" ")
+    }
+
+    /** 보스 기록에 따른 경험치: 처치 5천, 저축 완료 +3천, 약한 날 필수선 1천, 스프린트 성공 2천 */
+    fun bossXp(ctx: Context): Long {
+        val p = prefs(ctx)
+        var xp = p.getInt("sprintWins", 0) * 2000L
+        val log = try { JSONObject(p.getString("bossLog", "{}")) } catch (e: Exception) { return xp }
+        for (k in log.keys()) {
+            val e = log.optJSONObject(k) ?: continue
+            val g = dayGross(ctx, k)
+            val boss = e.optInt("g")
+            if (boss <= 0) continue
+            if (g >= boss) xp += if (e.optBoolean("w")) 1000 else 5000
+            if (!e.optBoolean("w") && g >= e.optInt("G") && e.optInt("G") > boss) xp += 3000
+        }
+        return xp
+    }
+
+    /** 화면용: 날짜별 목표와 실제 번 돈 */
+    fun bossLogJson(ctx: Context): JSONObject {
+        val log = try { JSONObject(prefs(ctx).getString("bossLog", "{}")) } catch (e: Exception) { JSONObject() }
+        for (k in log.keys()) log.optJSONObject(k)?.put("gross", dayGross(ctx, k))
+        return log
     }
 
     // ---------------- 알림 ----------------
@@ -632,6 +805,8 @@ object Money {
         }
         o.put("inflow", inflow)
         o.put("lastCheck", prefs(ctx).getString("lastCheck", "") ?: "")
+        o.put("bossLog", bossLogJson(ctx))
+        try { o.put("sprint", JSONObject(prefs(ctx).getString("sprint", null) ?: "{}")) } catch (e: Exception) {}
         o.put("bills", bills)
         val paid = JSONArray()
         d.rawQuery("SELECT bill_id, due, ts, tx_id, amount, source FROM bill_paid WHERE due >= ?", arrayOf(dayKey(System.currentTimeMillis() - 70 * 24 * 3600_000L))).use { c ->

@@ -133,6 +133,7 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
             startLocation()
             main.postDelayed(syncTick, 15 * 60_000L)
             main.postDelayed(gameTick, 60_000L)
+            main.postDelayed(notifTick, 5_000L)
             if (overlayEnabled(this)) showBar()
         }
         return START_STICKY
@@ -142,6 +143,7 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
         instance = null
         main.removeCallbacks(syncTick)
         main.removeCallbacks(gameTick)
+        main.removeCallbacks(notifTick)
         alerter?.shutdown()
         alerter = null
         cleanup()
@@ -162,6 +164,7 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
         instance = null
         main.removeCallbacks(syncTick)
         main.removeCallbacks(gameTick)
+        main.removeCallbacks(notifTick)
         Sync.runAsync(this) // 운행 종료 시 마지막 업로드
         alerter?.shutdown()
         alerter = null
@@ -192,6 +195,46 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
         bar = null
     }
 
+    /** 상단 알림: 오늘의 보스 진행 상황 (목표 전엔 페이즈, 처치 후엔 저축, 그 뒤엔 버닝 타임) */
+    private fun buildNotif(pi: PendingIntent? = null): Notification {
+        val intent = pi ?: PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val r = try { Money.raid(this) } catch (e: Exception) { null }
+        val b = Notification.Builder(this, CHANNEL)
+            .setContentTitle(r?.title ?: "Rider Log · 운행 중")
+            .setContentText(r?.text ?: "이동 경로와 배달 기록을 저장하고 있어요")
+            .setSmallIcon(R.drawable.ic_stat_r)
+            .setContentIntent(intent)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+        if (r != null) {
+            b.setStyle(Notification.BigTextStyle().bigText(r.big))
+            if (r.max > 0) b.setProgress(r.max, r.prog.coerceIn(0, r.max), false)
+        }
+        return b.build()
+    }
+
+    private fun refreshNotif() {
+        if (!running) return
+        Thread {
+            try {
+                val n = buildNotif()
+                main.post { if (running) getSystemService(NotificationManager::class.java)?.notify(1, n) }
+            } catch (e: Exception) {
+            }
+        }.start()
+    }
+
+    private val notifTick: Runnable = object : Runnable {
+        override fun run() {
+            if (!running) return
+            refreshNotif()
+            main.postDelayed(this, 60_000L)
+        }
+    }
+
     private fun startAsForeground() {
         val nm = getSystemService(NotificationManager::class.java)
         nm?.createNotificationChannel(NotificationChannel(CHANNEL, "운행 기록", NotificationManager.IMPORTANCE_LOW))
@@ -199,13 +242,7 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
             this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-        val n: Notification = Notification.Builder(this, CHANNEL)
-            .setContentTitle("Rider Log · 운행 중")
-            .setContentText("이동 경로와 배달 기록을 저장하고 있어요")
-            .setSmallIcon(R.drawable.ic_stat_r)
-            .setContentIntent(pi)
-            .setOngoing(true)
-            .build()
+        val n: Notification = buildNotif(pi)
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
         } else {
@@ -280,6 +317,7 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
             try {
                 val msgs = ArrayList(Game.update(this))
                 try { Money.bossCheck(this)?.let { msgs.add(it) } } catch (e: Exception) {}
+                refreshNotif()
                 if (msgs.isNotEmpty()) main.post {
                     alerter?.chime()
                     main.postDelayed({ alerter?.speak(msgs.joinToString(" ")) }, 700)
