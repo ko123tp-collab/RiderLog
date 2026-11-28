@@ -616,7 +616,30 @@ function applyThemeClass() {
   document.documentElement.classList.toggle('dark', dark);
 }
 function setThemeMode(m) { if (A.setTheme) A.setTheme(m); applyThemeClass(); render(); }
-function startShift() { A.startShift(); setTimeout(render, 900); }
+function startShift() { try { localStorage.removeItem('paused'); } catch (e) {} A.startShift(); setTimeout(render, 900); }
+/* 일시 정지: 기록은 멈추지만 오늘 운행이 끝난 건 아님 (저지선 안 뜸) */
+function pausedInfo() {
+  try { const p = JSON.parse(localStorage.getItem('paused') || 'null'); if (p && p.day === key(workDate(Date.now()))) return p; } catch (e) {}
+  return null;
+}
+function pauseShift() {
+  try { localStorage.setItem('paused', JSON.stringify({ day: key(workDate(Date.now())), ts: Date.now() })); } catch (e) {}
+  st.gate = false; A.endShift(); setTimeout(render, 700);
+}
+function resumeShift() { try { localStorage.removeItem('paused'); } catch (e) {} startShift(); }
+function finishPaused() {
+  let C = null;
+  try { if (A.moneyState) { C = moneyCtx(); st.mc = C; } } catch (e) {}
+  if (C && C.work && C.bossEff > 0 && C.gross < C.bossEff) { st.gate = true; st.gatePaused = true; render(); return; }
+  try { localStorage.removeItem('paused'); } catch (e) {}
+  render();
+}
+function quitNow() {
+  try { localStorage.removeItem('paused'); } catch (e) {}
+  const wasPaused = st.gatePaused; st.gate = false; st.gatePaused = false;
+  if (!wasPaused && A.isRunning()) A.endShift();
+  setTimeout(render, 700);
+}
 function endShift() {
   let C = null;
   try { if (A.moneyState) { C = moneyCtx(); st.mc = C; } } catch (e) {}
@@ -960,11 +983,15 @@ function renderHome() {
   let h = '';
   const u = st.update;
   if (u && u.available) {
-    h += '<div class="card update"><div class="row between"><div><b>새 버전이 있어요</b><div class="muted">v' + u.current + ' → v' + u.latest + (running ? ' · 운행 종료 후 업데이트하세요' : '') + '</div></div>' +
+    h += '<div class="card update"><div class="row between"><div><b>새 버전이 있어요</b><div class="muted">v' + u.current + ' → v' + u.latest + (running ? ' · 일시 정지 후 업데이트하세요' : '') + '</div></div>' +
       (running ? '' : '<button class="btn pri" onclick="A.installUpdate()">업데이트</button>') + '</div></div>';
   }
   h += '<div class="card">';
-  if (running) h += '<div class="row between" style="margin-bottom:12px"><div><div class="muted">운행 중 · ' + clock(startTs) + ' 시작</div><div style="font-size:26px;font-weight:800;letter-spacing:-0.8px">' + hm(Date.now() - startTs) + '</div></div></div><button class="big stop" onclick="endShift()">운행 종료</button>';
+  const pz = pausedInfo();
+  if (running) h += '<div class="row between" style="margin-bottom:12px"><div><div class="muted">운행 중 · ' + clock(startTs) + ' 시작</div><div style="font-size:26px;font-weight:800;letter-spacing:-0.8px">' + hm(Date.now() - startTs) + '</div></div></div>' +
+    '<div class="row"><button class="big" style="flex:1;background:var(--card2);color:var(--ink);border:1px solid var(--line)" onclick="pauseShift()">⏸ 일시 정지</button><button class="big stop" style="flex:1" onclick="endShift()">운행 종료</button></div>';
+  else if (pz) h += '<div class="muted" style="margin-bottom:10px">⏸ 일시 정지 중 · ' + hm(Date.now() - pz.ts) + '째 · 업데이트나 휴식 후 이어서 하세요</div><button class="big" onclick="resumeShift()">▶ 다시 시작</button>' +
+    '<button class="btn" style="width:100%;margin-top:8px" onclick="finishPaused()">오늘 운행 끝내기</button>';
   else h += '<button class="big" onclick="startShift()">운행 시작</button>';
   h += '<div class="grid" style="margin-top:12px">' + stat('오늘 완료', s.c.DELIVER + '건') + stat('수입', won(s.income)) + stat('근무', hmShort(s.work)) + '</div>' +
     '<div class="muted" style="margin-top:8px;font-size:12px" onclick="st.recView=\'day\';st.day=workDate(Date.now());setTab(\'rec\')">시간당 ' + one(s.perHour) + '건 · 수락률 ' + pct(s.acceptRate) + ' · 주행 ' + kmf(s.km) + ' · 자세히 ›</div></div>';
@@ -1599,6 +1626,7 @@ function startSprint() {
   const target = Math.max(5000, Math.round(pace * 0.5 / 1000) * 1000);
   if (A.moneySprint) A.moneySprint(String(target), '30');
   st.gate = false;
+  if (st.gatePaused || (!A.isRunning() && pausedInfo())) { st.gatePaused = false; resumeShift(); }
   alert('30분 스프린트 시작! ' + num(target) + '원 벌면 성공이에요. 상단 알림에서 남은 시간이 보여요.');
   render();
 }
@@ -1612,10 +1640,11 @@ function gateSheet() {
     '<div class="card" style="background:var(--card2);box-shadow:none;margin:12px 0"><div class="muted" style="font-size:13px">지금 퇴근하면 모자란 돈은 앞으로 근무일 목표에 얹혀요.<br>일주일 동안 하루 약 <b style="color:var(--ink)">+' + num(Math.ceil(hp / wd7 / 1000) * 1000) + '원</b>씩 · 연속 처치 ' + C.rank.streak + '일이 끊기고 랭크가 한 단계 내려가요.</div></div>';
   h += '<button class="big" onclick="startSprint()">⏱ 딱 30분만 더 (스프린트)</button>';
   if (canWeak) {
-    if (C.gross >= C.essG) h += '<button class="btn" style="width:100%;margin-top:10px;padding:14px;white-space:normal;line-height:1.4" onclick="if(toggleWeak()){st.gate=false;A.endShift();setTimeout(render,700)}">🛡️ 약한 날 모드로 퇴근 (필수선 ' + num(C.essG) + '원 달성 · 연속 기록 유지)</button>';
+    if (C.gross >= C.essG) h += '<button class="btn" style="width:100%;margin-top:10px;padding:14px;white-space:normal;line-height:1.4" onclick="if(toggleWeak()){quitNow()}">🛡️ 약한 날 모드로 퇴근 (필수선 ' + num(C.essG) + '원 달성 · 연속 기록 유지)</button>';
     else h += '<button class="btn" style="width:100%;margin-top:10px;padding:14px;white-space:normal;line-height:1.4" onclick="if(toggleWeak()){st.gate=false;render()}">🛡️ 약한 날 모드 켜기 (필수선 ' + num(C.essG) + '원까지 ' + num(C.essG - C.gross) + '원 남음)</button>';
   }
-  h += '<div class="row" style="margin-top:10px"><button class="btn" style="flex:1" onclick="st.gate=false;render()">계속 달리기</button><button class="btn" style="flex:1;color:var(--bad)" onclick="st.gate=false;A.endShift();setTimeout(render,700)">그래도 퇴근</button></div>' +
+  if (!st.gatePaused) h += '<button class="btn" style="width:100%;margin-top:10px;padding:14px" onclick="pauseShift()">⏸ 일시 정지 (업데이트·밥·휴식)</button>';
+  h += '<div class="row" style="margin-top:10px"><button class="btn" style="flex:1" onclick="st.gate=false;st.gatePaused=false;render()">' + (st.gatePaused ? '닫기' : '계속 달리기') + '</button><button class="btn" style="flex:1;color:var(--bad)" onclick="quitNow()">그래도 퇴근</button></div>' +
     '<div class="muted" style="font-size:12px;margin-top:10px;text-align:center">약한 날 모드는 한 주에 두 번까지 · 이번 주 ' + C.weakUsed + '번 사용</div></div></div>';
   return h;
 }
