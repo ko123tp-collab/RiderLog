@@ -580,7 +580,9 @@ object Money {
     }
 
     /** 오늘 근무한 시간 (ms) */
-    private fun workMs(ctx: Context, day: String): Long {
+    fun prefsBoss(ctx: Context): String? = prefs(ctx).getString("boss", null)
+
+    fun workMs(ctx: Context, day: String): Long {
         val from = keyToCal(day).timeInMillis
         val to = from + 24 * 3600_000L
         val now = System.currentTimeMillis()
@@ -679,14 +681,14 @@ object Money {
         val saidKey = "said_$today"
         val said = (p.getString(saidKey, "") ?: "").split(',').filter { it.isNotEmpty() }.toMutableSet()
         val msgs = ArrayList<String>()
-        fun once(k: String, m: String) { if (k !in said) { said.add(k); msgs.add(m) } }
-        if (gross >= boss / 3 && gross < boss) once("p1", "1페이즈 돌파! 보스 체력 3분의 2 남았어요.")
-        if (gross >= boss * 2 / 3 && gross < boss) once("p2", "2페이즈 돌파! 이제 마지막 페이즈예요.")
-        if (gross >= boss) { said.add("p1"); said.add("p2"); once("kill", if (weak) "약한 날 필수선 달성! 연속 기록을 지켰어요." else "오늘의 보스를 잡았어요! 지금부터 버는 돈은 저축이에요.") }
-        if (goal > boss && gross >= goal) once("goal", "저축 퀘스트까지 완료! 버닝 타임 시작이에요.")
+        fun once(k: String, m: () -> String) { if (k !in said) { said.add(k); msgs.add(m()) } }
+        if (gross >= boss / 3 && gross < boss) once("p1") { Secretary.lineOr(ctx, "phase1", Secretary.vars(ctx), "1페이즈 돌파! 보스 체력 3분의 2 남았어요.") }
+        if (gross >= boss * 2 / 3 && gross < boss) once("p2") { Secretary.lineOr(ctx, "phase2", Secretary.vars(ctx), "2페이즈 돌파! 이제 마지막 페이즈예요.") }
+        if (gross >= boss) { said.add("p1"); said.add("p2"); once("kill") { if (weak) "약한 날 필수선 달성! 연속 기록을 지켰어요." else Secretary.lineOr(ctx, "kill", Secretary.vars(ctx), "오늘의 보스를 잡았어요! 지금부터 버는 돈은 저축이에요.") } }
+        if (goal > boss && gross >= goal) once("goal") { Secretary.lineOr(ctx, "goal", Secretary.vars(ctx), "저축 퀘스트까지 완료! 버닝 타임 시작이에요.") }
         if (gross >= goal) {
             val k = ((gross - goal) / 20000L).toInt()
-            if (k >= 1) once("burn$k", "추가 수익 ${k * 2}만 원 돌파! 보상 금고에 ${won((gross - goal) / 10 / 100 * 100)}원 쌓였어요.")
+            if (k >= 1) once("burn$k") { Secretary.lineOr(ctx, "burn", Secretary.vars(ctx) + mapOf("extra" to "${k * 2}만 원"), "추가 수익 ${k * 2}만 원 돌파! 보상 금고에 ${won((gross - goal) / 10 / 100 * 100)}원 쌓였어요.") }
         }
         // 스프린트 성공
         try {

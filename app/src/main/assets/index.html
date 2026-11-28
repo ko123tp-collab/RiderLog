@@ -590,6 +590,7 @@ function renderSettings() {
   h += item('배터리 최적화 제외', '삼성 폰은 이걸 해야 운행 중 기록이 끊기지 않아요.', '<button class="btn" onclick="A.openBatterySettings()">열기</button>');
   h += '</div>';
   h += voiceCard();
+  h += secCard();
   h += '<div class="sec">자동 인식 · 화면 기록</div>' + captureCard(true);
   h += syncCard();
   h += '<div class="sec">데이터</div><div class="card list" style="padding-top:4px;padding-bottom:4px">';
@@ -606,6 +607,19 @@ function renderSettings() {
 }
 /* ----- AI 음성 (구글 클라우드 TTS · Chirp 3 HD) ----- */
 const VOICES = ['Aoede', 'Kore', 'Leda', 'Zephyr', 'Despina', 'Sulafat', 'Achernar', 'Autonoe', 'Callirrhoe', 'Erinome', 'Gacrux', 'Laomedeia', 'Pulcherrima', 'Vindemiatrix'];
+/* ----- 운행 비서 ----- */
+function secCard() {
+  if (!A.secState) return '';
+  const s = JSON.parse(A.secState());
+  const lv = [['0', '끄기'], ['1', '조용히'], ['2', '보통'], ['3', '수다쟁이']];
+  let h = '<div class="card"><div class="row between"><b>🙋‍♀️ 운행 비서</b><button class="btn" onclick="A.secPreview()">🔊 들어보기</button></div>' +
+    '<div class="muted" style="font-size:12px;margin:4px 0 10px">조리 대기, 콜 없는 시간, 2만 원 단위 달성, 보스 직전, 오래 달렸을 때 등 상황에 맞춰 말을 걸어요. 응원·위로는 <b>멈춰 있을 때만</b> 말하고(신호 대기, 가게 앞), 후면 카메라 경고는 그대로 바로 나와요.</div>' +
+    '<div class="seg" style="margin:0 0 10px">' + lv.map(x => '<button class="' + (String(s.level) === x[0] ? 'on' : '') + '" onclick="A.secLevel(\'' + x[0] + '\');render()">' + x[1] + '</button>').join('') + '</div>' +
+    '<div class="muted" style="font-size:12px">조용히: 20분에 한 번쯤, 꼭 필요한 말만 · 보통: 8분 간격 · 수다쟁이: 4분 간격 (금액 달성·보스 소식은 간격과 상관없이 1분 뒤면 말해요)</div>' +
+    '<div class="row between" style="margin-top:10px"><span class="muted" style="font-size:12px">오늘 맞춤 대사: ' + (s.daily ? '<b style="color:var(--ok)">' + s.daily + '개</b>' : '없음 (기본 대사 400여 개 사용)') + (s.dailyStatus ? '<br>' + esc(s.dailyStatus) : '') + '</span><button class="btn" onclick="A.secFetch();setTimeout(render,2500)">다시 받기</button></div>' +
+    '<div class="muted" style="font-size:12px;margin-top:8px">운행 중 상단 알림의 <b>🔊 지금 상황</b> 버튼을 누르면 지금 번 돈, 보스까지 남은 돈, 예상 시간을 바로 읽어 줘요.</div></div>';
+  return h;
+}
 function voiceCard() {
   if (!A.voiceState) return '';
   const v = JSON.parse(A.voiceState());
@@ -682,7 +696,7 @@ function pausedInfo() {
 }
 function pauseShift() {
   try { localStorage.setItem('paused', JSON.stringify({ day: key(workDate(Date.now())), ts: Date.now() })); } catch (e) {}
-  st.gate = false; A.endShift(); setTimeout(render, 700);
+  st.gate = false; if (A.pauseShift) A.pauseShift(); else A.endShift(); setTimeout(render, 700);
 }
 function resumeShift() { try { localStorage.removeItem('paused'); } catch (e) {} startShift(); }
 function finishPaused() {
@@ -2371,6 +2385,7 @@ function mockMoney() {
     voiceState: () => JSON.stringify({ hasKey: !!window._vk, keyHint: 'AIza…x9Qk', on: true, name: window._vn || 'ko-KR-Chirp3-HD-Aoede', rate: 1.05, err: '', cached: 8 }),
     voiceSet: j => { const o = JSON.parse(j); if (o.key) window._vk = o.key; if (o.name) window._vn = o.name; }, voiceClearCache: () => {},
     voicePreview: () => setTimeout(() => window.voiceResult('ok'), 200),
+    secState: () => JSON.stringify({ level: window._sl == null ? 2 : window._sl, daily: 86, dailyStatus: '2026-11-29 맞춤 대사 받음' }), secLevel: v => { window._sl = +v; }, secPreview: () => {}, secFetch: () => {}, pauseShift: () => {},
     moneySetBoss: () => {}, moneyIngest: () => 'fail', moneySprint: (t, m) => { M.sprint = { day: key(workDate(Date.now())), start: Date.now(), end: Date.now() + m * 60000, base: 53000, target: +t }; }
   };
 }

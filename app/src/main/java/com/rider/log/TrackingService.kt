@@ -51,6 +51,7 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
         const val ACTION_STOP = "com.rider.log.STOP"
         const val ACTION_OVERLAY = "com.rider.log.OVERLAY"
         const val ACTION_CAMERAS = "com.rider.log.CAMERAS"
+        const val ACTION_STATUS = "com.rider.log.STATUS"
 
         fun camAlertEnabled(ctx: android.content.Context): Boolean =
             ctx.getSharedPreferences("app", android.content.Context.MODE_PRIVATE).getBoolean("camAlert", true)
@@ -96,6 +97,14 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
             finishShift()
             return START_NOT_STICKY
         }
+        if (intent?.action == ACTION_STATUS) {
+            // 알림창 '지금 상황' 버튼: 바로 읽어 줌
+            if (running) Thread {
+                val t = try { Secretary.status(this) } catch (e: Exception) { null }
+                if (t != null) main.post { alerter?.speak(t) }
+            }.start()
+            return START_STICKY
+        }
         if (intent?.action == ACTION_CAMERAS) {
             if (running) reloadCameras()
             return START_STICKY
@@ -134,6 +143,8 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
             main.postDelayed(syncTick, 15 * 60_000L)
             main.postDelayed(gameTick, 60_000L)
             main.postDelayed(notifTick, 5_000L)
+            main.postDelayed(secTick, 20_000L)
+            if (open == null || intent != null) Secretary.onStart(this)
             if (overlayEnabled(this)) showBar()
         }
         return START_STICKY
@@ -165,9 +176,21 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
         main.removeCallbacks(syncTick)
         main.removeCallbacks(gameTick)
         main.removeCallbacks(notifTick)
+        main.removeCallbacks(secTick)
         Sync.runAsync(this) // 운행 종료 시 마지막 업로드
         alerter?.shutdown()
         alerter = null
+        // 비서 마무리 인사 (따로 음성을 잠깐 띄워서 말하고 정리)
+        try {
+            val bye = Secretary.endLine(this)
+            Secretary.clear()
+            if (bye != null) {
+                val a = Alerter(applicationContext)
+                main.postDelayed({ a.speak(bye) }, 400)
+                main.postDelayed({ a.shutdown() }, 20_000L)
+            }
+        } catch (e: Exception) {
+        }
         db.endShift(System.currentTimeMillis())
         cleanup()
         running = false
@@ -209,6 +232,14 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
             .setContentIntent(intent)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+        try {
+            val st = PendingIntent.getService(
+                this, 3, Intent(this, TrackingService::class.java).setAction(ACTION_STATUS),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            b.addAction(Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(this, R.drawable.ic_stat_r), "🔊 지금 상황", st).build())
+        } catch (e: Exception) {
+        }
         if (r != null) {
             b.setStyle(Notification.BigTextStyle().bigText(r.big))
             if (r.max > 0) b.setProgress(r.max, r.prog.coerceIn(0, r.max), false)
@@ -286,6 +317,16 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
             )
         }
         if (loc.provider == LocationManager.GPS_PROVIDER) checkCameras(loc)
+        try { Secretary.tick(this, loc) { t -> main.post { if (running) alerter?.speak(t) } } } catch (e: Exception) {}
+    }
+
+    /** 비서: 20초마다 상황(대기·빈 시간·금액 달성 등)을 살펴서 할 말을 줄 세움 */
+    private val secTick: Runnable = object : Runnable {
+        override fun run() {
+            if (!running) return
+            Thread { try { Secretary.poll(this@TrackingService) } catch (e: Exception) {} }.start()
+            main.postDelayed(this, 20_000L)
+        }
     }
 
     // ---------------- 배민 화면 자동 인식 결과 기록 ----------------
@@ -318,9 +359,15 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
                 val msgs = ArrayList(Game.update(this))
                 try { Money.bossCheck(this)?.let { msgs.add(it) } } catch (e: Exception) {}
                 refreshNotif()
-                if (msgs.isNotEmpty()) main.post {
-                    alerter?.chime()
-                    main.postDelayed({ alerter?.speak(msgs.joinToString(" ")) }, 700)
+                if (msgs.isNotEmpty()) {
+                    if (Secretary.level(this) > 0) {
+                        // 비서가 켜져 있으면 멈췄을 때 말하도록 줄에 넣음
+                        main.post { alerter?.chime() }
+                        Secretary.enqueueRaw(msgs.joinToString(" "))
+                    } else main.post {
+                        alerter?.chime()
+                        main.postDelayed({ alerter?.speak(msgs.joinToString(" ")) }, 700)
+                    }
                 }
             } catch (e: Exception) {
             }

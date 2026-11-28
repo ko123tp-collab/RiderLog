@@ -362,6 +362,30 @@ class MainActivity : Activity() {
             runOnUiThread { stopTracking() }
         }
 
+        /** 일시 정지: 기록은 멈추지만 비서가 '퇴근' 인사 대신 '잠깐 쉬어요'라고 말함 */
+        @JavascriptInterface
+        fun pauseShift() {
+            Secretary.markPause(this@MainActivity)
+            runOnUiThread { stopTracking() }
+        }
+
+        @JavascriptInterface
+        fun secState(): String = Secretary.state(this@MainActivity)
+
+        @JavascriptInterface
+        fun secLevel(v: String) = Secretary.setLevel(this@MainActivity, v.toIntOrNull() ?: 2)
+
+        @JavascriptInterface
+        fun secPreview() {
+            Thread {
+                val t = try { Secretary.preview(this@MainActivity) } catch (e: Exception) { "마스터, 오늘도 같이 달려요!" }
+                runOnUiThread { previewAlerter().speak(t) }
+            }.start()
+        }
+
+        @JavascriptInterface
+        fun secFetch() = Secretary.fetchDaily(this@MainActivity)
+
         @JavascriptInterface
         fun getData(from: String, to: String): String = db.dataJson(from.toLong(), to.toLong())
 
