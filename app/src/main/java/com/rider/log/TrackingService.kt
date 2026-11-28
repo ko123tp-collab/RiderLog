@@ -158,6 +158,7 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
             main.postDelayed(notifTick, 5_000L)
             main.postDelayed(secTick, 20_000L)
             if (open == null || intent != null) {
+                Adventure.resetTrail()
                 // 시작 인사는 출발 전이라 바로 말함 (GPS·정지 기다리지 않음)
                 Thread {
                     val hi = try { Secretary.onStart(this) } catch (e: Exception) { null }
@@ -354,6 +355,7 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
             )
         }
         if (loc.provider == LocationManager.GPS_PROVIDER) checkCameras(loc)
+        try { Adventure.onLocation(loc) } catch (e: Exception) {}
         try { Secretary.tick(this, loc) { t -> main.post { if (running) alerter?.speak(t) } } } catch (e: Exception) {}
     }
 
@@ -361,7 +363,10 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
     private val secTick: Runnable = object : Runnable {
         override fun run() {
             if (!running) return
-            Thread { try { Secretary.poll(this@TrackingService) } catch (e: Exception) {} }.start()
+            Thread {
+                try { Adventure.poll(this@TrackingService) } catch (e: Exception) {}
+                try { Secretary.poll(this@TrackingService) } catch (e: Exception) {}
+            }.start()
             main.postDelayed(this, 20_000L)
         }
     }

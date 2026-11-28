@@ -168,6 +168,12 @@ object Secretary {
         queue.add(Item(sit, prio, System.currentTimeMillis(), extra))
     }
 
+    /** 다른 곳(모험 기록)에서 상황 대사를 줄에 넣음. 비서가 꺼져 있으면 무시 */
+    fun say(ctx: Context, sit: String, prio: Int, extra: Map<String, String>) {
+        if (level(ctx) == 0) return
+        enqueue(sit, prio, extra)
+    }
+
     /** 퀘스트·보스 같은 이미 만들어진 문장을 줄에 넣음 (멈췄을 때 말함) */
     @Synchronized
     fun enqueueRaw(text: String, prio: Int = 4) {
@@ -242,9 +248,9 @@ object Secretary {
         val hoursMs = Money.workMs(ctx, day)
         val v = vars(ctx)
 
-        // 수입: 2만 원 단위, 보스 직전
+        // 수입: 2만 원 단위 (보스가 있는 날은 '탑 층'이 대신 말함 → 휴무일에만)
         val m = gross / 20000
-        if (m >= 1 && !said(ctx, "m$m")) {
+        if (m >= 1 && Adventure.tower(ctx).boss <= 0L && !said(ctx, "m$m")) {
             val pace = if (hoursMs > 30 * 60_000L) gross * 3600_000.0 / hoursMs else 0.0
             val left = v["left"]
             val leftN = if (left != null) bossLeft(ctx, gross) else -1L

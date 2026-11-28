@@ -132,7 +132,8 @@ object Game {
         val late = n(3, 6)
         val newStores = n(2, 4)
         val distinct = n(6, 12)
-        val streak = n(8, 15)
+        val bundle = n(1, 3)
+        val combo = n(4, 7)
         val km = n(4, 8) * 10
         val cells = n(8, 25)
         val ready = n(2, 4)
@@ -145,7 +146,9 @@ object Game {
             Q("NEW_STORES", newStores, null, "처음 가 보는 가게 ${newStores}곳 방문"),
             Q("DISTINCT", distinct, null, "서로 다른 가게 ${distinct}곳에서 픽업"),
             Q("REPEAT", 2, null, "같은 가게에서 두 번 픽업 (단골 만들기)"),
-            Q("STREAK", streak, null, "거절 없이 ${streak}건 연속 수락"),
+            Q("BUNDLE", bundle, null, "묶음 배달 ${bundle}번 해내기"),
+            Q("COMBO", combo, null, "콜 사이 10분 안쪽으로 ${combo}콤보 잇기"),
+            Q("BREAK", 1, null, "콜사 15분 넘게 버티고 다음 콜 잡기"),
             Q("PEAK", peak, null, "저녁 피크(18~21시)에 ${peak}건 완료"),
             Q("LATE", late, null, "밤 11시 이후 ${late}건 완료"),
             Q("KM", km, null, "오늘 ${km}km 달리기"),
@@ -219,16 +222,19 @@ object Game {
             ).toInt()
             "DISTINCT" -> scalarLong(d, "SELECT COUNT(DISTINCT store_id) FROM events WHERE type='PICKUP' AND store_id IS NOT NULL AND ts>=? AND ts<?", f, t).toInt()
             "REPEAT" -> scalarLong(d, "SELECT MAX(c) FROM (SELECT COUNT(*) c FROM events WHERE type='PICKUP' AND store_id IS NOT NULL AND ts>=? AND ts<? GROUP BY store_id)", f, t).toInt()
-            "STREAK" -> {
-                var best = 0
-                var cur = 0
-                d.rawQuery("SELECT type FROM events WHERE type IN ('ACCEPT','REJECT') AND ts>=? AND ts<? ORDER BY ts", arrayOf(f, t)).use { c ->
+            "BUNDLE" -> {
+                // 픽업한 주문을 들고 있는 채로 또 픽업한 횟수
+                var held = 0
+                var n = 0
+                d.rawQuery("SELECT type FROM events WHERE type IN ('PICKUP','DELIVER') AND ts>=? AND ts<? ORDER BY ts, id", arrayOf(f, t)).use { c ->
                     while (c.moveToNext()) {
-                        if (c.getString(0) == "ACCEPT") { cur++; if (cur > best) best = cur } else cur = 0
+                        if (c.getString(0) == "PICKUP") { if (held > 0) n++; held++ } else if (held > 0) held--
                     }
                 }
-                best
+                n
             }
+            "COMBO" -> Adventure.dayBestCombo(ctx, from)
+            "BREAK" -> Adventure.dayBreaks(ctx, from)
             "PEAK", "LATE" -> {
                 var n = 0
                 val cal = Calendar.getInstance()

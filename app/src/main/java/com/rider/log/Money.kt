@@ -168,7 +168,7 @@ object Money {
     /** 금고 잔액을 실제 잔액에 맞춤 */
     fun setPotBalance(ctx: Context, pot: String, balance: Int) {
         val diff = balance - potBalance(ctx, pot)
-        if (diff != 0L) addPot(ctx, pot, diff.toInt(), "잔액 맞춤")
+        if (diff != 0L) addPot(ctx, pot, diff.toInt(), if (diff < 0 && (pot == "living" || pot == "off")) "사용 (잔액 맞춤)" else "잔액 맞춤")
     }
 
     fun deletePotLog(ctx: Context, id: Long) {
@@ -637,14 +637,12 @@ object Money {
         val tag = if (weak) " (약한 날)" else ""
         return when {
             gross < boss -> {
-                val ph = minOf(3, (gross * 3 / maxOf(1L, boss)).toInt() + 1)
-                val next = boss * ph / 3
-                val pct = gross * 100 / maxOf(1L, boss)
+                val t = Adventure.Tower(boss, goal, gross)
                 Raid(
-                    "⚔️ ${ph}페이즈$tag · ${won(gross)} / ${won(boss)}원 (${pct}%)",
-                    "$paceTxt${eta(boss - gross)} · 다음 페이즈까지 ${won(next - gross)}원",
-                    sprint + "$paceTxt${eta(boss - gross)} 더 하면 보스 처치\n다음 페이즈까지 ${won(next - gross)}원 · ${n}건",
-                    100, pct.toInt()
+                    "🗼 ${t.cur} / ${t.floors}층$tag · 다음 층까지 ${won(t.toNext)}원",
+                    "오늘 ${won(gross)}원 · ${n}건 · $paceTxt${eta(boss - gross)}",
+                    sprint + "다음 층까지 ${won(t.toNext)}원 · 꼭대기까지 ${won(boss - gross)}원\n오늘 ${won(gross)}원 · ${n}건 · $paceTxt${eta(boss - gross)}",
+                    t.floors, t.cur
                 )
             }
             gross < goal -> Raid(
@@ -655,19 +653,19 @@ object Money {
             )
             else -> {
                 val extra = gross - goal
-                val bonus = extra / 10 / 100 * 100
+                val bonus = extra * 3 / 10 / 100 * 100
                 val step = 20000L
                 Raid(
                     "🔥 버닝 타임! 추가 수익 +${won(extra)}원",
                     "보상 금고 +${won(bonus)}원 적립 중 · 오늘 ${won(gross)}원",
-                    sprint + "목표 달성 후 더 번 돈 +${won(extra)}원 (보상 금고에 10% +${won(bonus)}원)\n오늘 ${won(gross)}원 · ${n}건 · $paceTxt",
+                    sprint + "목표 달성 후 더 번 돈 +${won(extra)}원 (보상 금고에 30% +${won(bonus)}원)\n오늘 ${won(gross)}원 · ${n}건 · $paceTxt",
                     100, ((extra % step) * 100 / step).toInt()
                 )
             }
         }
     }
 
-    /** 운행 중 수입이 페이즈·처치·저축·버닝 구간을 넘으면 한 번씩 음성 안내. 보상 금고 10%도 여기서 갱신 */
+    /** 운행 중 수입이 페이즈·처치·저축·버닝 구간을 넘으면 한 번씩 음성 안내. 보상 금고 30%도 여기서 갱신 */
     fun bossCheck(ctx: Context): String? {
         val p = prefs(ctx)
         val now = System.currentTimeMillis()
@@ -682,13 +680,12 @@ object Money {
         val said = (p.getString(saidKey, "") ?: "").split(',').filter { it.isNotEmpty() }.toMutableSet()
         val msgs = ArrayList<String>()
         fun once(k: String, m: () -> String) { if (k !in said) { said.add(k); msgs.add(m()) } }
-        if (gross >= boss / 3 && gross < boss) once("p1") { Secretary.lineOr(ctx, "phase1", Secretary.vars(ctx), "1페이즈 돌파! 보스 체력 3분의 2 남았어요.") }
-        if (gross >= boss * 2 / 3 && gross < boss) once("p2") { Secretary.lineOr(ctx, "phase2", Secretary.vars(ctx), "2페이즈 돌파! 이제 마지막 페이즈예요.") }
+        // 1·2페이즈 안내는 '탑 층'(Adventure)이 대신함
         if (gross >= boss) { said.add("p1"); said.add("p2"); once("kill") { if (weak) "약한 날 필수선 달성! 연속 기록을 지켰어요." else Secretary.lineOr(ctx, "kill", Secretary.vars(ctx), "오늘의 보스를 잡았어요! 지금부터 버는 돈은 저축이에요.") } }
         if (goal > boss && gross >= goal) once("goal") { Secretary.lineOr(ctx, "goal", Secretary.vars(ctx), "저축 퀘스트까지 완료! 버닝 타임 시작이에요.") }
         if (gross >= goal) {
             val k = ((gross - goal) / 20000L).toInt()
-            if (k >= 1) once("burn$k") { Secretary.lineOr(ctx, "burn", Secretary.vars(ctx) + mapOf("extra" to "${k * 2}만 원"), "추가 수익 ${k * 2}만 원 돌파! 보상 금고에 ${won((gross - goal) / 10 / 100 * 100)}원 쌓였어요.") }
+            if (k >= 1) once("burn$k") { Secretary.lineOr(ctx, "burn", Secretary.vars(ctx) + mapOf("extra" to "${k * 2}만 원"), "추가 수익 ${k * 2}만 원 돌파! 보상 금고에 ${won((gross - goal) * 3 / 10 / 100 * 100)}원 쌓였어요.") }
         }
         // 스프린트 성공
         try {
@@ -701,15 +698,15 @@ object Money {
         } catch (e: Exception) {
         }
         p.edit().putString(saidKey, said.joinToString(",")).apply()
-        // 보상 금고: 목표를 넘겨서 번 돈의 10%
+        // 보상 금고: 목표(보스+저축)를 넘겨서 번 돈의 30% — 진짜로 남는 돈에서만
         try {
             if (!weak && gross > goal) {
-                val bonus = ((gross - goal) / 10 / 100 * 100).toInt()
+                val bonus = ((gross - goal) * 3 / 10 / 100 * 100).toInt()
                 val c = keyToCal(today)
-                val note = "초과 수익 10% (${c.get(Calendar.MONTH) + 1}/${c.get(Calendar.DAY_OF_MONTH)})"
+                val note = "초과 수익 30% (${c.get(Calendar.MONTH) + 1}/${c.get(Calendar.DAY_OF_MONTH)})"
                 val d = db(ctx)
                 d.execSQL("CREATE TABLE IF NOT EXISTS vault(id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, amount INTEGER NOT NULL, note TEXT)")
-                d.delete("vault", "note=?", arrayOf(note))
+                d.delete("vault", "note=? OR note=?", arrayOf(note, note.replace("30%", "10%")))
                 if (bonus > 0) {
                     val cv = ContentValues()
                     cv.put("ts", now); cv.put("amount", bonus); cv.put("note", note)
@@ -769,7 +766,7 @@ object Money {
     // ---------------- 화면용 ----------------
 
     fun stateJson(ctx: Context): String {
-        try { consumeDaily(ctx) } catch (e: Exception) {}
+        // 생활비·휴무 용돈은 이제 자동으로 빼지 않음 (실제 잔액을 따라감 → '잔액 맞추기'로 사용분 기록)
         val d = db(ctx)
         val o = JSONObject()
         o.put("settings", settings(ctx))

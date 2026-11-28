@@ -427,6 +427,10 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun getGame(): String = Game.stateJson(this@MainActivity)
 
+        /** 모험 기록: 탑·시간 성적·콤보·콜사·20분 계약·칭호 */
+        @JavascriptInterface
+        fun advState(): String = Adventure.stateJson(this@MainActivity)
+
         // ----- 사냥 게임 -----
         @JavascriptInterface
         fun rpgLoad(): String = Rpg.load(this@MainActivity)
