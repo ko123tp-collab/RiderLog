@@ -1513,11 +1513,25 @@ function moneyCtx(again) {
   const boss = work ? Math.ceil((P.T + M.settings.workSpend + P.immediate.fixed) / 1000) * 1000 : 0;
   const goal = work ? boss + P.quest.target : 0;
   if (A.moneySetBoss) A.moneySetBoss(JSON.stringify({ day: tk, boss, goal, rate: fee.rate }));
+  // 앱(배민) 화면에 찍히는 금액 기준으로 환산
+  const r1000 = x => Math.ceil(x / 1000) * 1000;
+  const bossG = work ? r1000(grossFor(boss, fee)) : 0, goalG = work ? r1000(grossFor(goal, fee)) : 0;
+  // 보스 구성 (대략): 금고별 필요 속도 비율로 나눔
+  const parts = [];
+  if (work) {
+    const R = P.rate, sumR = R.fixed + R.living + R.off + R.cash, k = bossG / Math.max(1, boss);
+    const add = (label, net) => { if (net > 0) parts.push([label, Math.round(net * k / 1000) * 1000]); };
+    if (sumR > 0) { add('고정비 모으기', P.T * R.fixed / sumR + P.immediate.fixed); add('생활비', P.T * R.living / sumR); add('휴무 용돈', P.T * R.off / sumR); add('빌린 저축 갚기', P.T * R.cash / sumR); }
+    else add('오늘 낼 고정비', P.immediate.fixed);
+    add('근무 중 지출', M.settings.workSpend);
+    const diff = bossG - parts.reduce((a, x) => a + x[1], 0);
+    if (parts.length) parts[0][1] += diff;
+  }
   let spent = 0;
   for (const t of M.txs) if (t.kind === 'out' && t.target.indexOf('cat:') === 0 && key(workDate(t.ts)) === tk) spent += t.amount;
   return {
     M, P, fee, today, tk, pending, pendingSum, passHeld, bank, free: bank == null ? null : bank - pendingSum - passHeld,
-    sd, netToday: netOf(sd.income, sd.c.DELIVER, fee), boss, goal, work, spent,
+    sd, netToday: netOf(sd.income, sd.c.DELIVER, fee), boss, goal, bossG, goalG, parts, gross: sd.income, work, spent,
     ask: M.txs.filter(t => t.status === 'ask')
   };
 }
@@ -1576,12 +1590,15 @@ function moneyToday(C) {
 
   // 오늘의 보스
   if (C.work) {
-    const pBoss = Math.min(100, C.netToday / Math.max(1, C.goal) * 100), mark = C.boss / Math.max(1, C.goal) * 100;
-    const killed = C.netToday >= C.boss, all = C.netToday >= C.goal;
-    h += '<div class="card"><div class="row between"><h2 style="margin:0">⚔️ 오늘의 보스</h2>' + (all ? '<span class="badge b-hi">저축까지 완료</span>' : killed ? '<span class="badge b-hi">처치!</span>' : '<span class="badge b-na">남은 ' + num(C.boss - C.netToday) + '원</span>') + '</div>' +
-      '<div class="row" style="margin-top:10px;gap:16px"><div><div class="muted" style="font-size:12px">본전 (실수령)</div><div style="font-size:22px;font-weight:900">' + num(C.boss) + '원</div></div><div><div class="muted" style="font-size:12px">+ 저축 퀘스트</div><div style="font-size:22px;font-weight:900;color:var(--ok)">' + num(C.goal) + '원</div></div></div>' +
+    const pBoss = Math.min(100, C.gross / Math.max(1, C.goalG) * 100), mark = C.bossG / Math.max(1, C.goalG) * 100;
+    const killed = C.gross >= C.bossG, all = C.gross >= C.goalG;
+    h += '<div class="card"><div class="row between"><h2 style="margin:0">⚔️ 오늘의 보스</h2>' + (all ? '<span class="badge b-hi">저축까지 완료</span>' : killed ? '<span class="badge b-hi">처치!</span>' : '<span class="badge b-na">남은 ' + num(C.bossG - C.gross) + '원</span>') + '</div>' +
+      '<div class="muted" style="font-size:12px;margin-top:4px">배민 앱에 찍히는 금액 기준</div>' +
+      '<div class="row" style="margin-top:8px;gap:16px"><div><div class="muted" style="font-size:12px">본전</div><div style="font-size:22px;font-weight:900">' + num(C.bossG) + '원</div></div><div><div class="muted" style="font-size:12px">+ 저축 퀘스트</div><div style="font-size:22px;font-weight:900;color:var(--ok)">' + num(C.goalG) + '원</div></div></div>' +
       '<div class="mbar"><i class="' + (killed ? 'goal' : '') + '" style="width:' + pBoss.toFixed(1) + '%"></i><b style="left:' + mark.toFixed(1) + '%"></b></div>' +
-      '<div class="muted" style="font-size:12px;margin-top:8px">지금 실수령 약 ' + num(C.netToday) + '원 (앱 수입 ' + num(C.sd.income) + '원 · ' + C.sd.c.DELIVER + '건)<br>앱 화면 기준 본전은 약 <b>' + num(Math.ceil(grossFor(C.boss, C.fee) / 1000) * 1000) + '원</b>, 저축까지 약 ' + num(Math.ceil(grossFor(C.goal, C.fee) / 1000) * 1000) + '원 · 차감률 ' + (C.fee.rate * 100).toFixed(1) + '%' + (C.fee.learned ? ' (실제 입금 ' + C.fee.learned + '번으로 계산)' : ' (기본값, 입금이 쌓이면 맞춰져요)') + ' + 건당 77원</div></div>';
+      '<div class="muted" style="font-size:12px;margin-top:6px">지금 ' + num(C.gross) + '원 · ' + C.sd.c.DELIVER + '건</div>' +
+      '<div style="margin-top:10px">' + C.parts.map(x => '<div class="row between" style="font-size:13px;padding:3px 0"><span class="muted" style="font-size:13px">' + x[0] + '</span><b>' + num(x[1]) + '원</b></div>').join('') + '</div>' +
+      '<div class="muted" style="font-size:12px;margin-top:8px">실제로 통장에 들어오는 돈 기준으로는 본전 ' + num(C.boss) + '원이에요. 앱 금액에서 ' + (C.fee.rate * 100).toFixed(1) + '%(3.3%·보험료' + (C.fee.learned ? ', 실제 입금 ' + C.fee.learned + '번으로 계산' : ', 기본값') + ')와 건당 77원을 빼고 계산했어요. 고정비 몫은 금고가 채워질수록 줄어요.</div></div>';
   } else {
     h += '<div class="card"><h2 style="margin:0 0 6px">🌙 오늘은 휴무</h2><div class="muted">당근페이 휴무 용돈 <b>' + num(M.pots.off) + '원</b>은 마음껏 써도 되는 돈이에요.' + (P.quest.bonus ? ' 이번 주 저축 퀘스트를 다 깨서 보너스 용돈이에요!' : '') + '</div></div>';
   }
@@ -1645,8 +1662,8 @@ function moneyToday(C) {
   // 한 달 기준
   const mo = P.month;
   h += '<div class="card"><h2>📊 이번 달 기준</h2><div class="grid two">' +
-    stat('근무일 하루 목표', won(C.work ? C.boss : P.T + M.settings.workSpend), '금고 잔액·마감일 반영') + stat('한 달 평균', won(mo.perDay), '근무 ' + mo.work + '일 · 휴무 ' + mo.off + '일') + '</div>' +
-    '<div class="muted" style="font-size:12px;margin-top:8px">고정비 ' + num(mo.bills) + ' + 생활비 ' + num(M.settings.living * mo.days) + ' + 휴무 용돈 ' + num(M.settings.offBase * mo.off) + ' + 근무 중 지출 ' + num(M.settings.workSpend * mo.work) + ' = <b>' + num(mo.total) + '원</b> (실수령 기준)</div></div>';
+    stat('근무일 하루 목표', won(C.work ? C.bossG : Math.ceil(grossFor(P.T + M.settings.workSpend, C.fee) / 1000) * 1000), '배민 앱 기준') + stat('한 달 평균', won(mo.perDay ? Math.ceil(grossFor(mo.perDay, C.fee) / 1000) * 1000 : null), '근무 ' + mo.work + '일 · 휴무 ' + mo.off + '일') + '</div>' +
+    '<div class="muted" style="font-size:12px;margin-top:8px">고정비 ' + num(mo.bills) + ' + 생활비 ' + num(M.settings.living * mo.days) + ' + 휴무 용돈 ' + num(M.settings.offBase * mo.off) + ' + 근무 중 지출 ' + num(M.settings.workSpend * mo.work) + ' = <b>' + num(mo.total) + '원</b> (실수령) → 배민 앱 기준으로 환산해 근무일 평균을 냈어요</div></div>';
   return h;
 }
 
@@ -1914,7 +1931,7 @@ function moneyCal(C) {
       bills.slice(0, 2).map(b => '<div class="b">' + esc(b.name.length > 4 ? b.name.slice(0, 4) : b.name) + '</div>').join('') + (bills.length > 2 ? '<div class="b">+' + (bills.length - 2) + '</div>' : '') + '</div>';
   }
   h += '</div><div class="muted" style="font-size:12px;margin-top:10px">날짜를 누르면 휴무 ↔ 근무가 바뀌고 목표 금액이 바로 다시 계산돼요. 비·눈 오는 날도 눌러서 빼 주세요.</div></div>';
-  h += '<div class="card"><div class="grid">' + stat('근무일', work + '일') + stat('휴무일', off + '일') + stat('하루 목표', won(C.work ? C.boss : C.P.T + M.settings.workSpend), isThis ? '지금 기준' : '') + '</div></div>';
+  h += '<div class="card"><div class="grid">' + stat('근무일', work + '일') + stat('휴무일', off + '일') + stat('하루 목표', won(C.work ? C.bossG : Math.ceil(grossFor(C.P.T + M.settings.workSpend, C.fee) / 1000) * 1000), '배민 앱 기준') + '</div></div>';
   return h;
 }
 function calMove(n) { st.mMonth = new Date(st.mMonth.getFullYear(), st.mMonth.getMonth() + n, 1); render(); }
@@ -2043,10 +2060,10 @@ function moneyHomeCard() {
   let C;
   try { C = moneyCtx(); st.mc = C; } catch (e) { return ''; }
   const next = C.P.occ.find(o => o.kind === 'bill' && !o.paid && o.i >= 0);
-  let h = '<div class="card" onclick="setTab(\'money\')" style="cursor:pointer"><div class="row between"><h2 style="margin:0">' + (C.work ? '⚔️ 오늘의 보스 ' + num(C.boss) + '원' : '🌙 오늘은 휴무') + '</h2><svg class="i" viewBox="0 0 24 24" style="color:var(--faint)"><path d="m9 6 6 6-6 6"/></svg></div>';
+  let h = '<div class="card" onclick="setTab(\'money\')" style="cursor:pointer"><div class="row between"><h2 style="margin:0">' + (C.work ? '⚔️ 오늘의 보스 ' + num(C.bossG) + '원' : '🌙 오늘은 휴무') + '</h2><svg class="i" viewBox="0 0 24 24" style="color:var(--faint)"><path d="m9 6 6 6-6 6"/></svg></div>';
   if (C.work) {
-    const p = Math.min(100, C.netToday / Math.max(1, C.goal) * 100), mark = C.boss / Math.max(1, C.goal) * 100;
-    h += '<div class="mbar"><i class="' + (C.netToday >= C.boss ? 'goal' : '') + '" style="width:' + p.toFixed(1) + '%"></i><b style="left:' + mark.toFixed(1) + '%"></b></div><div class="muted" style="font-size:12px;margin-top:6px">실수령 ' + num(C.netToday) + '원 · ' + (C.netToday >= C.boss ? '처치! 이제 저축 ' + num(Math.max(0, C.goal - C.netToday)) + '원 남음' : '본전까지 ' + num(C.boss - C.netToday) + '원 (앱 기준 약 ' + num(Math.ceil(grossFor(C.boss - C.netToday, C.fee) / 100) * 100) + '원)') + '</div>';
+    const p = Math.min(100, C.gross / Math.max(1, C.goalG) * 100), mark = C.bossG / Math.max(1, C.goalG) * 100;
+    h += '<div class="mbar"><i class="' + (C.gross >= C.bossG ? 'goal' : '') + '" style="width:' + p.toFixed(1) + '%"></i><b style="left:' + mark.toFixed(1) + '%"></b></div><div class="muted" style="font-size:12px;margin-top:6px">지금 ' + num(C.gross) + '원 · ' + (C.gross >= C.bossG ? '처치! 저축까지 ' + num(Math.max(0, C.goalG - C.gross)) + '원 남음' : '본전까지 ' + num(C.bossG - C.gross) + '원 (배민 앱 기준)') + '</div>';
   }
   h += '<div class="grid two" style="margin-top:10px">' + stat('써도 되는 돈', C.free == null ? '-' : won(C.free)) +
     stat(next ? esc(next.name) + ' ' + ddText(next) : '다음 고정비', next ? won(next.amount) : '-', next ? (next.short ? num(next.short) + '원 모자람' : '다 모임') : '') + '</div>';
