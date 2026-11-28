@@ -6,6 +6,8 @@ import android.media.AudioFocusRequest
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
+import android.media.MediaPlayer
+import java.io.File
 import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
@@ -36,6 +38,7 @@ class Alerter(ctx: Context) {
             .build()
 
     init {
+        CloudVoice.prewarm(app)
         tts = TextToSpeech(app) { status ->
             val t = tts
             if (status == TextToSpeech.SUCCESS && t != null) {
@@ -43,7 +46,7 @@ class Alerter(ctx: Context) {
                 t.setAudioAttributes(attrs)
                 pickFemaleVoice(t)
                 ready = true
-                pendingText?.let { speak(it) }
+                pendingText?.let { localSpeak(it) }
                 pendingText = null
             }
         }
@@ -63,7 +66,51 @@ class Alerter(ctx: Context) {
         }
     }
 
+    private var player: MediaPlayer? = null
+    private var seq = 0
+
+    /** AI 음성(구글 클라우드)이 켜져 있으면 그걸로, 안 되면 폰 기본 음성으로 */
     fun speak(text: String) {
+        if (!CloudVoice.enabled(app)) { localSpeak(text); return }
+        val my = ++seq
+        val hit = CloudVoice.cached(app, text)
+        if (hit != null) { playFile(hit); return }
+        Thread {
+            val f = try { CloudVoice.synth(app, text) } catch (e: Exception) { null }
+            main.post { if (my != seq) return@post; if (f != null) playFile(f) else localSpeak(text) }
+        }.start()
+    }
+
+    /** 설정 화면 미리듣기: 결과를 cb("ok" / "err:...") 로 알려 줌 */
+    fun preview(text: String, name: String, rate: Float, cb: (String) -> Unit) {
+        val my = ++seq
+        Thread {
+            val f = try { CloudVoice.synth(app, text, name, rate) } catch (e: Exception) { null }
+            main.post {
+                if (f != null) { if (my == seq) playFile(f); cb("ok") }
+                else cb("err:" + CloudVoice.lastError(app))
+            }
+        }.start()
+    }
+
+    private fun playFile(f: File) {
+        try {
+            player?.release()
+            tts?.stop()
+            val mp = MediaPlayer()
+            mp.setAudioAttributes(attrs)
+            mp.setDataSource(f.path)
+            mp.setOnCompletionListener { it.release(); if (player === it) player = null; audio.abandonAudioFocusRequest(focusReq) }
+            mp.setOnErrorListener { m, _, _ -> m.release(); if (player === m) player = null; true }
+            mp.prepare()
+            audio.requestAudioFocus(focusReq)
+            mp.start()
+            player = mp
+        } catch (e: Exception) {
+        }
+    }
+
+    private fun localSpeak(text: String) {
         if (!ready) {
             pendingText = text
             return
@@ -120,6 +167,8 @@ class Alerter(ctx: Context) {
     }
 
     fun shutdown() {
+        try { player?.release() } catch (e: Exception) {}
+        player = null
         try {
             tts?.shutdown()
         } catch (e: Exception) {

@@ -558,6 +558,30 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun moneySetBoss(json: String) = Money.setBoss(this@MainActivity, json)
 
+        // ---------- AI 음성 (구글 클라우드 TTS) ----------
+
+        @JavascriptInterface
+        fun voiceState(): String = CloudVoice.state(this@MainActivity)
+
+        @JavascriptInterface
+        fun voiceSet(json: String) {
+            CloudVoice.set(this@MainActivity, json)
+            CloudVoice.prewarm(this@MainActivity)
+        }
+
+        @JavascriptInterface
+        fun voiceClearCache() = CloudVoice.clearCache(this@MainActivity)
+
+        @JavascriptInterface
+        fun voicePreview(name: String, rate: String, text: String) {
+            runOnUiThread {
+                previewAlerter().preview(text.ifBlank { "전방에 후면단속 카메라가 있습니다." }, name, rate.toFloatOrNull() ?: 1.05f) { r ->
+                    val safe = JSONObject.quote(r)
+                    if (::web.isInitialized) web.evaluateJavascript("window.voiceResult && voiceResult($safe)", null)
+                }
+            }
+        }
+
         @JavascriptInterface
         fun moneySprint(target: String, minutes: String) = Money.startSprint(this@MainActivity, target.toIntOrNull() ?: 5000, minutes.toIntOrNull() ?: 30)
 

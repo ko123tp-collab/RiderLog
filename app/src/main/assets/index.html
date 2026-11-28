@@ -579,6 +579,7 @@ function renderSettings() {
   h += item('후면 단속 카메라', camSummary(), '<button class="btn" onclick="setTab(\'cams\')">열기</button>');
   h += item('배터리 최적화 제외', '삼성 폰은 이걸 해야 운행 중 기록이 끊기지 않아요.', '<button class="btn" onclick="A.openBatterySettings()">열기</button>');
   h += '</div>';
+  h += voiceCard();
   h += '<div class="sec">자동 인식 · 화면 기록</div>' + captureCard(true);
   h += syncCard();
   h += '<div class="sec">데이터</div><div class="card list" style="padding-top:4px;padding-bottom:4px">';
@@ -593,6 +594,53 @@ function renderSettings() {
   h += '</div>';
   return h;
 }
+/* ----- AI 음성 (구글 클라우드 TTS · Chirp 3 HD) ----- */
+const VOICES = ['Aoede', 'Kore', 'Leda', 'Zephyr', 'Despina', 'Sulafat', 'Achernar', 'Autonoe', 'Callirrhoe', 'Erinome', 'Gacrux', 'Laomedeia', 'Pulcherrima', 'Vindemiatrix'];
+function voiceCard() {
+  if (!A.voiceState) return '';
+  const v = JSON.parse(A.voiceState());
+  const cur = (v.name || '').replace('ko-KR-Chirp3-HD-', '');
+  let h = '<div class="sec">음성 안내</div><div class="card">';
+  h += '<div class="row between"><div><b>AI 음성 (구글 Chirp 3 HD)</b><div class="muted" style="font-size:12px">' + (v.hasKey ? (v.on ? '켜짐 · 키 ' + esc(v.keyHint) + ' · 저장된 문장 ' + v.cached + '개' : '꺼짐 · 폰 기본 음성 사용') : 'API 키를 넣으면 자연스러운 목소리로 바뀌어요') + '</div></div>' +
+    (v.hasKey ? '<label class="sw"><input type="checkbox" ' + (v.on ? 'checked' : '') + ' onchange="A.voiceSet(JSON.stringify({on:this.checked}));render()"><span></span></label>' : '') + '</div>';
+  h += '<div class="fld" style="margin-top:12px"><label>API 키</label><div class="row"><input type="password" id="vKey" placeholder="' + (v.hasKey ? '새 키로 바꿀 때만 입력' : 'AIza로 시작하는 키') + '" style="flex:1"><button class="btn pri" onclick="voiceSaveKey()">저장</button></div></div>';
+  if (v.err) h += '<div class="warn" style="font-size:12px;margin-bottom:8px">마지막 오류: ' + esc(v.err) + '</div>';
+  if (v.hasKey) {
+    h += '<div class="fld"><label>목소리 (누르면 들려주고 그 목소리로 바뀌어요)</label><div class="opts" style="margin:2px 0 0">' +
+      VOICES.map(n => '<button class="' + (cur === n ? 'sug' : '') + '" onclick="voicePick(\'' + n + '\')">' + (cur === n ? '✓ ' : '▶ ') + n + '</button>').join('') + '</div></div>';
+    h += '<div class="fld"><label>말하는 속도</label><div class="seg" style="margin:0">' + [[0.95, '느리게'], [1.05, '보통'], [1.15, '조금 빠르게'], [1.25, '빠르게']].map(r => '<button class="' + (Math.abs(v.rate - r[0]) < 0.01 ? 'on' : '') + '" onclick="A.voiceSet(JSON.stringify({rate:' + r[0] + '}));voiceTest()">' + r[1] + '</button>').join('') + '</div></div>';
+    h += '<div class="row"><button class="btn" style="flex:1" onclick="voiceTest()">🔊 지금 목소리로 들어보기</button><button class="btn" onclick="if(confirm(\'저장된 음성을 지울까요? (다시 받아요)\')){A.voiceClearCache();render()}">캐시 비우기</button></div>';
+    h += '<div class="muted" style="font-size:12px;margin-top:8px" id="vMsg">' + (st.voiceMsg || '한 번 들은 문장은 폰에 저장돼서 다음부터는 인터넷 없이 바로 나와요. 인터넷이 안 되면 폰 기본 음성으로 대신 말해요.') + '</div>';
+  }
+  return h + '</div>';
+}
+function voiceSaveKey() {
+  const k = (document.getElementById('vKey').value || '').trim();
+  if (!k) { alert('키를 붙여 넣어 주세요'); return; }
+  A.voiceSet(JSON.stringify({ key: k, on: true }));
+  st.voiceMsg = '키 저장! 목소리를 눌러서 들어보세요.';
+  render();
+  voiceTest();
+}
+function voicePick(n) {
+  const v = JSON.parse(A.voiceState());
+  st.voicePending = 'ko-KR-Chirp3-HD-' + n;
+  st.voiceMsg = n + ' 목소리 불러오는 중…'; const m = document.getElementById('vMsg'); if (m) m.textContent = st.voiceMsg;
+  A.voicePreview(st.voicePending, String(v.rate), '오늘의 보스를 잡았어요! 지금부터 버는 돈은 저축이에요.');
+}
+function voiceTest() {
+  const v = JSON.parse(A.voiceState());
+  st.voicePending = null;
+  st.voiceMsg = '불러오는 중…'; const m = document.getElementById('vMsg'); if (m) m.textContent = st.voiceMsg;
+  A.voicePreview(v.name, String(v.rate), '전방에 후면단속 카메라가 있습니다. 2페이즈 돌파! 이제 마지막 페이즈예요.');
+}
+window.voiceResult = function (r) {
+  if (r === 'ok') {
+    if (st.voicePending) { A.voiceSet(JSON.stringify({ name: st.voicePending })); st.voiceMsg = '✓ ' + st.voicePending.replace('ko-KR-Chirp3-HD-', '') + ' 목소리로 바꿨어요.'; st.voicePending = null; }
+    else st.voiceMsg = '✓ 재생 중';
+  } else { st.voiceMsg = '실패: ' + r.slice(4) + ' (폰 기본 음성으로 대신 말해요)'; st.voicePending = null; }
+  if (st.tab === 'settings') render();
+};
 function syncCard() {
   if (!A.getSync) return '';
   const y = JSON.parse(A.getSync());
@@ -2310,6 +2358,9 @@ function mockMoney() {
     moneyAssign: (id, t) => { const x = M.txs.find(y => y.id === +id); x.target = t; x.status = 'ok'; M.potLog = M.potLog.filter(l => l.tx !== x.id); if (t.indexOf('pot:') === 0) addPot(t.slice(4), x.amount, '새마을금고에서 옮김', x.id); },
     moneySavePlan: (tx, j) => { if (M.planned.indexOf(+tx) < 0) { M.planned.push(+tx); M.plans.push({ tx: +tx, moves: JSON.parse(j) }); } },
     moneyMoveDone: (tx, i) => { const p = M.plans.find(x => x.tx === +tx); const m = p.moves[+i]; m.done = 2; addPot(m.pot, m.amount, '직접 옮김 체크'); },
+    voiceState: () => JSON.stringify({ hasKey: !!window._vk, keyHint: 'AIza…x9Qk', on: true, name: window._vn || 'ko-KR-Chirp3-HD-Aoede', rate: 1.05, err: '', cached: 8 }),
+    voiceSet: j => { const o = JSON.parse(j); if (o.key) window._vk = o.key; if (o.name) window._vn = o.name; }, voiceClearCache: () => {},
+    voicePreview: () => setTimeout(() => window.voiceResult('ok'), 200),
     moneySetBoss: () => {}, moneyIngest: () => 'fail', moneySprint: (t, m) => { M.sprint = { day: key(workDate(Date.now())), start: Date.now(), end: Date.now() + m * 60000, base: 53000, target: +t }; }
   };
 }
