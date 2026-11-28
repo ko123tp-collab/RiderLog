@@ -96,8 +96,16 @@ object Sync {
             val to = from + 24 * 3600_000L
             cal.add(Calendar.DAY_OF_MONTH, 1)
             val o = JSONObject(db.dataJson(from, to))
-            if (o.getJSONArray("events").length() == 0 && o.getJSONArray("shifts").length() == 0) continue
             val day = dayFmt.format(Date(from))
+            if (o.getJSONArray("events").length() == 0 && o.getJSONArray("shifts").length() == 0) {
+                // 테스트 운행을 지워서 비게 된 최근 날: 예전에 올린 파일이 있으면 빈 기록으로 덮어씀
+                val pth = "days/$day.json"
+                if (from >= now - 2 * 24 * 3600_000L && JSONObject(p.getString("hashes", "{}") ?: "{}").has(pth)) {
+                    o.put("points", org.json.JSONArray()); o.remove("stores")
+                    if (put(ctx, repo, token, pth, o.toString(1).toByteArray())) uploaded++
+                }
+                continue
+            }
             // 정산표 한 줄
             val row = dayRow(o, from, to)
             months.getOrPut(monthFmt.format(Date(from))) { StringBuilder() }.append(day).append(',').append(row).append('\n')

@@ -111,6 +111,7 @@ class ScreenReaderService : AccessibilityService() {
         val pkg = ev.packageName?.toString() ?: return
         if (pkg == packageName || pkg == "com.android.systemui") return
         val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+        if (pkg == BAEMIN && TrackingService.running) TrackingService.markBaemin(this) // 테스트 운행 구분용
 
         // 어떤 앱이 쓰였는지 '이름'만 기억해서 설정 화면 목록에 보여 줌
         if (ev.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) rememberApp(pkg)

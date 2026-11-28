@@ -356,21 +356,29 @@ object Secretary {
         "쉬고 오셨어요? 다시 힘내 봐요, 마스터!"
     )
 
-    fun onStart(ctx: Context) {
+    /** 운행 시작: 바로 말할 첫인사를 돌려줌 (없으면 null) */
+    fun onStart(ctx: Context): String? {
         clear()
-        fetchDaily(ctx)
-        if (level(ctx) == 0) return
+        try { fetchDaily(ctx) } catch (e: Exception) {}
+        if (level(ctx) == 0) return null
         val p = prefs(ctx)
         val pausedAt = p.getLong("pauseAt", 0L)
         p.edit().remove("pauseAt").apply()
         if (System.currentTimeMillis() - pausedAt < 3 * 3600_000L) {
             // 일시 정지에서 돌아옴
             val v = vars(ctx)
-            val t = RESUME_LINES.shuffled().mapNotNull { fill(it, v) }.firstOrNull()
-            if (t != null) enqueueRaw(t, 3)
-            return
+            return RESUME_LINES.shuffled().mapNotNull { fill(it, v) }.firstOrNull()
         }
-        enqueue("start", 3)
+        val v = vars(ctx)
+        return line(ctx, if (isOffDay(ctx)) "start_off" else "start", v)
+            ?: line(ctx, "start", v)
+            ?: "마스터, 운행 시작할게요. 오늘도 안전하게 다녀와요."
+    }
+
+    /** 화면이 오늘 날짜로 보스 0원을 넘겼으면 휴무일 */
+    private fun isOffDay(ctx: Context): Boolean {
+        val bj = try { JSONObject(Money.prefsBoss(ctx) ?: "{}") } catch (e: Exception) { JSONObject() }
+        return bj.optString("day") == Money.dayKey(System.currentTimeMillis()) && bj.optInt("bossG") <= 0
     }
 
     fun endLine(ctx: Context): String? {

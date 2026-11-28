@@ -186,6 +186,39 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "rider.db", n
         return writableDatabase.insert("shifts", null, cv)
     }
 
+    /** 이 운행에 기록된 이벤트 수 (카메라 통과 기록은 빼고) */
+    fun shiftActivity(id: Long): Int =
+        readableDatabase.rawQuery("SELECT COUNT(*) FROM events WHERE shift_id=? AND type<>'CAMPASS'", arrayOf(id.toString())).use { c ->
+            if (c.moveToFirst()) c.getInt(0) else 0
+        }
+
+    /** 테스트로 켰다 끈 운행을 통째로 지움 (운행·GPS·카메라 통과 기록) */
+    fun deleteShift(id: Long) {
+        val d = writableDatabase
+        d.beginTransaction()
+        try {
+            val a = arrayOf(id.toString())
+            d.delete("events", "shift_id=?", a)
+            d.delete("points", "shift_id=?", a)
+            try { d.delete("trips", "shift_id=?", a) } catch (e: Exception) {}
+            d.delete("shifts", "id=?", a)
+            d.setTransactionSuccessful()
+        } finally {
+            d.endTransaction()
+        }
+    }
+
+    /** 예전에 남은 테스트 운행 정리: 5분 미만 + 배달 기록 하나도 없는 운행. 지운 개수 */
+    fun purgeTestShifts(): Int {
+        val ids = ArrayList<Long>()
+        readableDatabase.rawQuery(
+            "SELECT s.id FROM shifts s WHERE s.end_ts IS NOT NULL AND s.end_ts - s.start_ts < 300000 " +
+                "AND NOT EXISTS (SELECT 1 FROM events e WHERE e.shift_id = s.id AND e.type <> 'CAMPASS')", null
+        ).use { c -> while (c.moveToNext()) ids.add(c.getLong(0)) }
+        for (i in ids) deleteShift(i)
+        return ids.size
+    }
+
     fun endShift(ts: Long) {
         val cv = ContentValues()
         cv.put("end_ts", ts)

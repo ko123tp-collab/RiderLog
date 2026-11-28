@@ -688,7 +688,7 @@ function applyThemeClass() {
   document.documentElement.classList.toggle('dark', dark);
 }
 function setThemeMode(m) { if (A.setTheme) A.setTheme(m); applyThemeClass(); render(); }
-function startShift() { try { localStorage.removeItem('paused'); } catch (e) {} A.startShift(); setTimeout(render, 900); }
+function startShift() { try { localStorage.removeItem('paused'); } catch (e) {} try { moneyCtx(); } catch (e) {} A.startShift(); setTimeout(render, 900); }
 /* 일시 정지: 기록은 멈추지만 오늘 운행이 끝난 건 아님 (저지선 안 뜸) */
 function pausedInfo() {
   try { const p = JSON.parse(localStorage.getItem('paused') || 'null'); if (p && p.day === key(workDate(Date.now()))) return p; } catch (e) {}

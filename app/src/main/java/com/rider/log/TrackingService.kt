@@ -65,6 +65,17 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
 
         @Volatile
         var instance: TrackingService? = null
+
+        /** 이번 운행 중 배민 앱을 한 번이라도 켰는지 (안 켰으면 테스트 운행으로 보고 기록 안 남김) */
+        @Volatile
+        var baeminSeen = false
+
+        fun markBaemin(ctx: android.content.Context) {
+            if (baeminSeen) return
+            baeminSeen = true
+            val id = instance?.shiftId ?: return
+            ctx.getSharedPreferences("app", android.content.Context.MODE_PRIVATE).edit().putLong("bmShift", id).apply()
+        }
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -136,15 +147,23 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
         if (!running) {
             running = true
             instance = this
+            baeminSeen = getSharedPreferences("app", MODE_PRIVATE).getLong("bmShift", -1L) == shiftId
             db.purgeDropAddresses()
             alerter = Alerter(this)
+            if (open == null) Thread { try { db.purgeTestShifts() } catch (e: Exception) {} }.start()
             reloadCameras()
             startLocation()
             main.postDelayed(syncTick, 15 * 60_000L)
             main.postDelayed(gameTick, 60_000L)
             main.postDelayed(notifTick, 5_000L)
             main.postDelayed(secTick, 20_000L)
-            if (open == null || intent != null) Secretary.onStart(this)
+            if (open == null || intent != null) {
+                // 시작 인사는 출발 전이라 바로 말함 (GPS·정지 기다리지 않음)
+                Thread {
+                    val hi = try { Secretary.onStart(this) } catch (e: Exception) { null }
+                    if (hi != null) main.postDelayed({ if (running) alerter?.speak(hi) }, 600)
+                }.start()
+            }
             if (overlayEnabled(this)) showBar()
         }
         return START_STICKY
@@ -171,18 +190,31 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
         }
     }
 
+    /** 테스트 운행인지: 배민을 한 번도 안 켰고, 배달 기록도 없고, 짧은 운행 */
+    private fun isTestShift(): Boolean {
+        val start = db.openShiftStart() ?: return false
+        val dur = System.currentTimeMillis() - start
+        if (dur > 2 * 3600_000L) return false // 2시간 넘게 켜 둔 건 일단 남김
+        if (db.shiftActivity(shiftId) > 0) return false
+        if (baeminSeen) return false
+        // 화면 읽기(접근성)가 꺼져 있으면 배민을 켰는지 알 수 없으니 10분 미만만 테스트로 봄
+        if (!ScreenReaderService.isEnabled(this) && dur > 10 * 60_000L) return false
+        return true
+    }
+
     private fun finishShift() {
+        val test = try { isTestShift() } catch (e: Exception) { false }
         instance = null
         main.removeCallbacks(syncTick)
         main.removeCallbacks(gameTick)
         main.removeCallbacks(notifTick)
         main.removeCallbacks(secTick)
-        Sync.runAsync(this) // 운행 종료 시 마지막 업로드
+        if (!test) Sync.runAsync(this) // 운행 종료 시 마지막 업로드 (테스트 운행은 지운 뒤에 올림)
         alerter?.shutdown()
         alerter = null
         // 비서 마무리 인사 (따로 음성을 잠깐 띄워서 말하고 정리)
         try {
-            val bye = Secretary.endLine(this)
+            val bye = if (test) (if (Secretary.level(this) > 0) "테스트 운행이라 기록은 안 남길게요, 마스터." else null) else Secretary.endLine(this)
             Secretary.clear()
             if (bye != null) {
                 val a = Alerter(applicationContext)
@@ -192,6 +224,11 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
         } catch (e: Exception) {
         }
         db.endShift(System.currentTimeMillis())
+        if (test) {
+            try { db.deleteShift(shiftId) } catch (e: Exception) {}
+            Sync.runAsync(this) // 혹시 이미 올라간 기록이 있으면 지운 상태로 다시 올림
+        }
+        baeminSeen = false
         cleanup()
         running = false
         stopForeground(STOP_FOREGROUND_REMOVE)
