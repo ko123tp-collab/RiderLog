@@ -354,7 +354,12 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
         var minDist = Double.MAX_VALUE
         var lastExit = 0L
         var speedAtMin = 0f
+        // 방향 학습용: 카메라 60m 안으로 들어왔다 나갈 때까지 가장 가까웠던 거리와 그때 방향
+        var near = false
+        var nearMin = Double.MAX_VALUE
+        var nearHeading: Float? = null
     }
+    private var camLearn: Map<Long, CamLearn.Learn> = emptyMap()
 
     private val camStates = HashMap<Long, CamState>()
     private var headingLoc: Location? = null
@@ -363,9 +368,17 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
     private var lastSpeakTs = 0L
     private var lastChimeTs = 0L
 
+    /** "전방 50킬로, 후면 단속 카메라입니다." (제한속도를 넘고 있으면 "속도를 줄이세요") */
+    private fun camMessage(limit: Int, kmh: Double): String {
+        if (limit <= 0) return "전방에 후면 단속 카메라가 있습니다."
+        val base = "전방 ${limit}킬로, 후면 단속 카메라입니다."
+        return if (kmh > limit + 5) "$base 속도를 줄이세요." else base
+    }
+
     private fun reloadCameras() {
         cams = db.cameras().filter { it.confirmed }
         camStates.keys.retainAll(cams.map { it.id }.toSet())
+        camLearn = try { CamLearn.all(this) } catch (e: Exception) { emptyMap() }
     }
 
     /** 진행 방향: GPS가 주는 방향을 우선, 없으면 최근 이동으로 계산 */
@@ -410,6 +423,25 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
             val target = Location("cam").apply { latitude = c.lat; longitude = c.lng }
             val d = loc.distanceTo(target).toDouble()
             val st = camStates.getOrPut(c.id) { CamState() }
+            // 방향 학습: 60m 안에 들어왔다가 90m 밖으로 나가면 한 번 지나간 걸로 기록
+            if (d < 60 && h != null) {
+                st.near = true
+                if (d < st.nearMin) { st.nearMin = d; st.nearHeading = h }
+            } else if (st.near && d > 90) {
+                val nh = st.nearHeading
+                if (nh != null && st.nearMin < 60) {
+                    val md = st.nearMin
+                    val cid = c.id
+                    Thread {
+                        try {
+                            CamLearn.record(this, cid, nh, md)
+                            camLearn = CamLearn.all(this)
+                        } catch (e: Exception) {
+                        }
+                    }.start()
+                }
+                st.near = false; st.nearMin = Double.MAX_VALUE; st.nearHeading = null
+            }
             if (!st.alerted) {
                 if (d > 300 || h == null || !moving || now - st.lastExit < 60000) continue
                 val diff = angleDiff(loc.bearingTo(target), h)
@@ -417,12 +449,23 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
                 val rad = Math.toRadians(diff.toDouble())
                 val along = d * cos(rad)
                 val lateral = d * sin(rad)
-                if (along < 25 || lateral > 45) continue
+                if (along < 25) continue
+                val lr = camLearn[c.id]
+                if (lr?.dir != null) {
+                    // 단속 방향을 알고 있으면 그 방향으로 갈 때만
+                    if (angleDiff(h, lr.dir) > 60f || lateral > 45) continue
+                } else if (lr?.center == true) {
+                    if (lateral > 45) continue // 도로 중앙에 찍힌 카메라: 양방향 다
+                } else {
+                    // 카메라(길가)와 가깝게 지나갈 때만: 멀리서는 GPS 오차를 감안해 조금 넉넉하게
+                    if (along > 220 || lateral > 12 + along * 0.05) continue
+                }
                 st.alerted = true
                 st.minDist = d
                 if (now - lastSpeakTs > 8000) {
                     lastSpeakTs = now
-                    alerter?.speak("전방에 후면단속 카메라가 있습니다.")
+                    val kmh = if (loc.hasSpeed()) loc.speed * 3.6 else 0.0
+                    alerter?.speak(camMessage(c.speed, kmh))
                 }
             } else {
                 if (d < st.minDist) {

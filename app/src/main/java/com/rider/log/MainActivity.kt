@@ -575,7 +575,7 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun voicePreview(name: String, rate: String, text: String) {
             runOnUiThread {
-                previewAlerter().preview(text.ifBlank { "전방에 후면단속 카메라가 있습니다." }, name, rate.toFloatOrNull() ?: 1.05f) { r ->
+                previewAlerter().preview(text.ifBlank { "전방 50킬로, 후면 단속 카메라입니다." }, name, rate.toFloatOrNull() ?: 1.05f) { r ->
                     val safe = JSONObject.quote(r)
                     if (::web.isInitialized) web.evaluateJavascript("window.voiceResult && voiceResult($safe)", null)
                 }
@@ -622,7 +622,7 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
-        fun getCameras(): String = db.camerasJson()
+        fun getCameras(): String = CamLearn.annotate(this@MainActivity, db.camerasJson())
 
         @JavascriptInterface
         fun addCamera(lat: String, lng: String, speed: String): String {
@@ -634,6 +634,7 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun updateCamera(id: String, json: String) {
             db.updateCamera(id.toLong(), json)
+            try { if (JSONObject(json).has("lat")) CamLearn.reset(this@MainActivity, id.toLong()) } catch (e: Exception) {}
             notifyCams()
         }
 
@@ -653,7 +654,7 @@ class MainActivity : Activity() {
 
         @JavascriptInterface
         fun testVoice() {
-            runOnUiThread { previewAlerter().speak("전방에 후면단속 카메라가 있습니다.") }
+            runOnUiThread { previewAlerter().speak("전방 50킬로, 후면 단속 카메라입니다.") }
         }
 
         @JavascriptInterface
