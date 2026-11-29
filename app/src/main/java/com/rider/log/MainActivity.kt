@@ -492,6 +492,19 @@ class MainActivity : Activity() {
             Game.useTicket(this@MainActivity, id.toLong())
         }
 
+        /** 배달 결제에 배달권 쓰기 */
+        @JavascriptInterface
+        fun useTicketFor(id: String, txId: String) {
+            Game.useTicket(this@MainActivity, id.toLong(), txId.toLongOrNull() ?: 0)
+        }
+
+        @JavascriptInterface
+        fun gameGrant(kind: String, key: String): Boolean = Game.grantFrom(this@MainActivity, kind, key)
+
+        @JavascriptInterface
+        fun ticketNoop() {
+        }
+
         // ---------- 가계부 ----------
 
         @JavascriptInterface

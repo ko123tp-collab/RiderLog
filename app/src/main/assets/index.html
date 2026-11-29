@@ -454,12 +454,33 @@ function levelUpCheck(g) {
     setTimeout(() => {
       const m = document.createElement('div'); m.className = 'modal';
       m.innerHTML = '<div class="box"><div style="font-weight:800;letter-spacing:3px;opacity:.8">LEVEL UP</div><div class="big-lv">Lv ' + g.level + '</div><div style="font-size:18px;font-weight:800;margin-top:6px">' + esc(g.title) + '</div>' +
-        (g.level % 10 === 0 ? '<div style="margin-top:14px;color:#FFC27A;font-weight:800">🎟️ 조기 퇴근권 획득!</div>' : '') + '<div style="margin-top:18px;opacity:.6;font-size:13px">눌러서 닫기</div></div>';
+        (g.level % 10 === 0 ? '<div style="margin-top:14px;color:#FFC27A;font-weight:800">🍔 배달권 획득!</div>' : '') + '<div style="margin-top:18px;opacity:.6;font-size:13px">눌러서 닫기</div></div>';
       m.onclick = () => m.remove(); document.body.appendChild(m);
     }, 300);
   }
 }
-function useTicket(id) { if (confirm('조기 퇴근권을 사용할까요? 오늘은 마음 편히 일찍 들어가세요!')) { A.useTicket(String(id)); st.game = null; render(); } }
+function useTicket(id) { if (confirm('배달권을 한 장 쓸까요? 한 장에 3만 원까지예요. 맛있게 드세요!')) { A.useTicket(String(id)); st.game = null; render(); } }
+/* ----- 배달권: 이번 주(수~화) 배달 결제 찾기 ----- */
+function dlvSkipped() { try { return JSON.parse(localStorage.getItem('dlvSkip') || '[]'); } catch (e) { return []; } }
+function deliveryInfo(g) {
+  let M = null; try { M = (st.mc && st.mc.M) || JSON.parse(A.moneyState()); } catch (e) { return null; }
+  const wk = parseKey(g.week || key(wkStart(workDate(Date.now())))).getTime();
+  const dl = (M.txs || []).filter(t => t.kind === 'out' && t.target === 'cat:배달음식');
+  const week = dl.filter(t => t.ts >= wk);
+  const linked = new Set(g.tickets.filter(t => t.tx).map(t => t.tx));
+  const skip = new Set(dlvSkipped());
+  const ask = dl.filter(t => Date.now() - t.ts < 2 * DAY && !linked.has(t.id) && !skip.has(t.id));
+  return { week, ask, sum: week.reduce((a, t) => a + t.amount, 0), withTicket: week.filter(t => linked.has(t.id)).length };
+}
+function deliveryCard(g) {
+  const info = deliveryInfo(g); if (!info || !info.ask.length) return '';
+  const t = info.ask[0], free = g.tickets.filter(x => !x.used);
+  const over = Math.max(0, t.amount - (g.ticketLimit || 30000));
+  return '<div class="card update"><div class="row between"><b>🍔 배달 결제를 찾았어요</b><span class="muted" style="font-size:12px">배달권 ' + free.length + '장</span></div>' +
+    '<div style="margin:6px 0 10px;font-size:14px">' + esc(t.party || '배달') + ' · <b>' + num(t.amount) + '원</b> · ' + mWhen(t.ts) + (over ? '<div class="muted" style="font-size:12px">3만 원 넘는 ' + num(over) + '원은 생활비에서 쓴 걸로 볼게요</div>' : '') + '</div>' +
+    '<div class="row">' + (free.length ? '<button class="btn pri" style="flex:1" onclick="A.useTicketFor(\'' + free[free.length - 1].id + '\',\'' + t.id + '\');st.game=null;render()">🎟️ 배달권 1장 쓰기</button>' : '<span class="muted" style="flex:1;font-size:12px">배달권이 없어요. 이번 주 배달 횟수에만 기록할게요.</span>') +
+    '<button class="btn" onclick="try{const a=dlvSkipped();a.push(' + t.id + ');localStorage.setItem(\'dlvSkip\',JSON.stringify(a.slice(-50)))}catch(e){};render()">' + (free.length ? '이번엔 그냥' : '확인') + '</button></div></div>';
+}
 function dexTier(v) { return v >= 30 ? ['t4', '다이아'] : v >= 10 ? ['t3', '골드'] : v >= 3 ? ['t2', '실버'] : ['t1', '브론즈']; }
 function dexRank(n) { const r = [[1000, '전설의 도감'], [300, '강남·서초 백과사전'], [100, '미식 지도 제작자'], [30, '맛집 탐험가'], [10, '수집가 입문'], [0, '빈 도감']]; return r.find(x => n >= x[0]); }
 /* ================= 모험 기록 ================= */
@@ -531,7 +552,7 @@ function renderAdv() {
     stat('계약 승리', (L.contractWins || 0) + '번', '집 앞 역전') + stat('최고 콤보', (L.bestCombo || 0) + '콤보', '') + stat('S 성적', (L.gradeS || 0) + '번', L.bestHour ? '최고 한 시간 ' + num(L.bestHour) + '원' : '') +
     stat('하루 최다', (L.bestCount || 0) + '건', '') + '</div></div>';
   // 보상
-  h += '<div class="card" onclick="setTab(\'vault\')" style="cursor:pointer"><div class="row between"><b>🪙 보상 금고 · 🎟️ 퇴근권</b>' + CHEV + '</div><div class="muted" style="font-size:12px;margin-top:4px">목표(보스+저축)를 넘겨 번 돈의 30%만 쌓여요. 본전만 찍은 날엔 0원이라 돈 계획이 안 꼬여요.</div></div>';
+  h += '<div class="card" onclick="setTab(\'vault\')" style="cursor:pointer"><div class="row between"><b>🪙 보상 금고 · 🍔 배달권</b>' + CHEV + '</div><div class="muted" style="font-size:12px;margin-top:4px">목표(보스+저축)를 넘겨 번 돈의 30%만 쌓여요. 본전만 찍은 날엔 0원이라 돈 계획이 안 꼬여요.</div></div>';
   return h;
 }
 /* ================= 화면: 홈 ================= */
@@ -1130,7 +1151,8 @@ function gameCard() {
   }
   h += '<div class="chips"><button class="chip" onclick="setTab(\'adv\')"><div class="k">🗼 모험 기록</div><div class="v">' + esc(advChipText()) + '</div></button>' +
     '<button class="chip" onclick="setTab(\'vault\')"><div class="k">🪙 보상 금고</div><div class="v">' + num(g.vault.pending) + '원</div></button>' +
-    '<button class="chip" onclick="setTab(\'vault\')"><div class="k">🎟️ 퇴근권</div><div class="v">' + unused + '장</div></button></div></div>';
+    '<button class="chip" onclick="setTab(\'vault\')"><div class="k">🍔 배달권</div><div class="v">' + unused + ' / ' + (g.ticketMax || 5) + '장</div></button></div></div>';
+  h = deliveryCard(g) + h;
   h += '<div class="card"><div class="row between" style="margin-bottom:2px"><h2 style="margin:0">오늘의 퀘스트</h2><span class="muted" style="font-size:12px">완료 시 +3,000 XP</span></div>';
   for (const q of g.quests) {
     const p = Math.min(1, q.progress / q.target);
@@ -1209,13 +1231,14 @@ function renderVault() {
   }
   if (!(g.vaultLog || []).length) h += '<div class="empty">아직 내역이 없어요</div>';
   h += '</div>';
-  h += '<div class="card"><h2>🎟️ 조기 퇴근권 ' + unused.length + '장</h2>';
-  h += '<div class="muted" style="margin-bottom:8px">10레벨마다 1장, 한 달에 퀘스트 60개를 깨면 1장. 다음: Lv ' + nextLv + ' · 이번 달 퀘스트 ' + g.monthDone + '/60</div>';
+  const di = deliveryInfo(g);
+  h += '<div class="card"><div class="row between"><h2 style="margin:0">🍔 배달권 ' + unused.length + ' / ' + (g.ticketMax || 5) + '장</h2>' + (di ? '<span class="muted" style="font-size:12px">이번 주 배달 ' + di.week.length + '번 · ' + num(di.sum) + '원</span>' : '') + '</div>';
+  h += '<div class="muted" style="margin:6px 0 8px;font-size:12px;line-height:1.6">한 장에 3만 원까지 마음 편히 시켜 먹는 권리예요. 최대 5장까지 모여요.<br>· 매주 수요일 기본 1장<br>· 이번 주 보스 처치 3일 · 주간 레이드 달성 · 미션 올클리어 3번 · 콜사 돌파 5번 · 20분 계약 승리 → 각각 +1장<br>· 10레벨마다 1장 (다음 Lv ' + nextLv + ') · 한 달 퀘스트 60개 (' + g.monthDone + '/60)<br>배달 결제(쿠팡이츠·배민·요기요)가 새마을금고에서 나가면 홈에서 \'배달권 쓸까요?\'를 물어봐요.</div>';
   for (const t of g.tickets) {
     h += '<div class="store"><div><div class="nm">' + esc(t.source) + '</div><div class="muted">' + new Date(t.ts).toLocaleDateString('ko-KR') + (t.used ? ' · ' + new Date(t.used).toLocaleDateString('ko-KR') + ' 사용' : '') + '</div></div>' +
       (t.used ? '<span class="badge b-na">사용함</span>' : '<button class="btn pri" onclick="useTicket(' + t.id + ')">사용</button>') + '</div>';
   }
-  if (!g.tickets.length) h += '<div class="empty">아직 없어요. 장기 목표를 달성하면 생겨요.</div>';
+  if (!g.tickets.length) h += '<div class="empty">아직 없어요. 이번 주 목표를 깨면 생겨요.</div>';
   return h + '</div>';
 }
 function vaultSpend() {
@@ -1903,6 +1926,7 @@ function weekCard(C) {
   // 보너스 휴무권: 이번 주(수~화) 목표를 미리 다 채웠으면 남은 근무일 하루를 쉬어도 계산상 괜찮음
   let bonusOff = '';
   if (w.left <= 0) {
+    try { if (A.gameGrant) A.gameGrant('raid', key(w.mon)); } catch (e) {}
     for (let i = 1; i < 7; i++) {
       const d = addDays(C.today, i), k = key(d);
       if (d > addDays(w.mon, 6)) break;

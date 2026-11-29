@@ -31,7 +31,7 @@ object Money {
 
     /** 가맹점 이름으로 분류 (위에서부터 먼저 맞는 것) */
     private val CATS = listOf(
-        "배달음식" to Regex("배달의민족|우아한형제|쿠팡이츠|요기요|땡겨요"),
+        "배달음식" to Regex("배달의민족|우아한형제|쿠팡이츠|쿠팡\\s*주식회사|쿠팡\\(주\\)|요기요|땡겨요"),
         "편의점" to Regex("씨유|CU|GS25|지에스|세븐일레븐|코리아세븐|이마트24|미니스톱", RegexOption.IGNORE_CASE),
         "카페" to Regex("스타벅스|커피|카페|메가엠지씨|컴포즈|빽다방|이디야|투썸|폴바셋|할리스|공차"),
         "식당" to Regex("김밥|국밥|식당|분식|치킨|버거|맥도날드|롯데리아|맘스터치|서브웨이|반점|짬뽕|돈까스|떡볶이|순대|감자탕|냉면|한솥|본죽|도시락|국수|우동|라멘|초밥|고기|족발|보쌈|피자"),
@@ -62,6 +62,11 @@ object Money {
                 try { w.execSQL("ALTER TABLE bill_paid ADD COLUMN source TEXT") } catch (e: Exception) {}
                 w.execSQL("CREATE INDEX IF NOT EXISTS idx_bank_ts ON bank_tx(ts)")
                 w.execSQL("CREATE INDEX IF NOT EXISTS idx_pot_ts ON pot_log(ts)")
+                // 쿠팡이츠 결제는 '쿠팡 주식회사'로 찍힘 → 쇼핑으로 잘못 잡힌 것 바로잡기
+                try {
+                    w.execSQL("UPDATE bank_tx SET target='cat:배달음식' WHERE kind='out' AND target='cat:쇼핑' AND REPLACE(party,' ','') LIKE '%쿠팡주식회사%'")
+                    w.execSQL("UPDATE party_map SET target='cat:배달음식' WHERE target='cat:쇼핑' AND REPLACE(party,' ','') LIKE '%쿠팡주식회사%'")
+                } catch (e: Exception) {}
                 ready = true
             }
         }

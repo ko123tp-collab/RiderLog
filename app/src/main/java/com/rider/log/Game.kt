@@ -68,12 +68,16 @@ object Game {
 
     // ---------------- 저장소 ----------------
 
+    @Volatile
+    private var tkCol = false
+
     private fun db(ctx: Context): SQLiteDatabase {
         val w = Db.get(ctx).writableDatabase
         w.execSQL("CREATE TABLE IF NOT EXISTS quests(day TEXT NOT NULL, idx INTEGER NOT NULL, kind TEXT NOT NULL, target INTEGER NOT NULL, param TEXT, title TEXT NOT NULL, progress INTEGER NOT NULL DEFAULT 0, done_ts INTEGER, PRIMARY KEY(day, idx))")
         w.execSQL("CREATE TABLE IF NOT EXISTS vault(id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, amount INTEGER NOT NULL, note TEXT)")
         w.execSQL("CREATE TABLE IF NOT EXISTS cellvisits(cell INTEGER PRIMARY KEY, days INTEGER NOT NULL, first INTEGER NOT NULL, last INTEGER NOT NULL, lastday INTEGER NOT NULL)")
         w.execSQL("CREATE TABLE IF NOT EXISTS tickets(id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, source TEXT NOT NULL, used_ts INTEGER)")
+        if (!tkCol) { try { w.execSQL("ALTER TABLE tickets ADD COLUMN tx_id INTEGER") } catch (e: Exception) {}; tkCol = true }
         return w
     }
 
@@ -302,25 +306,79 @@ object Game {
             }
             d.update("quests", cv, "day=? AND idx=?", arrayOf(day, r.idx.toString()))
         }
-        // 레벨업 → 10레벨마다 조기 퇴근권
+        // 레벨업 → 10레벨마다 배달권
         val lvBefore = levelOf(xpBefore)[0].toInt()
         val lvAfter = levelOf(totalXp(ctx))[0].toInt()
         if (lvAfter > lvBefore) {
             msgs.add("레벨 업! 레벨 ${lvAfter}이 되었어요.")
-            for (lv in (lvBefore + 1)..lvAfter) if (lv % 10 == 0) {
-                addTicket(d, now, "레벨 $lv 달성")
-                msgs.add("조기 퇴근권을 얻었어요.")
-            }
+            for (lv in (lvBefore + 1)..lvAfter) if (lv % 10 == 0) grant(d, now, "레벨 $lv 달성", msgs)
         }
-        // 한 달 퀘스트 60개 → 조기 퇴근권 (한 달에 한 번)
+        // 한 달 퀘스트 60개 → 배달권 (한 달에 한 번)
         val month = day.substring(0, 7)
         val monthDone = scalarLong(d, "SELECT COUNT(*) FROM quests WHERE done_ts IS NOT NULL AND day LIKE ?", "$month%")
-        val src = "$month 월간 퀘스트 60개"
-        if (monthDone >= 60 && scalarLong(d, "SELECT COUNT(*) FROM tickets WHERE source=?", src) == 0L) {
-            addTicket(d, now, src)
-            msgs.add("이번 달 퀘스트 60개 달성! 조기 퇴근권을 얻었어요.")
-        }
+        if (monthDone >= 60) grant(d, now, "$month 월간 퀘스트 60개", msgs)
+        try { weeklyGrants(ctx, d, now, msgs) } catch (e: Exception) {}
         return msgs
+    }
+
+    const val TICKET_MAX = 5
+    const val TICKET_LIMIT = 30_000
+
+    /** 이번 주(수~화) 시작 날짜 */
+    fun weekKey(now: Long): String {
+        val c = Calendar.getInstance()
+        c.timeInMillis = dayStart(now)
+        val back = (c.get(Calendar.DAY_OF_WEEK) - Calendar.WEDNESDAY + 7) % 7
+        c.add(Calendar.DAY_OF_MONTH, -back)
+        return SimpleDateFormat("yyyy-MM-dd", Locale.KOREA).format(c.time)
+    }
+
+    /** 주간 배달권: 기본 1장, 보스 처치 3일, 미션 올클리어 3번, 콜사 돌파 5번, 20분 계약 승리 */
+    private fun weeklyGrants(ctx: Context, d: SQLiteDatabase, now: Long, msgs: MutableList<String>) {
+        val wk = weekKey(now)
+        val today = dayKey(now)
+        grant(d, now, "주간 기본 ($wk)", msgs)
+        val days = ArrayList<String>()
+        run {
+            val c = Calendar.getInstance()
+            c.time = SimpleDateFormat("yyyy-MM-dd", Locale.KOREA).parse(wk)!!
+            for (i in 0 until 7) {
+                val k = SimpleDateFormat("yyyy-MM-dd", Locale.KOREA).format(c.time)
+                if (k > today) break
+                days.add(k); c.add(Calendar.DAY_OF_MONTH, 1)
+            }
+        }
+        val log = Money.bossLogJson(ctx)
+        val kills = days.count { k -> val e = log.optJSONObject(k); e != null && e.optInt("g") > 0 && e.optLong("gross") >= e.optInt("g") }
+        if (kills >= 3) grant(d, now, "보스 처치 3일 ($wk)", msgs)
+        val clears = days.count { k -> scalarLong(d, "SELECT COUNT(*) FROM quests WHERE day=? AND done_ts IS NOT NULL", k) >= 3 }
+        if (clears >= 3) grant(d, now, "미션 올클리어 3번 ($wk)", msgs)
+        val p = ctx.getSharedPreferences("adv", Context.MODE_PRIVATE)
+        var breaks = 0
+        var won = false
+        for (k in days) {
+            val o = try { JSONObject(p.getString("day_$k", "{}")) } catch (e: Exception) { JSONObject() }
+            breaks += o.optInt("breaks"); if (o.optBoolean("ctWon")) won = true
+        }
+        if (breaks >= 5) grant(d, now, "콜사 돌파 5번 ($wk)", msgs)
+        if (won) grant(d, now, "20분 계약 승리 ($wk)", msgs)
+    }
+
+    /** 같은 이유로는 한 번만. 5장 꽉 차 있으면 안 줌 (그 주 안에 자리 나면 다시 시도) */
+    private fun grant(d: SQLiteDatabase, ts: Long, source: String, msgs: MutableList<String>): Boolean {
+        if (scalarLong(d, "SELECT COUNT(*) FROM tickets WHERE source=?", source) > 0L) return false
+        val held = scalarLong(d, "SELECT COUNT(*) FROM tickets WHERE used_ts IS NULL")
+        if (held >= TICKET_MAX) return false
+        addTicket(d, ts, source)
+        msgs.add("배달권 한 장 획득! ${source.substringBefore(" (")}. 지금 ${held + 1}장이에요.")
+        return true
+    }
+
+    /** 화면에서 주는 배달권 (주간 레이드 달성 등) */
+    fun grantFrom(ctx: Context, kind: String, key: String): Boolean {
+        val src = when (kind) { "raid" -> "주간 레이드 달성 ($key)"; else -> return false }
+        val msgs = ArrayList<String>()
+        return grant(db(ctx), System.currentTimeMillis(), src, msgs)
     }
 
     private fun addTicket(d: SQLiteDatabase, ts: Long, source: String) {
@@ -356,13 +414,14 @@ object Game {
         o.put("questsDone", scalarLong(d, "SELECT COUNT(*) FROM quests WHERE done_ts IS NOT NULL"))
         o.put("monthDone", scalarLong(d, "SELECT COUNT(*) FROM quests WHERE done_ts IS NOT NULL AND day LIKE ?", dayKey(now).substring(0, 7) + "%"))
         val tk = JSONArray()
-        d.rawQuery("SELECT id, ts, source, used_ts FROM tickets ORDER BY id DESC", null).use { c ->
+        d.rawQuery("SELECT id, ts, source, used_ts, tx_id FROM tickets ORDER BY id DESC", null).use { c ->
             while (c.moveToNext()) tk.put(
                 JSONObject().put("id", c.getLong(0)).put("ts", c.getLong(1)).put("source", c.getString(2))
-                    .put("used", if (c.isNull(3)) JSONObject.NULL else c.getLong(3))
+                    .put("used", if (c.isNull(3)) JSONObject.NULL else c.getLong(3)).put("tx", if (c.isNull(4)) JSONObject.NULL else c.getLong(4))
             )
         }
         o.put("tickets", tk)
+        o.put("ticketMax", TICKET_MAX).put("ticketLimit", TICKET_LIMIT).put("week", weekKey(now))
         val visited = scalarLong(d, "SELECT COUNT(*) FROM cellvisits")
         val todayNew = scalarLong(d, "SELECT COUNT(*) FROM cellvisits WHERE first>=?", dayStart(now).toString())
         o.put("explore", JSONObject().put("visited", visited).put("total", Atlas.grid(ctx).total).put("today", todayNew))
@@ -387,9 +446,10 @@ object Game {
         d.insert("vault", null, cv)
     }
 
-    fun useTicket(ctx: Context, id: Long) {
+    fun useTicket(ctx: Context, id: Long, txId: Long = 0) {
         val cv = ContentValues()
         cv.put("used_ts", System.currentTimeMillis())
+        if (txId > 0) cv.put("tx_id", txId)
         db(ctx).update("tickets", cv, "id=? AND used_ts IS NULL", arrayOf(id.toString()))
     }
 
