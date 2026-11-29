@@ -1604,42 +1604,53 @@ function makeMoves(M, P, amount) {
   const n = Math.max(1, Math.round(amount / daily));
   // 근무 중 쓸 돈(n일치)은 새마을금고에 남겨 둠
   let left = Math.max(0, amount - ws * n);
-  const W = Math.max(1, P.wd[P.wd.length - 1]);
   const out = [];
   const owed = P.loans ? P.loans.owed : { fixed: 0, living: 0, off: 0, cash: 0 };
-  // 빌린 돈이 있는 금고를 먼저 (상환이 맨 앞)
-  const order = ['living', 'fixed', 'off', 'cash'].sort((a, b) => (owed[b] > 0) - (owed[a] > 0));
-  for (const pot of order) {
-    if (pot === 'living') {
-      // 생활비: 근무 하루치 입금마다 하루 몫씩 (50만 원 넘게 쌓였으면 빌린 돈 갚는 것만)
-      const full = ((M.pots && M.pots.living) || 0) >= 500000;
-      const a = Math.min(left, Math.max(full ? 0 : M.settings.living * n, Math.ceil(owed.living / 1000) * 1000));
-      if (a >= 1000) { out.push({ pot, amount: a, done: 0 }); left -= a; }
-      continue;
-    }
-    if (pot === 'cash') {
-      if (owed.cash <= 0) continue;
-      const a = Math.min(left, Math.ceil(Math.min(owed.cash, P.rate.cash * n) / 1000) * 1000);
-      if (a >= 1000) { out.push({ pot, amount: a, done: 0 }); left -= a; }
-      continue;
-    }
-    // 앞으로 n 근무일 안에 마감인 돈, 또는 전체를 근무일로 고르게 나눈 몫 중 큰 쪽
-    let due = 0, all = 0;
-    for (const o of P.occ) if (o.pot === pot && o.short > 0 && o.wd >= 1) { all += o.short; if (o.wd <= n) due += o.short; }
-    const need = Math.ceil(Math.max(P.immediate[pot] + Math.max(due, all * n / W), owed[pot]) / 1000) * 1000;
-    const a = Math.min(left, need);
-    if (a >= 1000) { out.push({ pot, amount: a, done: 0 }); left -= a; }
+  const put = (pot, a) => {
+    a = Math.min(left, Math.ceil(a / 1000) * 1000);
+    if (a < 1000) return 0;
+    const m = out.find(x => x.pot === pot);
+    if (m) m.amount += a; else out.push({ pot, amount: a, done: 0 });
+    left -= a; return a;
+  };
+  // 1) 빌린 돈 갚기 (저축에서 빌린 것 포함)
+  for (const pot of ['fixed', 'living', 'off']) if (owed[pot] > 0) put(pot, owed[pot]);
+  if (owed.cash > 0) put('cash', Math.min(owed.cash, P.rate.cash * n));
+  // 2) 생활비: 근무 하루치 입금마다 하루 몫 (50만 원 넘게 쌓였으면 쉼)
+  if (((M.pots && M.pots.living) || 0) < 500000) put('living', Math.max(0, M.settings.living * n - owed.living));
+  // 3) 고정비: 마감 기준. 가장 빠듯한 마감까지 근무일로 나눈 몫(P.rate.fixed) × 이번 입금 일수, 그리고 바로 낼 돈
+  let dueFixed = 0;
+  for (const o of P.occ) if (o.pot === 'fixed' && o.short > 0 && o.wd >= 1 && o.wd <= n) dueFixed += o.short;
+  const needFixed = P.immediate.fixed + Math.max(dueFixed, P.rate.fixed * n);
+  const gotFixed = put('fixed', Math.max(0, needFixed - owed.fixed));
+  const fixedBehind = gotFixed + 999 < needFixed - owed.fixed;
+  // 4) 휴무 용돈: 고정비가 마감 일정에 맞게 채워졌을 때만
+  if (!fixedBehind) {
+    let dueOff = 0;
+    for (const o of P.occ) if (o.pot === 'off' && o.short > 0 && o.wd >= 1 && o.wd <= n) dueOff += o.short;
+    put('off', Math.max(0, P.immediate.off + Math.max(dueOff, P.rate.off * n) - owed.off));
   }
-  // 남은 돈은 '써도 되는 돈'으로 두지 않고, 아직 모자란 고정비·휴무 용돈부터 미리 채움
+  // 5) 남은 돈: 앞으로 모자란 고정비를 끝까지 먼저, 그다음 휴무 용돈
   for (const pot of ['fixed', 'off']) {
     if (left < 1000) break;
+    if (pot === 'off' && fixedBehind) break;
     let short = P.immediate[pot];
     for (const o of P.occ) if (o.pot === pot && o.short > 0 && o.wd >= 1) short += o.short;
     const m = out.find(x => x.pot === pot);
-    const more = Math.min(left, Math.max(0, Math.ceil(short / 1000) * 1000 - (m ? m.amount : 0)));
-    if (more >= 1000) { if (m) m.amount += more; else out.push({ pot, amount: more, done: 0 }); left -= more; }
+    put(pot, Math.max(0, short - (m ? m.amount : 0)));
   }
   return out;
+}
+/** 고정비 마감 점검: 가장 빠듯한 마감과 정산마다 넣어야 할 금액 */
+function fixedSchedule(M, P, pendingFixed) {
+  let cum = 0, worst = null, extra = pendingFixed || 0;
+  for (const o of P.occ) {
+    if (o.pot !== 'fixed' || o.short <= 0 || o.i < 0) continue;
+    cum += o.short;
+    const need = Math.max(0, cum - extra), per = need / Math.max(1, o.wd);
+    if (!worst || per > worst.per) worst = { o, cum, need, per, wd: o.wd };
+  }
+  return worst;
 }
 /** 입금 처리 방식에 따른 옮기기 계획 (null = 계획 없음) */
 function inMoves(M, P, t) {
@@ -1698,8 +1709,8 @@ function moneyCtx(again) {
     }
     // 생활비 계산 방식이 바뀐 뒤 한 번: 아직 하나도 안 옮긴 최근 계획은 새 방식으로 다시 계산
     try {
-      if (!localStorage.getItem('livingV2') && A.moneyReplan) {
-        localStorage.setItem('livingV2', '1');
+      if (!localStorage.getItem('planV3') && A.moneyReplan) {
+        localStorage.setItem('planV3', '1');
         for (const p of (M.plans || [])) {
           const t = M.txs.find(x => x.id === p.tx);
           if (!t || p.moves.some(m => m.done) || Date.now() - t.ts > 6 * DAY) continue;
@@ -1935,6 +1946,19 @@ function moneyToday(C) {
   else {
     h += '<div class="card"><h2 style="margin:0 0 6px">🌙 오늘은 휴무</h2><div class="muted">당근페이 휴무 용돈 <b>' + num(M.pots.off) + '원</b>은 마음껏 써도 되는 돈이에요.' + (P.quest.bonus ? ' 이번 주 저축 퀘스트를 다 깨서 보너스 용돈이에요!' : '') + '</div></div>';
   }
+
+  // 고정비 마감 점검
+  try {
+    const pf = C.pending.filter(m => m.pot === 'fixed').reduce((a, m) => a + m.amount, 0);
+    const w = fixedSchedule(M, P, pf);
+    if (w && w.need > 0) {
+      const o = w.o, d = parseKey(o.due);
+      const tight = w.wd <= 0 || w.per > 0.8 * Math.max(1, P.T);
+      h += '<div class="card' + (tight ? ' update' : '') + '"><div class="row between"><b>📅 고정비 마감 점검</b><span class="muted" style="font-size:12px">' + (d.getMonth() + 1) + '/' + d.getDate() + ' ' + esc(o.name) + '까지</span></div>' +
+        '<div style="margin-top:6px;font-size:14px">' + (d.getMonth() + 1) + '/' + d.getDate() + '까지 나갈 고정비 <b>' + num(w.cum) + '원</b> 중 <b style="color:var(--bad)">' + num(w.need) + '원</b>이 아직 모자라요' + (pf ? ' (옮길 예정 ' + num(pf) + '원 반영)' : '') + '.</div>' +
+        '<div class="muted" style="font-size:12px;margin-top:4px">' + (w.wd > 0 ? '그 전에 남은 근무일 ' + w.wd + '일 → 정산마다 고정비에 <b>' + num(Math.ceil(w.per / 1000) * 1000) + '원</b>씩 넣어야 해요. 나눠 담기 금액과 보스에 이미 반영돼 있어요.' : '마감이 오늘이에요. 다른 금고에서 빌려서라도 먼저 막는 걸 권해요.') + '</div></div>';
+    }
+  } catch (e) {}
 
   // 나눠 담기
   if (C.pending.length) {
