@@ -1734,6 +1734,7 @@ function moneyCtx(again) {
   const f = dayFrom(today);
   const sd = stats(load(f, f + DAY), f, f + DAY);
   const work = !mIsOff(M, tk);
+  const workHold = work ? 0 : M.settings.workSpend;
   const boss = work ? Math.ceil((P.T + M.settings.workSpend + P.immediate.fixed) / 1000) * 1000 : 0;
   const goal = work ? boss + P.quest.target : 0;
 
@@ -1762,7 +1763,9 @@ function moneyCtx(again) {
   let spent = 0;
   for (const t of M.txs) if (t.kind === 'out' && t.target.indexOf('cat:') === 0 && key(workDate(t.ts)) === tk) spent += t.amount;
   return {
-    M, P, fee, today, tk, pending, pendingSum, passHeld, bank, free: bank == null ? null : bank - pendingSum - passHeld,
+    M, P, fee, today, tk, pending, pendingSum, passHeld, bank, workHold,
+    // 휴무일엔 다음 근무일 근무비를 남겨 두고 남는 돈만 '오늘 써도 되는 돈'
+    free: bank == null ? null : (bank - pendingSum - passHeld < 0 ? bank - pendingSum - passHeld : Math.max(0, bank - pendingSum - passHeld - workHold)),
     sd, netToday: netOf(sd.income, sd.c.DELIVER, fee), boss, goal, bossG, goalG, essG, weak, weakUsed, bossEff, goalEff, parts, gross: sd.income, work, spent,
     rank: rankState(M, tk), hours: sd.work / H, sprint: M.sprint && M.sprint.day === tk && Date.now() < M.sprint.end ? M.sprint : null,
     ask: M.txs.filter(t => t.status === 'ask')
@@ -1934,7 +1937,7 @@ function moneyToday(C) {
   if (C.bank == null) h += '<div class="mbig">-</div><div style="font-size:12px;opacity:.7;margin-top:4px">새마을금고 알림이 한 번 오면 잔액이 잡혀요</div>';
   else {
     h += '<div class="mbig" style="' + (C.free < 0 ? 'color:#FF8A8A' : '') + '">' + (C.free < 0 ? '−' + num(-C.free) : num(C.free)) + '원</div>' +
-      '<div style="font-size:12px;opacity:.7;margin-top:4px">잔액 ' + num(C.bank) + '원' + (C.pendingSum ? ' − 아직 안 옮긴 돈 ' + num(C.pendingSum) + '원' : '') + (C.passHeld ? ' − 바로 나갈 돈 ' + num(C.passHeld) + '원' : '') + ' · ' + mWhen(M.bank.ts) + ' 기준</div>';
+      '<div style="font-size:12px;opacity:.7;margin-top:4px">잔액 ' + num(C.bank) + '원' + (C.pendingSum ? ' − 아직 안 옮긴 돈 ' + num(C.pendingSum) + '원' : '') + (C.passHeld ? ' − 바로 나갈 돈 ' + num(C.passHeld) + '원' : '') + (C.workHold ? ' − 내일 근무비 ' + num(C.workHold) + '원' : '') + ' · ' + mWhen(M.bank.ts) + ' 기준</div>';
   }
   if (C.work) {
     const p = Math.min(100, C.spent / Math.max(1, s.workSpend) * 100);
