@@ -25,7 +25,7 @@ object Money {
     const val FEE_PER_CALL = 77
 
     // 알림 예: [출금] 5,900원 9003-2361-****-5 잔액 33,359원 11/28 23:56 씨유서초청동점
-    private val RX = Regex("""\[(입금|출금)\]\s*([\d,]+)원\s+(\S+)\s+잔액\s*(-?[\d,]+)원\s+(\d{1,2})/(\d{1,2})\s+(\d{1,2}):(\d{2})\s*(.*)""")
+    private val RX = Regex("""\[(입금|출금|출금취소|입금취소|승인취소|취소)\]\s*([\d,]+)원\s+(\S+)\s+잔액\s*(-?[\d,]+)원\s+(\d{1,2})/(\d{1,2})\s+(\d{1,2}):(\d{2})\s*(.*)""")
     private val INCOME_RX = Regex("디비|익일|주급|배민|우아한")
     private val POT_HINT_RX = Regex("카카오페이|네이버페이|당근|ATM|CD|현금|자동화기기", RegexOption.IGNORE_CASE)
 
@@ -320,13 +320,15 @@ object Money {
 
     // ---------------- 은행 알림 ----------------
 
-    class Parsed(val kind: String, val amount: Int, val balance: Int, val ts: Long, val party: String, val raw: String)
+    class Parsed(val kind: String, val amount: Int, val balance: Int, val ts: Long, val party: String, val raw: String, val cancel: Boolean = false)
 
     fun parse(text: String, now: Long = System.currentTimeMillis()): Parsed? {
         val t = text.replace(Regex("\\s+"), " ").trim()
         val m = RX.find(t) ?: return null
         val g = m.groupValues
-        val kind = if (g[1] == "입금") "in" else "out"
+        // 출금취소(카드 결제 취소·환불)는 돈이 들어온 것, 입금취소는 나간 것
+        val cancel = g[1].contains("취소")
+        val kind = if (g[1] == "입금" || (cancel && g[1] != "입금취소")) "in" else "out"
         val amount = g[2].replace(",", "").toIntOrNull() ?: return null
         val balance = g[4].replace(",", "").toIntOrNull() ?: 0
         val cal = Calendar.getInstance()
@@ -335,7 +337,7 @@ object Money {
         val year = if (mon > cal.get(Calendar.MONTH) + 2) cal.get(Calendar.YEAR) - 1 else cal.get(Calendar.YEAR)
         cal.set(year, mon - 1, g[6].toInt(), g[7].toInt(), g[8].toInt(), 0)
         cal.set(Calendar.MILLISECOND, 0)
-        return Parsed(kind, amount, balance, cal.timeInMillis, g[9].trim(), m.value)
+        return Parsed(kind, amount, balance, cal.timeInMillis, g[9].trim(), m.value, cancel)
     }
 
     /** 알림 한 줄을 받아 저장·분류. 새로 저장했으면 id, 이미 있던 거면 -1 */
@@ -370,6 +372,24 @@ object Money {
 
     private fun classify(ctx: Context, id: Long, p: Parsed) {
         val d = db(ctx)
+        if (p.cancel) {
+            // 취소: 7일 안에 같은 금액의 반대 방향 거래가 있으면 둘 다 '취소된 결제'(논외)
+            val opp = if (p.kind == "in") "out" else "in"
+            var orig = -1L
+            d.rawQuery(
+                "SELECT id FROM bank_tx WHERE kind=? AND amount=? AND id<>? AND ts>=? AND (target IS NULL OR target<>'void') ORDER BY (party=?) DESC, ts DESC LIMIT 1",
+                arrayOf(opp, p.amount.toString(), id.toString(), (p.ts - 7 * 24 * 3600_000L).toString(), p.party)
+            ).use { c -> if (c.moveToFirst()) orig = c.getLong(0) }
+            val cv = ContentValues()
+            cv.put("target", "void"); cv.put("status", "auto")
+            d.update("bank_tx", cv, "id=?", arrayOf(id.toString()))
+            applyTarget(ctx, id, "void", "auto")
+            if (orig > 0) {
+                d.update("bank_tx", cv, "id=?", arrayOf(orig.toString()))
+                applyTarget(ctx, orig, "void", "auto")
+            }
+            return
+        }
         var target: String
         var status: String
         val mapped = mapOf(d, p.party)

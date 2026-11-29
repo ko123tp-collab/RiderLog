@@ -37,7 +37,7 @@ class BankListener : NotificationListenerService() {
             val title = ex.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: ""
             val text = ex.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
                 ?: ex.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: return
-            if (!text.contains("[입금]") && !text.contains("[출금]")) return
+            if (!Regex("\\[(입금|출금)(취소)?\\]|\\[(승인)?취소\\]").containsMatchIn(text)) return
             val label = try {
                 packageManager.getApplicationLabel(packageManager.getApplicationInfo(sbn.packageName, 0)).toString()
             } catch (e: Exception) {

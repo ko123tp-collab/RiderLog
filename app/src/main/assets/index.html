@@ -1926,6 +1926,7 @@ function tgtText(t, M) {
   const p = t.split(':');
   if (p[0] === 'pot') return POTS[p[1]] ? POTS[p[1]].app + '로 옮김' : t;
   if (p[0] === 'potback') return POTS[p[1]] ? POTS[p[1]].app + '에서 되돌림' : t;
+  if (t === 'void') return '취소된 결제 (논외)';
   if (p[0] === 'potloan') return POTS[p[1]] ? POTS[p[1]].app + '에서 빌려 옴' : t;
   if (p[0] === 'cat') return p[1];
   if (p[0] === 'bill') { const b = M.bills.find(x => x.id === +p[1]); return (b ? b.name : '고정비') + ' 납부'; }
