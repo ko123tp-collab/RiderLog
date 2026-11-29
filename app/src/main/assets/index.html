@@ -809,7 +809,11 @@ function buildTrips(data) {
   const code = e => (e.note && /^[A-Z0-9]{4}$/.test(e.note)) ? e.note : null;
   const nameOf = e => storeName(data, e.store) || ((e.type === 'ACCEPT' || e.type === 'OFFER') && e.note ? String(e.note).split(' · ')[0] : null);
   let lastOffer = null;
-  for (const e of data.events) {
+  const evs = data.events;
+  // 뒤에 이 코드로 완료가 또 나오는지 (코드 오인식 보정용)
+  const laterDeliver = (i, c) => { for (let j = i + 1; j < evs.length; j++) if (evs[j].type === 'DELIVER' && code(evs[j]) === c) return true; return false; };
+  for (let ei = 0; ei < evs.length; ei++) {
+    const e = evs[ei];
     if (e.type === 'OFFER') { lastOffer = e; continue; }
     if (e.type === 'REJECT') { lastOffer = null; continue; }
     if (e.type === 'ACCEPT') {
@@ -820,8 +824,10 @@ function buildTrips(data) {
     if (['ARRIVE', 'READY', 'PICKUP', 'DELIVER'].indexOf(e.type) < 0) continue;
     const k = e.type.toLowerCase(), c = code(e), nm = nameOf(e);
     let t = (c && open.find(x => x.code === c)) || (nm && open.find(x => !x[k] && x.store === nm && (!x.code || !c))) || open.find(x => !x[k] && (!x.code || !c));
+    // 완료 코드가 잘못 읽힌 경우: 픽업해서 들고 있던 주문 중 가장 오래된 것 (그 코드로 나중에 완료가 따로 안 나오면)
+    if (!t && e.type === 'DELIVER') t = open.filter(x => x.pickup && !x.deliver && !(x.code && laterDeliver(ei, x.code))).sort((a, b) => a.pickup.ts - b.pickup.ts)[0];
     if (!t) { t = { store: nm, code: null }; trips.push(t); open.push(t); }
-    t[k] = e; if (c) t.code = c; if (!t.store && nm) t.store = nm;
+    t[k] = e; if (c && !t.code) t.code = c; if (!t.store && nm) t.store = nm;
     if (e.type === 'DELIVER') open.splice(open.indexOf(t), 1);
   }
   trips.forEach((t, i) => {
@@ -831,6 +837,17 @@ function buildTrips(data) {
     t.fare = t.deliver && t.deliver.amount != null ? t.deliver.amount : (t.offer ? t.offer.amount : null);
     t.pickAddr = (t.arrive && t.arrive.addr) || (t.pickup && t.pickup.addr) || null;
     t.dropAddr = (t.deliver && t.deliver.addr) || (t.accept && t.accept.addr) || (t.offer && t.offer.addr) || null;
+  });
+  // 앞 배달을 들고 가는 중에 수락한 건: 그 앞 배달을 마친 뒤부터가 이 건의 이동
+  trips.forEach(t => {
+    t.go = t.start; t.prev = null; t.via = [];
+    const reach = (t.arrive || t.pickup || t.deliver || t.accept).ts;
+    for (const x of trips) {
+      if (x === t || !x.deliver) continue;
+      const dt = x.deliver.ts;
+      if (dt > t.start && dt <= reach && dt >= t.go) { t.go = dt; t.prev = x; }
+      if (t.pickup && t.deliver && dt > t.pickup.ts && dt < t.deliver.ts) t.via.push(x);
+    }
   });
   return trips;
 }
@@ -870,10 +887,10 @@ function renderDay() {
     h += '<div class="card"><h2>배달 ' + trips.length + '건</h2>';
     if (!trips.length) h += '<div class="empty">배달 기록이 없어요</div>';
     trips.forEach((tr, i) => {
-      const km = pathKm(track, tr.start, tr.end);
+      const km = pathKm(track, tr.go, tr.end);
       h += '<div class="store" onclick="openTrip(' + i + ')"><div style="flex:1;min-width:0"><div class="row between"><b>#' + tr.no + ' · ' + clock(tr.start) + ' ' + esc(tr.store || '가게 미확인') + '</b><b>' + (tr.fare != null ? won(tr.fare) : '') + '</b></div>' +
         '<div class="muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">→ ' + esc(tr.dropAddr || '전달지 주소 없음') + '</div>' +
-        '<div class="muted" style="font-size:12px">' + (tr.deliver ? mins(tr.end - tr.start) : '진행 중') + (km > 0 ? ' · ' + km.toFixed(1) + 'km' : '') + (tr.arrive && tr.pickup ? ' · 가게 대기 ' + mins(tr.pickup.ts - tr.arrive.ts) : '') + '</div></div>' +
+        '<div class="muted" style="font-size:12px">' + (tr.deliver ? mins(tr.end - tr.go) : '진행 중') + (km > 0 ? ' · ' + km.toFixed(1) + 'km' : '') + (tr.arrive && tr.pickup ? ' · 가게 대기 ' + mins(tr.pickup.ts - tr.arrive.ts) : '') + '</div></div>' +
         '<svg class="i" viewBox="0 0 24 24" style="width:18px;height:18px;color:var(--faint);flex:none"><path d="m9 6 6 6-6 6"/></svg></div>';
     });
     h += '</div>';
@@ -912,13 +929,14 @@ function renderTrip(data, f, t) {
     row('콜', tr.offer, tr.offer && tr.offer.amount != null ? won(tr.offer.amount) : '') +
     row('수락', tr.accept, tr.offer && tr.accept ? '콜 후 ' + mins(tr.accept.ts - tr.offer.ts) : '') +
     row('조리완료', tr.ready, '') +
-    row('가게 도착', tr.arrive, tr.accept && tr.arrive ? '수락 후 ' + mins(tr.arrive.ts - tr.accept.ts) : '') +
+    (tr.prev ? '<tr><td>앞 배달 끝</td><td>' + clockS(tr.go) + '</td><td>#' + tr.prev.no + ' ' + esc(tr.prev.store || '') + ' 완료 후 출발</td></tr>' : '') +
+    row('가게 도착', tr.arrive, tr.prev && tr.arrive ? '출발 후 ' + mins(tr.arrive.ts - tr.go) : tr.accept && tr.arrive ? '수락 후 ' + mins(tr.arrive.ts - tr.accept.ts) : '') +
     row('픽업', tr.pickup, tr.arrive && tr.pickup ? '대기 ' + mins(tr.pickup.ts - tr.arrive.ts) : '') +
     row('배달 완료', tr.deliver, tr.pickup && tr.deliver ? '이동 ' + mins(tr.deliver.ts - tr.pickup.ts) : '') +
-    '</table>';
-  const track = JSON.parse(A.getTrack(String(tr.start - 30000), String(tr.end + 30000)));
-  const km = pathKm(track, tr.start, tr.end);
-  h += '<div class="grid" style="margin-top:12px">' + stat('배달료', tr.fare != null ? won(tr.fare) : '-') + stat('총 소요', tr.deliver ? mins(tr.end - tr.start) : '진행 중') + stat('이동', km > 0 ? km.toFixed(1) + 'km' : '-') + '</div></div>';
+    '</table>' + (tr.via.length ? '<div class="muted" style="font-size:12px;margin-top:6px">🛍️ 묶음: 가는 길에 ' + tr.via.map(x => '#' + x.no + ' ' + esc(x.store || '')).join(', ') + ' 먼저 배달 (' + tr.via.map(x => clock(x.deliver.ts)).join(', ') + ')</div>' : '');
+  const track = JSON.parse(A.getTrack(String(tr.go - 30000), String(tr.end + 30000)));
+  const km = pathKm(track, tr.go, tr.end);
+  h += '<div class="grid" style="margin-top:12px">' + stat('배달료', tr.fare != null ? won(tr.fare) : '-') + stat('총 소요', tr.deliver ? mins(tr.end - tr.go) : '진행 중') + stat('이동', km > 0 ? km.toFixed(1) + 'km' : '-') + '</div></div>';
   setTimeout(() => drawTripMap(tr, track), 0);
   return h;
 }
@@ -937,6 +955,7 @@ function drawTripMap(tr, track) {
     const pin = (e, label, color) => { const p = LL(e.lat, e.lng); bounds.extend(p); new naver.maps.Marker({ map, position: p, icon: { content: '<div style="background:' + color + ';color:#fff;font:800 12px sans-serif;padding:5px 8px;border-radius:10px;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.3);white-space:nowrap">' + label + '</div>', anchor: new naver.maps.Point(20, 30) } }); };
     if (pick) pin(pick, '출발 · 가게', '#2563EB');
     if (drop) pin(drop, '도착 · 전달지', '#F2611D');
+    for (const x of (tr.via || [])) if (x.deliver && x.deliver.lat != null) pin(x.deliver, '들름 · #' + x.no, '#6B7280');
     map.fitBounds(bounds, { top: 50, right: 40, bottom: 30, left: 40 });
   }, why => mapFail(box, why));
 }
