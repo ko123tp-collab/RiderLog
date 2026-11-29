@@ -1643,12 +1643,13 @@ function makeMoves(M, P, amount) {
 }
 /** 고정비 마감 점검: 가장 빠듯한 마감과 정산마다 넣어야 할 금액 */
 function fixedSchedule(M, P, pendingFixed) {
-  let cum = 0, worst = null, extra = pendingFixed || 0;
+  let cum = 0, tot = 0, cov = 0, worst = null, extra = pendingFixed || 0;
   for (const o of P.occ) {
-    if (o.pot !== 'fixed' || o.short <= 0 || o.i < 0) continue;
-    cum += o.short;
+    if (o.pot !== 'fixed' || o.paid || o.i < 0) continue;
+    tot += o.amount; cov += o.covered || 0; cum += o.short;
+    if (o.short <= 0) continue;
     const need = Math.max(0, cum - extra), per = need / Math.max(1, o.wd);
-    if (!worst || per > worst.per) worst = { o, cum, need, per, wd: o.wd };
+    if (!worst || per > worst.per) worst = { o, cum, tot, cov, pend: Math.min(extra, cum), need, per, wd: o.wd };
   }
   return worst;
 }
@@ -1955,7 +1956,7 @@ function moneyToday(C) {
       const o = w.o, d = parseKey(o.due);
       const tight = w.wd <= 0 || w.per > 0.8 * Math.max(1, P.T);
       h += '<div class="card' + (tight ? ' update' : '') + '"><div class="row between"><b>📅 고정비 마감 점검</b><span class="muted" style="font-size:12px">' + (d.getMonth() + 1) + '/' + d.getDate() + ' ' + esc(o.name) + '까지</span></div>' +
-        '<div style="margin-top:6px;font-size:14px">' + (d.getMonth() + 1) + '/' + d.getDate() + '까지 나갈 고정비 <b>' + num(w.cum) + '원</b> 중 <b style="color:var(--bad)">' + num(w.need) + '원</b>이 아직 모자라요' + (pf ? ' (옮길 예정 ' + num(pf) + '원 반영)' : '') + '.</div>' +
+        '<div style="margin-top:6px;font-size:14px">' + (d.getMonth() + 1) + '/' + d.getDate() + '까지 나갈 고정비 <b>' + num(w.tot) + '원</b>' + (w.cov ? ' · 카카오페이에 <b>' + num(w.cov) + '원</b> 있음' : '') + (w.pend ? ' · 옮길 예정 <b>' + num(w.pend) + '원</b>' : '') + ' → <b style="color:var(--bad)">' + num(w.need) + '원</b> 모자라요.</div>' +
         '<div class="muted" style="font-size:12px;margin-top:4px">' + (w.wd > 0 ? '그 전에 남은 근무일 ' + w.wd + '일 → 정산마다 고정비에 <b>' + num(Math.ceil(w.per / 1000) * 1000) + '원</b>씩 넣어야 해요. 나눠 담기 금액과 보스에 이미 반영돼 있어요.' : '마감이 오늘이에요. 다른 금고에서 빌려서라도 먼저 막는 걸 권해요.') + '</div></div>';
     }
   } catch (e) {}
