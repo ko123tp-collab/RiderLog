@@ -376,6 +376,7 @@ object Money {
         if (p.kind == "in") {
             when {
                 INCOME_RX.containsMatchIn(p.party) -> { target = "income"; status = "auto" }
+                takePassExpect(ctx, p.amount, System.currentTimeMillis()) -> { target = "in:pass"; status = "auto" }
                 mapped != null && mapped.second -> { target = mapped.first; status = "auto" }
                 mapped != null && (mapped.first.startsWith("potback:") || mapped.first.startsWith("in:")) -> { target = mapped.first; status = "ask" }
                 else -> { target = "in:free"; status = "ask" }
@@ -455,7 +456,12 @@ object Money {
         val a = amount.toString()
         val ins = scalar(d, "SELECT COUNT(*) FROM bank_tx WHERE kind='in' AND target='in:pass' AND amount=? AND ts>=?", a, since)
         val outs = scalar(d, "SELECT COUNT(*) FROM bank_tx WHERE kind='out' AND target='out:pass' AND amount=? AND ts>=?", a, since)
-        return ins > outs
+        if (ins > outs) return true
+        // 옮긴 금액보다 조금 적게 결제한 경우 (예: 15,000원 옮기고 13,900원 결제): 3시간 안, 남은 금액 이하
+        val s3 = (System.currentTimeMillis() - 3 * 3600_000L).toString()
+        val inSum = scalar(d, "SELECT SUM(amount) FROM bank_tx WHERE kind='in' AND target='in:pass' AND ts>=?", s3)
+        val outSum = scalar(d, "SELECT SUM(amount) FROM bank_tx WHERE kind='out' AND target='out:pass' AND ts>=?", s3)
+        return inSum > 0 && amount <= inSum - outSum
     }
 
     // ---------------- 옮기기 계획 ----------------
@@ -580,6 +586,33 @@ object Money {
     }
 
     /** 오늘 근무한 시간 (ms) */
+    /** 금고에서 쓴 돈 기록 + 같은 금액이 12시간 안에 새마을금고로 들어오면 '바로 나갈 돈'으로 */
+    fun potUse(ctx: Context, pot: String, amount: Int) {
+        if (amount <= 0) return
+        addPot(ctx, pot, -amount, "사용")
+        val now = System.currentTimeMillis()
+        val arr = try { JSONArray(prefs(ctx).getString("passExpect", "[]")) } catch (e: Exception) { JSONArray() }
+        val keep = JSONArray()
+        for (i in 0 until arr.length()) { val o = arr.optJSONObject(i) ?: continue; if (now - o.optLong("ts") < 12 * 3600_000L) keep.put(o) }
+        keep.put(JSONObject().put("amount", amount).put("ts", now).put("pot", pot))
+        prefs(ctx).edit().putString("passExpect", keep.toString()).apply()
+    }
+
+    /** 금고에서 쓴다고 적은 금액과 같은 입금이면 그 기대를 지우고 true */
+    private fun takePassExpect(ctx: Context, amount: Int, ts: Long): Boolean {
+        val arr = try { JSONArray(prefs(ctx).getString("passExpect", "[]")) } catch (e: Exception) { return false }
+        val keep = JSONArray()
+        var hit = false
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val fresh = ts - o.optLong("ts") in -10 * 60_000L..12 * 3600_000L
+            if (!hit && fresh && o.optInt("amount") == amount) { hit = true; continue }
+            if (fresh) keep.put(o)
+        }
+        if (hit) prefs(ctx).edit().putString("passExpect", keep.toString()).apply()
+        return hit
+    }
+
     fun prefsBoss(ctx: Context): String? = prefs(ctx).getString("boss", null)
 
     fun workMs(ctx: Context, day: String): Long {

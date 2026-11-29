@@ -563,6 +563,13 @@ class MainActivity : Activity() {
             Money.addPot(this@MainActivity, pot, n, note.ifBlank { "직접 기록" })
         }
 
+        /** 생활비·휴무 용돈을 썼다고 기록 (새마을금고로 옮겨서 결제하면 그 입금은 '바로 나갈 돈'으로 자동 처리) */
+        @JavascriptInterface
+        fun moneyPotUse(pot: String, amount: String) {
+            val n = amount.filter { it.isDigit() }.toIntOrNull() ?: return
+            Money.potUse(this@MainActivity, pot, n)
+        }
+
         @JavascriptInterface
         fun moneyPotSet(pot: String, balance: String) {
             Money.setPotBalance(this@MainActivity, pot, balance.filter { it.isDigit() }.toIntOrNull() ?: return)

@@ -1729,7 +1729,8 @@ function moneyCtx(again) {
   const bank = M.bank ? M.bank.balance : null;
   // '바로 나갈 돈'으로 받은 금액 중 아직 안 나간 것
   let passHeld = 0;
-  for (const t of M.txs) { if (t.target === 'in:pass') passHeld += t.amount; else if (t.target === 'out:pass') passHeld -= t.amount; }
+  // 이틀 넘게 남은 자투리는 내 돈으로 봄
+  for (const t of M.txs) { if (Date.now() - t.ts > 2 * DAY) continue; if (t.target === 'in:pass') passHeld += t.amount; else if (t.target === 'out:pass') passHeld -= t.amount; }
   passHeld = Math.max(0, passHeld);
   const f = dayFrom(today);
   const sd = stats(load(f, f + DAY), f, f + DAY);
@@ -2118,13 +2119,14 @@ function billToggle(id, due, paid) {
 }
 function potMenu(p) {
   const pt = POTS[p], M = st.mc.M;
-  const v = prompt(pt.icon + ' ' + pt.app + ' (' + pt.name + ')\n지금 기록: ' + num(M.pots[p]) + '원\n\n· 실제 잔액에 맞추기: 숫자만 (예: 52000)\n· 넣기: +금액 (예: +10000)\n· 빼기: -금액 (예: -5000)', '');
+  const use = p === 'living' || p === 'off';
+  const v = prompt(pt.icon + ' ' + pt.app + ' (' + pt.name + ')\n지금 기록: ' + num(M.pots[p]) + '원\n\n' + (use ? '· 쓴 돈: -금액 (예: -15000)\n  새마을금고로 옮겨서 결제할 땐 옮길 금액 그대로 적으면, 그 입금은 묻지 않고 \'바로 나갈 돈\'으로 처리해요\n' : '· 빼기: -금액 (예: -5000)\n') + '· 넣기: +금액 (예: +10000)\n· 실제 잔액에 맞추기: 숫자만 (예: 52000)', '');
   if (v == null || !v.trim()) return;
   const s = v.replace(/[,\s원]/g, '');
   const n = Number(s.replace(/^[+-]/, ''));
   if (!(n >= 0)) return;
   if (s[0] === '+') A.moneyPot(p, String(n), '직접 넣음');
-  else if (s[0] === '-') A.moneyPot(p, String(-n), '직접 뺌');
+  else if (s[0] === '-') { if (use && A.moneyPotUse) A.moneyPotUse(p, String(n)); else A.moneyPot(p, String(-n), '직접 뺌'); }
   else A.moneyPotSet(p, String(n));
   render();
 }
