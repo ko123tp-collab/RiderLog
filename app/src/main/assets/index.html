@@ -1551,7 +1551,8 @@ function mPlan(M, today, horizon) {
   for (let i = 0; i <= horizon; i++) {
     const d = addDays(today, i), k = key(d);
     {
-      occ.push({ kind: 'living', name: '생활비', amount: s.living, due: k, i, pot: 'living' });
+      // 생활비는 근무한 날 하루당 (휴무일 몫까지 감안한 금액이라 휴무일엔 따로 안 잡음)
+      if (!mIsOff(M, k)) occ.push({ kind: 'living', name: '생활비', amount: s.living, due: k, i, pot: 'living' });
       if (mIsOff(M, k)) {
         const bonus = quest.bonus && k <= quest.bonusUntil;
         occ.push({ kind: 'off', name: '휴무 용돈', amount: bonus ? s.offBonus : s.offBase, bonus, due: k, i, pot: 'off' });
@@ -1590,7 +1591,7 @@ function mPlan(M, today, horizon) {
   for (const x of billOcc(M, m0, addDays(m0, mDays - 1))) mBills += x.amount;
   for (let i = 0; i < mDays; i++) if (mIsOff(M, key(addDays(m0, i)))) mOff++;
   const mWork = mDays - mOff;
-  const mTotal = mBills + s.living * mDays + s.offBase * mOff + s.workSpend * mWork;
+  const mTotal = mBills + s.living * mWork + s.offBase * mOff + s.workSpend * mWork;
   return {
     occ, immediate, rate, T, quest, wd, loans: L,
     month: { days: mDays, work: mWork, off: mOff, bills: mBills, total: mTotal, perDay: mWork ? mTotal / mWork : null }
@@ -1609,6 +1610,13 @@ function makeMoves(M, P, amount) {
   // 빌린 돈이 있는 금고를 먼저 (상환이 맨 앞)
   const order = ['living', 'fixed', 'off', 'cash'].sort((a, b) => (owed[b] > 0) - (owed[a] > 0));
   for (const pot of order) {
+    if (pot === 'living') {
+      // 생활비: 근무 하루치 입금마다 하루 몫씩 (50만 원 넘게 쌓였으면 빌린 돈 갚는 것만)
+      const full = ((M.pots && M.pots.living) || 0) >= 500000;
+      const a = Math.min(left, Math.max(full ? 0 : M.settings.living * n, Math.ceil(owed.living / 1000) * 1000));
+      if (a >= 1000) { out.push({ pot, amount: a, done: 0 }); left -= a; }
+      continue;
+    }
     if (pot === 'cash') {
       if (owed.cash <= 0) continue;
       const a = Math.min(left, Math.ceil(Math.min(owed.cash, P.rate.cash * n) / 1000) * 1000);
@@ -1688,6 +1696,18 @@ function moneyCtx(again) {
       const mv = inMoves(M, P, t);
       if (mv) { A.moneySavePlan(String(t.id), JSON.stringify(mv)); made = true; }
     }
+    // 생활비 계산 방식이 바뀐 뒤 한 번: 아직 하나도 안 옮긴 최근 계획은 새 방식으로 다시 계산
+    try {
+      if (!localStorage.getItem('livingV2') && A.moneyReplan) {
+        localStorage.setItem('livingV2', '1');
+        for (const p of (M.plans || [])) {
+          const t = M.txs.find(x => x.id === p.tx);
+          if (!t || p.moves.some(m => m.done) || Date.now() - t.ts > 6 * DAY) continue;
+          const mv = inMoves(M, P, t);
+          if (mv) { A.moneyReplan(String(t.id), JSON.stringify(mv)); made = true; }
+        }
+      }
+    } catch (e) {}
     if (made) return moneyCtx(true);
   }
   const fee = feeInfo(M);
@@ -2298,7 +2318,7 @@ function moneyBills(C) {
   const s = M.settings;
   h += '<div class="sec">기준 금액</div><div class="card list" style="padding-top:4px;padding-bottom:4px">';
   const row = (k, t, d) => item(t, d, '<button class="btn" onclick="setNum(\'' + k + '\',\'' + t + '\')">' + num(s[k]) + '원</button>');
-  h += row('living', '생활비 (하루 몫)', '네이버페이에 하루 이만큼씩 모아 두고 생필품·장보기에 써요. 자동으로 빠지지 않아요. 가끔 실제 잔액을 맞춰 주세요. 50만 원 넘게 쌓이면 나눠 옮기기를 권해요.');
+  h += row('living', '생활비 (근무일 하루 몫)', '근무한 날 정산이 들어올 때마다 이만큼씩 네이버페이에 모아 두고 생필품·장보기에 써요. 휴무일엔 안 잡혀요. 자동으로 빠지지 않아요. 가끔 실제 잔액을 맞춰 주세요. 50만 원 넘게 쌓이면 나눠 옮기기를 권해요.');
   h += row('workSpend', '근무 중 지출 (하루)', '일하면서 새마을금고로 쓰는 돈 (김밥 한 줄 같은 거). 오늘 쓴 돈 막대의 기준이에요.');
   h += row('offBase', '휴무 용돈 (기본)', '휴무일마다 당근페이에 담아 두고 마음껏 쓰는 돈.');
   h += row('offBonus', '휴무 용돈 (보너스)', '그 주 저축 퀘스트를 다 깨면 이만큼으로 올라가요.');
