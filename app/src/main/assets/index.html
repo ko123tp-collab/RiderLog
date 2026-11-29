@@ -1907,6 +1907,7 @@ function tgtText(t, M) {
   const p = t.split(':');
   if (p[0] === 'pot') return POTS[p[1]] ? POTS[p[1]].app + '로 옮김' : t;
   if (p[0] === 'potback') return POTS[p[1]] ? POTS[p[1]].app + '에서 되돌림' : t;
+  if (p[0] === 'potloan') return POTS[p[1]] ? POTS[p[1]].app + '에서 빌려 옴' : t;
   if (p[0] === 'cat') return p[1];
   if (p[0] === 'bill') { const b = M.bills.find(x => x.id === +p[1]); return (b ? b.name : '고정비') + ' 납부'; }
   return t;
@@ -2049,7 +2050,8 @@ function assignSheet(C) {
     h += '<div class="sec" style="margin-left:0">한 금고에 통째로</div><div class="opts">' + Object.keys(POTS).map(p => opt('in:' + p, POTS[p].icon + ' ' + POTS[p].name)).join('') + '</div>';
     const open = C.P.loans ? C.P.loans.open : [];
     if (open.length) h += '<div class="sec" style="margin-left:0">빚 갚기</div><div class="opts">' + open.map(l => opt('in:repay:' + l.id, POTS[l.from].icon + ' ' + POTS[l.from].app + '에 ' + num(Math.min(l.left, t.amount)) + '원')).join('') + '</div>';
-    h += '<div class="sec" style="margin-left:0">금고에서 새마을금고로 되돌린 돈</div><div class="opts">' + Object.keys(POTS).map(p => opt('potback:' + p, POTS[p].icon + ' ' + POTS[p].app)).join('') + '</div>';
+    h += '<div class="sec" style="margin-left:0">금고에서 새마을금고로 빌려 옴 (다음 정산 때 먼저 갚음)</div><div class="opts">' + Object.keys(POTS).map(p => opt('potloan:' + p, POTS[p].icon + ' ' + POTS[p].app + '에서 빌림')).join('') + '</div>';
+    h += '<div class="sec" style="margin-left:0">금고에서 새마을금고로 되돌린 돈 (안 갚아도 됨)</div><div class="opts">' + Object.keys(POTS).map(p => opt('potback:' + p, POTS[p].icon + ' ' + POTS[p].app)).join('') + '</div>';
   } else {
     h += '<div class="sec" style="margin-left:0">금고로 옮김</div><div class="opts">' + Object.keys(POTS).map(p => opt('pot:' + p, POTS[p].icon + ' ' + POTS[p].app)).join('') + '</div>';
     const bills = C.P.occ.filter(o => o.kind === 'bill' && o.i >= -7 && o.i <= 10 && (!o.paid || C.M.paid.some(p => p.tx === t.id && p.bill === o.id && p.due === o.due)));
@@ -2095,7 +2097,7 @@ function doAssign(id, target) {
   const t = st.mc.M.txs.find(x => x.id === id);
   const rem = (t ? remDefault(t) : false) && target.indexOf('bill:') !== 0;
   st.asRemember = null;
-  A.moneyAssign(String(id), target, rem && target.indexOf('pot:') !== 0 && target.indexOf('potback:') !== 0 && target.indexOf('in:repay') !== 0);
+  A.moneyAssign(String(id), target, rem && target.indexOf('pot:') !== 0 && target.indexOf('potback:') !== 0 && target.indexOf('potloan:') !== 0 && target.indexOf('in:repay') !== 0);
   if (t && t.kind === 'in' && A.moneyReplan) {
     const nt = Object.assign({}, t, { target });
     A.moneyReplan(String(id), JSON.stringify(inMoves(st.mc.M, st.mc.P, nt) || []));
@@ -2220,9 +2222,9 @@ function loanCard(C) {
   if (!L || !L.open.length) return '';
   let h = '<div class="card"><div class="row between"><h2 style="margin:0">🧾 갚을 돈</h2><b style="color:var(--bad)">' + num(L.open.reduce((a, l) => a + l.left, 0)) + '원</b></div><div class="muted" style="font-size:12px;margin:4px 0 2px">빌려준 금고로 돈이 들어오면 자동으로 갚아져요. 다음 정산 나눠 담기에 맨 먼저 들어가요.</div>';
   for (const l of L.open) {
-    const f = POTS[l.from], t = POTS[l.to];
+    const f = POTS[l.from], t = POTS[l.to] || { app: '새마을금고', icon: '🏦' }, mg = !POTS[l.to];
     h += '<div class="mrow"><div class="mic">' + f.icon + '</div><div style="flex:1;min-width:0"><div class="t">' + f.app + '에 갚을 돈</div><div class="s">' + t.app + '로 빌림 · ' + esc(l.note) + ' · ' + mWhen(l.ts) + '</div><div class="thin"><i style="width:' + (l.back / l.amount * 100).toFixed(0) + '%"></i></div></div><div style="text-align:right"><div class="mamt">' + num(l.left) + '원</div><div class="s">/ ' + num(l.amount) + '</div></div></div>' +
-      '<div class="row" style="justify-content:flex-end;padding-bottom:8px"><button class="btn" onclick="repay(' + l.id + ')">' + t.app + ' 돈으로 바로 갚기</button><button class="btn" onclick="if(confirm(\'이 빚 기록을 지울까요? (금고 잔액은 그대로)\')){A.moneyLoanDelete(\'' + l.id + '\');render()}">✕</button></div>';
+      (mg ? '<div class="muted" style="font-size:12px;padding-bottom:8px">다음 정산이 들어오면 나눠 담기에서 이 금고에 먼저 갚아요.</div>' : '') + '<div class="row" style="justify-content:flex-end;padding-bottom:8px">' + (mg ? '' : '<button class="btn" onclick="repay(' + l.id + ')">' + t.app + ' 돈으로 바로 갚기</button>') + '<button class="btn" onclick="if(confirm(\'이 빚 기록을 지울까요? (금고 잔액은 그대로)\')){A.moneyLoanDelete(\'' + l.id + '\');render()}">✕</button></div>';
   }
   return h + '</div>';
 }

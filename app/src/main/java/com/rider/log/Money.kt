@@ -411,6 +411,7 @@ object Money {
     private fun applyTarget(ctx: Context, id: Long, target: String, status: String) {
         val d = db(ctx)
         d.delete("pot_log", "tx_id=?", arrayOf(id.toString()))
+        d.delete("loans", "note=?", arrayOf("새마을금고로 빌림 #$id"))
         d.rawQuery("SELECT bill_id, due FROM bill_paid WHERE tx_id=?", arrayOf(id.toString())).use { c ->
             val rows = ArrayList<Pair<Long, String>>()
             while (c.moveToNext()) rows.add(Pair(c.getLong(0), c.getString(1)))
@@ -425,6 +426,16 @@ object Money {
         when {
             target.startsWith("pot:") -> addPot(ctx, target.substring(4), amount, "새마을금고에서 옮김", id, ts)
             target.startsWith("potback:") -> addPot(ctx, target.substring(8), -amount, "새마을금고로 되돌림", id, ts)
+            target.startsWith("potloan:") -> {
+                // 금고 → 새마을금고로 빌려 옴: 금고에서 빼고, 다음 정산 때 그 금고에 먼저 갚도록 빚으로 남김
+                val pot = target.substring(8)
+                if (pot in POTS) {
+                    addPot(ctx, pot, -amount, "대출 · 새마을금고로 빌려 감", id, ts)
+                    val cv = ContentValues()
+                    cv.put("ts", ts); cv.put("from_pot", pot); cv.put("to_pot", "mg"); cv.put("amount", amount); cv.put("note", "새마을금고로 빌림 #$id")
+                    d.insert("loans", null, cv)
+                }
+            }
             target.startsWith("bill:") -> {
                 val p = target.split(":")
                 if (p.size >= 3) billPay(ctx, p[1].toLong(), p[2], "mg", amount, id)
