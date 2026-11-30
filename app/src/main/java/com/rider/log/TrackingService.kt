@@ -150,7 +150,7 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
             baeminSeen = getSharedPreferences("app", MODE_PRIVATE).getLong("bmShift", -1L) == shiftId
             db.purgeDropAddresses()
             alerter = Alerter(this)
-            if (open == null) Thread { try { db.purgeTestShifts() } catch (e: Exception) {} }.start()
+            Thread { try { if (open == null) db.purgeTestShifts() } catch (e: Exception) {}; try { db.purgeDupDelivers() } catch (e: Exception) {} }.start()
             reloadCameras()
             startLocation()
             main.postDelayed(syncTick, 15 * 60_000L)
@@ -379,6 +379,7 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
             // 오버레이 버튼으로 이미 누른 기록이 있으면 중복 저장 안 함
             val window = if (type == "OFFER" || type == "ACCEPT" || type == "REJECT") 8_000L else 60_000L
             if (type != "OFFER" && type != "READY" && db.hasNear(shiftId, type, ts, window)) return@post
+            if (type == "DELIVER" && db.isDupDeliver(shiftId, ts, amount, note)) return@post
             val loc = lastLoc
             var storeId: Long? = null
             if (store != null && (type == "ARRIVE" || type == "PICKUP" || type == "READY" || type == "DELIVER")) {

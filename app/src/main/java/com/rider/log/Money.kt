@@ -584,6 +584,7 @@ object Money {
         p.edit().putString("boss", json).apply()
         try {
             val j = JSONObject(json)
+            if (j.has("rate")) p.edit().putFloat("feeRate", j.optDouble("rate", 0.04).toFloat()).apply()
             val day = j.optString("day")
             val log = try { JSONObject(p.getString("bossLog", "{}")) } catch (e: Exception) { JSONObject() }
             if (day.isNotEmpty() && j.optInt("bossG") <= 0 && log.has(day)) {
@@ -592,7 +593,7 @@ object Money {
             }
             if (day.isNotEmpty() && j.optInt("bossG") > 0) {
                 val w = j.optBoolean("weak")
-                log.put(day, JSONObject().put("g", if (w) j.optInt("essG") else j.optInt("bossG")).put("G", if (w) j.optInt("essG") else j.optInt("goalG")).put("e", j.optInt("essG")).put("w", w))
+                log.put(day, JSONObject().put("g", if (w) j.optInt("essG") else j.optInt("bossG")).put("G", if (w) j.optInt("essG") else j.optInt("goalG")).put("e", j.optInt("essG")).put("w", w).put("u", "net"))
                 // 70일 넘은 기록 정리
                 val old = dayKey(System.currentTimeMillis() - 70 * 24 * 3600_000L)
                 val ks = ArrayList<String>(); for (k in log.keys()) if (k < old) ks.add(k)
@@ -611,9 +612,23 @@ object Money {
         prefs(ctx).edit().putString("sprint", j.toString()).apply()
     }
 
-    fun dayGross(ctx: Context, day: String): Long {
+    /** 배민 앱에 찍히는 금액 (배달료 합계) */
+    fun dayRaw(ctx: Context, day: String): Long {
         val from = keyToCal(day).timeInMillis
         return scalar(Db.get(ctx).readableDatabase, "SELECT SUM(amount) FROM events WHERE type='DELIVER' AND ts>=? AND ts<?", from.toString(), (from + 24 * 3600_000L).toString())
+    }
+
+    /** 실수령 차감률 (3.3%+고용보험 등, 앱 화면이 정산으로 배운 값) */
+    fun feeRate(ctx: Context): Double {
+        val r = prefs(ctx).getFloat("feeRate", 0.04f).toDouble()
+        return if (r in 0.0..0.2) r else 0.04
+    }
+
+    /** 실수령 기준 오늘 번 돈 = 배달료 × (1 − 차감률) − 건당 77원. 보스·탑·비서는 모두 이 기준 */
+    fun dayGross(ctx: Context, day: String): Long {
+        val raw = dayRaw(ctx, day)
+        val n = dayCount(ctx, day)
+        return maxOf(0L, Math.round(raw * (1 - feeRate(ctx))) - 77L * n)
     }
 
     private fun dayCount(ctx: Context, day: String): Long {
@@ -794,7 +809,7 @@ object Money {
         val log = try { JSONObject(p.getString("bossLog", "{}")) } catch (e: Exception) { return xp }
         for (k in log.keys()) {
             val e = log.optJSONObject(k) ?: continue
-            val g = dayGross(ctx, k)
+            val g = if (e.optString("u") == "net") dayGross(ctx, k) else dayRaw(ctx, k)
             val boss = e.optInt("g")
             if (boss <= 0) continue
             if (g >= boss) xp += if (e.optBoolean("w")) 1000 else 5000
@@ -806,7 +821,8 @@ object Money {
     /** 화면용: 날짜별 목표와 실제 번 돈 */
     fun bossLogJson(ctx: Context): JSONObject {
         val log = try { JSONObject(prefs(ctx).getString("bossLog", "{}")) } catch (e: Exception) { JSONObject() }
-        for (k in log.keys()) log.optJSONObject(k)?.put("gross", dayGross(ctx, k))
+        // 예전 기록(배민 앱 기준으로 잡은 보스)은 배민 앱 금액과, 새 기록은 실수령과 비교
+        for (k in log.keys()) log.optJSONObject(k)?.let { it.put("gross", if (it.optString("u") == "net") dayGross(ctx, k) else dayRaw(ctx, k)) }
         return log
     }
 

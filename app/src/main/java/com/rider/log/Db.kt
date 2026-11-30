@@ -219,6 +219,31 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "rider.db", n
         return ids.size
     }
 
+    /** 같은 배달 완료가 다시 읽힌 것인지: 5분 안에 같은 금액, 주문코드가 없거나 같음 */
+    fun isDupDeliver(shift: Long, ts: Long, amount: Int?, note: String?): Boolean {
+        if (amount == null) return false
+        readableDatabase.rawQuery(
+            "SELECT note FROM events WHERE shift_id=? AND type='DELIVER' AND amount=? AND ts BETWEEN ? AND ?",
+            arrayOf(shift.toString(), amount.toString(), (ts - 300_000L).toString(), (ts + 1000L).toString())
+        ).use { c ->
+            while (c.moveToNext()) {
+                val n = if (c.isNull(0)) null else c.getString(0)
+                if (note == null || n == null || n == note) return true
+            }
+        }
+        return false
+    }
+
+    /** 이미 쌓인 중복 완료 지우기 (코드 없는 완료가 5분 안 같은 금액 완료 뒤에 있으면) */
+    fun purgeDupDelivers(): Int {
+        val ids = ArrayList<Long>()
+        readableDatabase.rawQuery(
+            "SELECT a.id FROM events a WHERE a.type='DELIVER' AND a.note IS NULL AND a.amount IS NOT NULL AND EXISTS (SELECT 1 FROM events b WHERE b.type='DELIVER' AND b.id<>a.id AND b.amount=a.amount AND b.ts<=a.ts AND b.ts>=a.ts-300000)", null
+        ).use { c -> while (c.moveToNext()) ids.add(c.getLong(0)) }
+        for (i in ids) writableDatabase.delete("events", "id=?", arrayOf(i.toString()))
+        return ids.size
+    }
+
     fun endShift(ts: Long) {
         val cv = ContentValues()
         cv.put("end_ts", ts)
