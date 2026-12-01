@@ -604,6 +604,9 @@ class MainActivity : Activity() {
         fun moneyMoveDone(txId: String, idx: String) = Money.moveDone(this@MainActivity, txId.toLong(), idx.toInt())
 
         @JavascriptInterface
+        fun moneyMoveSkip(txId: String, idx: String) = Money.moveSkip(this@MainActivity, txId.toLong(), idx.toInt())
+
+        @JavascriptInterface
         fun moneySetBoss(json: String) = Money.setBoss(this@MainActivity, json)
 
         // ---------- AI 음성 (구글 클라우드 TTS) ----------

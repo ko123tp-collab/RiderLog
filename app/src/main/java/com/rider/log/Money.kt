@@ -115,7 +115,7 @@ object Money {
     fun settings(ctx: Context): JSONObject {
         val d = JSONObject()
             .put("living", 20000).put("workSpend", 20000)
-            .put("offBase", 30000).put("offBonus", 50000)
+            .put("offBase", 30000).put("offBonus", 50000).put("stable", 110000)
             .put("offWeekdays", JSONArray())
             .put("saveSteps", JSONArray(listOf(5000, 10000, 15000, 20000, 30000)))
             .put("streakUp", 5)
@@ -537,9 +537,10 @@ object Money {
             for (i in 0 until arr.length()) {
                 val m = arr.getJSONObject(i)
                 val done = m.optInt("done", 0)
-                if (done == 1 || m.optInt("amount") != amount) continue
+                if (done == 1 || done == 3 || m.optInt("amount") != amount) continue
                 if (done == 2 && m.has("log")) d.delete("pot_log", "id=?", arrayOf(m.getLong("log").toString()))
                 m.put("done", 1); m.remove("log")
+                noteSave(ctx, m)
                 writePlan(d, txId, arr)
                 return m.optString("pot")
             }
@@ -553,9 +554,10 @@ object Money {
         for ((txId, arr) in recentPlans(d)) {
             for (i in 0 until arr.length()) {
                 val m = arr.getJSONObject(i)
-                if (m.optInt("done", 0) == 1 || m.optString("pot") != pot) continue
+                if (m.optInt("done", 0) == 1 || m.optInt("done", 0) == 3 || m.optString("pot") != pot) continue
                 if (m.optInt("done", 0) == 2 && m.has("log")) d.delete("pot_log", "id=?", arrayOf(m.getLong("log").toString()))
                 m.put("done", 1); m.remove("log")
+                noteSave(ctx, m)
                 writePlan(d, txId, arr)
                 return
             }
@@ -569,11 +571,45 @@ object Money {
             if (tid != txId || idx >= arr.length()) continue
             val m = arr.getJSONObject(idx)
             if (m.optInt("done", 0) != 0) return
-            val log = addPot(ctx, m.optString("pot"), m.optInt("amount"), "직접 옮김 체크")
+            val log = addPot(ctx, m.optString("pot"), m.optInt("amount"), if (m.optInt("save", 0) == 1) "흑자 저축 (현금)" else "직접 옮김 체크")
             m.put("done", 2); m.put("log", log)
+            noteSave(ctx, m)
             writePlan(d, tid, arr)
         }
     }
+
+    /** 흑자 저축을 이번엔 건너뜀 ('나중에'): 연속 저축이 끊기고, 그 돈은 새마을금고에 그대로 */
+    fun moveSkip(ctx: Context, txId: Long, idx: Int) {
+        val d = db(ctx)
+        for ((tid, arr) in recentPlans(d)) {
+            if (tid != txId || idx >= arr.length()) continue
+            val m = arr.getJSONObject(idx)
+            if (m.optInt("done", 0) != 0) return
+            m.put("done", 3)
+            if (m.optInt("save", 0) == 1) addSaveLog(ctx, m.optInt("amount"), false)
+            writePlan(d, tid, arr)
+        }
+    }
+
+    /** 흑자 저축 이동이 끝났으면 저축 기록에 한 번만 남김 */
+    private fun noteSave(ctx: Context, m: JSONObject) {
+        if (m.optInt("save", 0) != 1 || m.optInt("saved", 0) == 1) return
+        m.put("saved", 1)
+        addSaveLog(ctx, m.optInt("amount"), true)
+    }
+
+    /** 저축 기록: [{d: 날짜, a: 금액, ok: 저축함/건너뜀, ts}] (최근 400개) */
+    private fun addSaveLog(ctx: Context, amount: Int, ok: Boolean) {
+        val p = prefs(ctx)
+        val arr = try { JSONArray(p.getString("saveLog", "[]")) } catch (e: Exception) { JSONArray() }
+        val now = System.currentTimeMillis()
+        arr.put(JSONObject().put("d", dayKey(now)).put("a", amount).put("ok", ok).put("ts", now))
+        val out = JSONArray()
+        for (i in maxOf(0, arr.length() - 400) until arr.length()) out.put(arr.get(i))
+        p.edit().putString("saveLog", out.toString()).apply()
+    }
+
+    fun saveLog(ctx: Context): JSONArray = try { JSONArray(prefs(ctx).getString("saveLog", "[]")) } catch (e: Exception) { JSONArray() }
 
     // ---------------- 오늘의 보스 레이드 ----------------
     // 목표 금액은 화면(index.html)이 계산해서 넘겨 줌 (배민 앱 금액 기준 bossG/goalG/essG).
@@ -737,19 +773,18 @@ object Money {
             )
             else -> {
                 val extra = gross - goal
-                val bonus = extra * 3 / 10 / 100 * 100
                 val step = 20000L
                 Raid(
-                    "🔥 버닝 타임! 추가 수익 +${won(extra)}원",
-                    "보상 금고 +${won(bonus)}원 적립 중 · 오늘 ${won(gross)}원",
-                    sprint + "목표 달성 후 더 번 돈 +${won(extra)}원 (보상 금고에 30% +${won(bonus)}원)\n오늘 ${won(gross)}원 · ${n}건 · $paceTxt",
+                    "💵 보스 처치! 저축 타임 +${won(extra)}원",
+                    "보스를 넘긴 돈은 저축 몫이에요 · 오늘 ${won(gross)}원",
+                    sprint + "보스를 넘겨서 번 돈 +${won(extra)}원 — 정산 들어오면 현금 저축으로 안내해 드려요\n오늘 ${won(gross)}원 · ${n}건 · $paceTxt",
                     100, ((extra % step) * 100 / step).toInt()
                 )
             }
         }
     }
 
-    /** 운행 중 수입이 페이즈·처치·저축·버닝 구간을 넘으면 한 번씩 음성 안내. 보상 금고 30%도 여기서 갱신 */
+    /** 운행 중 수입이 페이즈·처치·저축 구간을 넘으면 한 번씩 음성 안내 */
     fun bossCheck(ctx: Context): String? {
         val p = prefs(ctx)
         val now = System.currentTimeMillis()
@@ -769,7 +804,7 @@ object Money {
         if (goal > boss && gross >= goal) once("goal") { Secretary.lineOr(ctx, "goal", Secretary.vars(ctx), "저축 퀘스트까지 완료! 버닝 타임 시작이에요.") }
         if (gross >= goal) {
             val k = ((gross - goal) / 20000L).toInt()
-            if (k >= 1) once("burn$k") { Secretary.lineOr(ctx, "burn", Secretary.vars(ctx) + mapOf("extra" to "${k * 2}만 원"), "추가 수익 ${k * 2}만 원 돌파! 보상 금고에 ${won((gross - goal) * 3 / 10 / 100 * 100)}원 쌓였어요.") }
+            if (k >= 1) once("burn$k") { Secretary.lineOr(ctx, "burn", Secretary.vars(ctx) + mapOf("extra" to "${k * 2}만 원"), "보스 넘기고 ${k * 2}만 원 더! 다 저축 몫이에요.") }
         }
         // 스프린트 성공
         try {
@@ -782,23 +817,6 @@ object Money {
         } catch (e: Exception) {
         }
         p.edit().putString(saidKey, said.joinToString(",")).apply()
-        // 보상 금고: 목표(보스+저축)를 넘겨서 번 돈의 30% — 진짜로 남는 돈에서만
-        try {
-            if (!weak && gross > goal) {
-                val bonus = ((gross - goal) * 3 / 10 / 100 * 100).toInt()
-                val c = keyToCal(today)
-                val note = "초과 수익 30% (${c.get(Calendar.MONTH) + 1}/${c.get(Calendar.DAY_OF_MONTH)})"
-                val d = db(ctx)
-                d.execSQL("CREATE TABLE IF NOT EXISTS vault(id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, amount INTEGER NOT NULL, note TEXT)")
-                d.delete("vault", "note=? OR note=?", arrayOf(note, note.replace("30%", "10%")))
-                if (bonus > 0) {
-                    val cv = ContentValues()
-                    cv.put("ts", now); cv.put("amount", bonus); cv.put("note", note)
-                    d.insert("vault", null, cv)
-                }
-            }
-        } catch (e: Exception) {
-        }
         return if (msgs.isEmpty()) null else msgs.joinToString(" ")
     }
 
@@ -934,6 +952,7 @@ object Money {
         val allPlans = JSONArray()
         d.rawQuery("SELECT tx_id FROM plans", null).use { c -> while (c.moveToNext()) allPlans.put(c.getLong(0)) }
         o.put("planned", allPlans)
+        o.put("saveLog", saveLog(ctx))
         return o.toString()
     }
 
