@@ -607,6 +607,18 @@ class MainActivity : Activity() {
         fun moneyMoveSkip(txId: String, idx: String) = Money.moveSkip(this@MainActivity, txId.toLong(), idx.toInt())
 
         @JavascriptInterface
+        fun moneyAtmDone(amount: String) = Money.atmDone(this@MainActivity, amount.toIntOrNull() ?: 0)
+
+        @JavascriptInterface
+        fun moneyAtmSpent() = Money.atmSpent(this@MainActivity)
+
+        @JavascriptInterface
+        fun moneyEnvSpend(pot: String, amount: String, note: String) = Money.envSpend(this@MainActivity, pot, amount.toIntOrNull() ?: 0, note)
+
+        @JavascriptInterface
+        fun moneySetWish(json: String) = Money.setWish(this@MainActivity, json)
+
+        @JavascriptInterface
         fun moneySetBoss(json: String) = Money.setBoss(this@MainActivity, json)
 
         // ---------- AI 음성 (구글 클라우드 TTS) ----------

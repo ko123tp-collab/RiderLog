@@ -390,8 +390,20 @@ object Secretary {
     fun endLine(ctx: Context): String? {
         if (level(ctx) == 0) return null
         if (System.currentTimeMillis() - prefs(ctx).getLong("pauseAt", 0L) < 60_000L) return PAUSE_LINES.random()
-        return try { line(ctx, "end", vars(ctx)) } catch (e: Exception) { null }
+        val base = try { line(ctx, "end", vars(ctx)) } catch (e: Exception) { null }
+        return listOfNotNull(base, saveTomorrow(ctx)).joinToString(" ").ifBlank { null }
     }
+
+    /** 퇴근할 때: 보스를 넘긴 만큼은 내일 저축 몫 (새벽 보상심리 받아치기) */
+    private fun saveTomorrow(ctx: Context): String? = try {
+        val bj = JSONObject(Money.prefsBoss(ctx) ?: "{}")
+        val day = Money.dayKey(System.currentTimeMillis())
+        val boss = if (bj.optString("day") == day) bj.optLong("bossG") else 0L
+        val net = Money.dayGross(ctx, day)
+        val extra = (net - boss) / 1000 * 1000
+        if (boss > 0 && extra >= 5000) "오늘 보스를 넘긴 ${kw(extra)}, 내일 봉투에 들어갈 돈이에요. 오늘 밤은 집에 있는 걸로 버텨 봐요."
+        else null
+    } catch (e: Exception) { null }
 
     /** 알림창 '지금 상황' 버튼 */
     fun status(ctx: Context): String {

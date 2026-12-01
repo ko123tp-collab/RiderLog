@@ -1691,13 +1691,14 @@ function mPlan(M, today, horizon) {
   };
 }
 /** 정산이 들어왔을 때 금고별로 옮길 금액: 급한 것 → 근무일 몫(들어온 돈이 며칠치인지 반영) 순서 */
-function makeMoves(M, P, amount, nDays) {
+function makeMoves(M, P, amount, nDays, freeBefore) {
   const ws = M.settings.workSpend;
   // 이번 입금이 며칠치 근무인지: 익일정산이라 보통 1일. 모르면 금액으로 어림 (안정선 기준)
   const daily = Math.max(20000, P.T + ws, M.settings.stable || 110000);
   const n = nDays > 0 ? Math.min(3, nDays) : Math.max(1, Math.round(amount / daily));
-  // 근무 중 쓸 돈(n일치)은 새마을금고에 남겨 둠
-  let left = Math.max(0, amount - ws * n);
+  // 근무 중 쓸 돈(n일치)은 새마을금고에 남겨 둠. 이미 남아 있는 돈이 있으면 모자란 만큼만 (아낀 근무비는 흑자로)
+  const keep = freeBefore != null ? Math.max(0, Math.min(ws * n, ws * n - freeBefore)) : ws * n;
+  let left = Math.max(0, amount - keep);
   const out = [];
   const owed = P.loans ? P.loans.owed : { fixed: 0, living: 0, off: 0, cash: 0 };
   const put = (pot, a) => {
@@ -1759,8 +1760,17 @@ function makeMoves(M, P, amount, nDays) {
     put('fixed', x < 0 ? left : x);
   }
   if (left >= 1000 && (!P.today || bossWith(0) <= stable)) {
-    const save = Math.floor(left / 10000) * 10000;
-    if (save >= 10000) { out.push({ pot: 'cash', amount: save, done: 0, save: 1 }); left -= save; }
+    // 흑자 → 파킹통장(MG더드림박스) 한 번에: 장비비(5천 원 + 1만 원 미만 자투리, 상한까지) + 저축
+    const pots = M.pots || {};
+    const G = (pots.pkgear || 0) + (pots.gear || 0) + (pots.atmgear || 0);
+    const room = Math.max(0, (M.settings.gearCap || 300000) - G);
+    const amt = Math.floor(left / 1000) * 1000;
+    let gear = 0;
+    if (room > 0) {
+      const base = Math.min(5000, amt);
+      gear = Math.min(room, base + ((amt - base) % 10000));
+    }
+    if (amt >= 1000) { out.push({ pot: 'park', amount: amt, done: 0, save: 1, gear }); left -= amt; }
   }
   if (left >= 1000) put('fixed', left);
   return out;
@@ -1778,6 +1788,19 @@ function fixedSchedule(M, P, pendingFixed) {
   return worst;
 }
 /** 입금 처리 방식에 따른 옮기기 계획 (null = 계획 없음) */
+/** 이 입금 직전에 새마을금고에 있던 '진짜 쓸 수 있는 돈' (안 옮긴 돈·논외·현금 인출 대기는 뺌). 모르면 null */
+function mgFreeBefore(M, t) {
+  if (t.balance == null) return null;
+  let held = 0;
+  for (const p of (M.plans || [])) if (p.tx !== t.id) for (const m of p.moves) if (!m.done) held += m.amount;
+  let pass = 0;
+  for (const x of M.txs.filter(y => y.ts < t.ts && t.ts - y.ts <= 2 * DAY).sort((a, b) => a.ts - b.ts || a.id - b.id)) {
+    if (x.target === 'in:pass' || /^env:/.test(x.target || '')) pass += x.amount;
+    else if (x.target === 'out:pass') pass = Math.max(0, pass - x.amount);
+  }
+  held += pass + Math.max(0, (M.pots && M.pots.atm) || 0);
+  return Math.max(0, t.balance - t.amount - held);
+}
 /** 정산 입금이 며칠치 근무인지: 지난 정산 입금일부터 이번 입금 전날까지의 근무일 수 (모르면 0) */
 function depositDays(M, t) {
   let prev = null;
@@ -1790,7 +1813,7 @@ function depositDays(M, t) {
 }
 function inMoves(M, P, t) {
   const g = t.target || '';
-  if (g === 'income' || g === 'in:split') return makeMoves(M, P, t.amount, g === 'income' ? depositDays(M, t) : 0);
+  if (g === 'income' || g === 'in:split') return makeMoves(M, P, t.amount, g === 'income' ? depositDays(M, t) : 0, mgFreeBefore(M, t));
   const m = /^in:(fixed|living|off|cash)$/.exec(g);
   if (m) return [{ pot: m[1], amount: t.amount, done: 0 }];
   const r = /^in:repay:(\d+)$/.exec(g);
@@ -1866,9 +1889,11 @@ function moneyCtx(again) {
   // 이틀 넘게 남은 자투리는 내 돈으로 봄
   // 시간 순서대로: 논외로 받은 돈보다 먼저 나간 '논외 출금'(예: 혼자 처리한 결제)은 받은 돈을 깎지 않음
   for (const t of M.txs.filter(x => Date.now() - x.ts <= 2 * DAY).sort((x, y) => x.ts - y.ts || x.id - y.id)) {
-    if (t.target === 'in:pass') passHeld += t.amount;
+    if (t.target === 'in:pass' || /^env:/.test(t.target || '')) passHeld += t.amount;
     else if (t.target === 'out:pass') passHeld = Math.max(0, passHeld - t.amount);
   }
+  // 파킹에서 꺼내 현금 인출 대기 중인 돈도 쓸 수 있는 돈이 아님
+  passHeld += Math.max(0, (M.pots && M.pots.atm) || 0);
   const f = dayFrom(today);
   const sd = stats(load(f, f + DAY), f, f + DAY);
   const work = !mIsOff(M, tk);
@@ -2045,6 +2070,12 @@ function tgtText(t, M) {
   if (p[0] === 'pot') return POTS[p[1]] ? POTS[p[1]].app + '로 옮김' : t;
   if (p[0] === 'potback') return POTS[p[1]] ? POTS[p[1]].app + '에서 되돌림' : t;
   if (t === 'void') return '취소된 결제 (논외)';
+  if (t === 'pot:park') return '🅿️ 파킹통장으로 옮김';
+  if (t === 'parkout') return '🅿️ 파킹통장에서 꺼냄 (현금 인출 대기)';
+  if (t === 'atmout') return '🏧 현금으로 뽑아 봉투에';
+  if (t === 'env:gear') return '🧰 장비 봉투에서 꺼냄';
+  if (t === 'env:emg') return '🛡️ 비상금에서 꺼냄';
+  if (t === 'env:wish') return '🎁 위시 몫에서 꺼냄';
   if (p[0] === 'potloan') return POTS[p[1]] ? POTS[p[1]].app + '에서 빌려 옴' : t;
   if (p[0] === 'cat') return p[1];
   if (p[0] === 'bill') { const b = M.bills.find(x => x.id === +p[1]); return (b ? b.name : '고정비') + ' 납부'; }
@@ -2180,10 +2211,11 @@ function assignSheet(C) {
     h += '<div class="sec" style="margin-left:0">한 금고에 통째로</div><div class="opts">' + Object.keys(POTS).map(p => opt('in:' + p, POTS[p].icon + ' ' + POTS[p].name)).join('') + '</div>';
     const open = C.P.loans ? C.P.loans.open : [];
     if (open.length) h += '<div class="sec" style="margin-left:0">빚 갚기</div><div class="opts">' + open.map(l => opt('in:repay:' + l.id, POTS[l.from].icon + ' ' + POTS[l.from].app + '에 ' + num(Math.min(l.left, t.amount)) + '원')).join('') + '</div>';
+    h += '<div class="sec" style="margin-left:0">봉투·파킹에서 꺼낸 돈 (곧 쓸 돈이라 쓸 수 있는 돈에 안 섞여요)</div><div class="opts">' + opt('env:gear', '🧰 장비 봉투에서') + opt('env:emg', '🛡️ 비상금에서') + opt('env:wish', '🎁 위시 몫에서') + opt('parkout', '🅿️ 파킹통장에서 (현금으로 뽑을 돈)') + '</div>';
     h += '<div class="sec" style="margin-left:0">금고에서 새마을금고로 빌려 옴 (다음 정산 때 먼저 갚음)</div><div class="opts">' + Object.keys(POTS).map(p => opt('potloan:' + p, POTS[p].icon + ' ' + POTS[p].app + '에서 빌림')).join('') + '</div>';
     h += '<div class="sec" style="margin-left:0">금고에서 새마을금고로 되돌린 돈 (안 갚아도 됨)</div><div class="opts">' + Object.keys(POTS).map(p => opt('potback:' + p, POTS[p].icon + ' ' + POTS[p].app)).join('') + '</div>';
   } else {
-    h += '<div class="sec" style="margin-left:0">금고로 옮김</div><div class="opts">' + Object.keys(POTS).map(p => opt('pot:' + p, POTS[p].icon + ' ' + POTS[p].app)).join('') + '</div>';
+    h += '<div class="sec" style="margin-left:0">금고로 옮김</div><div class="opts">' + Object.keys(POTS).map(p => opt('pot:' + p, POTS[p].icon + ' ' + POTS[p].app)).join('') + opt('pot:park', '🅿️ 파킹통장') + opt('atmout', '🏧 현금으로 뽑아 봉투에') + '</div>';
     const bills = C.P.occ.filter(o => o.kind === 'bill' && o.i >= -7 && o.i <= 10 && (!o.paid || C.M.paid.some(p => p.tx === t.id && p.bill === o.id && p.due === o.due)));
     if (bills.length) h += '<div class="sec" style="margin-left:0">고정비 냄</div><div class="opts">' + bills.map(o => opt('bill:' + o.id + ':' + o.due, esc(o.name) + ' (' + parseKey(o.due).getDate() + '일)')).join('') + '</div>';
     h += '<div class="sec" style="margin-left:0">지출</div><div class="opts">' + SPEND_CATS.map(c => opt('cat:' + c, c)).join('') + opt('out:pass', '↪️ 맡은 돈 내보냄 (논외)') + '</div>';
@@ -2483,6 +2515,7 @@ function moneyBills(C) {
   h += row('living', '생활비 (근무일 하루 몫)', '근무한 날 정산이 들어올 때마다 이만큼씩 네이버페이에 모아 두고 생필품·장보기에 써요. 휴무일엔 안 잡혀요. 자동으로 빠지지 않아요. 가끔 실제 잔액을 맞춰 주세요. 50만 원 넘게 쌓이면 나눠 옮기기를 권해요.');
   h += row('workSpend', '근무 중 지출 (하루)', '일하면서 새마을금고로 쓰는 돈 (김밥 한 줄 같은 거). 오늘 쓴 돈 막대의 기준이에요.');
   h += row('offBase', '휴무 용돈 (기본)', '휴무일마다 당근페이에 담아 두고 마음껏 쓰는 돈.');
+  h += row('gearCap', '장비비 상한', '장비비가 이 금액까지 차면 그다음 흑자는 전부 저축으로 가요.');
   h += row('stable', '보스 안정선', '보스가 이 금액 안이면 보스를 넘겨 번 돈은 현금 저축으로, 넘으면 안정선까지 고정비를 먼저 메워요.');
   h += '</div>';
   return h;
@@ -2552,20 +2585,30 @@ function manualIngest() {
   render();
 }
 
-/* ---------- 현금 저축 (안정선 위 흑자) ---------- */
+/* ---------- 저축: 파킹통장 → 현금 봉투, 비상금·위시, 장비비 ---------- */
 const SAVE_MARKS = [100000, 300000, 500000, 1000000, 1500000, 2000000, 3000000, 5000000];
+const EMG_GOAL1 = 1000000, EMG_GOAL = 5250000, WISH_RATE = 0.2, WISH_WAIT = 7 * DAY, WISH_ADV = 50000;
 function saveStats(M) {
   const log = (M.saveLog || []).slice().sort((a, b) => a.ts - b.ts);
-  let total = 0, streak = 0, best = 0, days = 0;
+  let earned = 0, streak = 0, best = 0, days = 0;
   for (const x of log) {
-    if (x.ok) { total += x.a; streak++; days++; best = Math.max(best, streak); }
+    if (x.k === 'spent') continue;
+    if (x.ok) { earned += x.a; streak++; days++; best = Math.max(best, streak); }
     else streak = 0;
   }
-  const next = SAVE_MARKS.find(v => v > total) || (Math.floor(total / 1000000) + 1) * 1000000;
-  const prev = SAVE_MARKS.filter(v => v <= total).pop() || 0;
-  return { log, total, streak, best, days, next, prev };
+  const pots = M.pots || {};
+  const parkSave = Math.max(0, (pots.park || 0) - (pots.pkgear || 0)), atmSave = Math.max(0, (pots.atm || 0) - (pots.atmgear || 0));
+  const now = parkSave + (pots.cash || 0) + atmSave;
+  const gearNow = (pots.pkgear || 0) + (pots.gear || 0) + (pots.atmgear || 0);
+  const W = M.wish || {};
+  const wishBal = Math.round(earned * WISH_RATE) - (W.spent || 0);
+  const emg = Math.max(0, Math.round(earned * (1 - WISH_RATE)) - (M.emgSpent || 0));
+  // 최근 7일 하루 평균 위시 적립
+  const wk = log.filter(x => x.ok && x.k !== 'spent' && Date.now() - x.ts <= 7 * DAY).reduce((a, x) => a + x.a, 0);
+  const next = SAVE_MARKS.find(v => v > earned) || (Math.floor(earned / 1000000) + 1) * 1000000;
+  const prev = SAVE_MARKS.filter(v => v <= earned).pop() || 0;
+  return { log, earned, total: earned, now, parkSave, atmSave, cash: pots.cash || 0, gearNow, wishBal, emg, wishDaily: wk * WISH_RATE / 7, streak, best, days, next, prev, W };
 }
-/** 안 옮긴 돈까지 다 옮겼다고 치면 오늘 보스가 안정선 안인지 */
 function stableState(C) {
   const M = C.M, stable = M.settings.stable || 110000;
   const M2 = Object.assign({}, M, { pots: Object.assign({}, M.pots) });
@@ -2576,39 +2619,105 @@ function stableState(C) {
 }
 function saveCelebrate(C) {
   const sv = C.pending.filter(m => m.save);
-  if (!sv.length) return '';
-  const S = saveStats(C.M);
   let h = '';
-  for (const m of sv) {
-    const after = S.total + m.amount, mark = SAVE_MARKS.find(v => S.total < v && after >= v);
-    h += '<div class="card game"><div style="position:relative;z-index:1"><div style="font-size:13px;opacity:.85">🎉 축하해요, 마스터!</div>' +
-      '<div style="font-size:22px;font-weight:900;margin-top:4px">오늘은 ' + num(m.amount) + '원을 저축할 수 있어요</div>' +
-      '<div style="font-size:12px;opacity:.8;margin-top:6px;line-height:1.6">쓸 거 다 쓰고(근무비·생활비·고정비·휴무 용돈) 보스 안정선도 지키고 남은 돈이에요.<br>새마을금고에서 현금 <b>' + num(m.amount) + '원</b>을 찾아 저축 봉투에 넣어 주세요. ATM 출금 알림이 오면 자동으로 체크돼요.</div>' +
-      (S.streak ? '<div style="margin-top:8px;font-weight:800">🔥 ' + S.streak + '번 연속 저축 중 → 이번이 ' + (S.streak + 1) + '번째!</div>' : '<div style="margin-top:8px;font-weight:800">🔥 오늘부터 연속 저축 시작!</div>') +
-      (mark ? '<div style="margin-top:4px;font-weight:800">🏅 이번에 넣으면 모은 돈 ' + num(mark) + '원 돌파예요!</div>' : '') +
-      '<div class="row" style="margin-top:12px"><button class="btn pri" style="flex:1" onclick="moveDone(' + m.tx + ',' + m.i + ')">💵 찾아서 넣었어요</button><button class="btn" onclick="saveSkip(' + m.tx + ',' + m.i + ',' + m.amount + ')">나중에</button></div></div></div>';
+  if (sv.length) {
+    const S = saveStats(C.M);
+    for (const m of sv) {
+      const pl = (C.M.plans || []).find(p => p.tx === m.tx), mv = pl ? pl.moves[m.i] : {};
+      const g = mv.gear || 0, sa = m.amount - g;
+      const mark = SAVE_MARKS.find(v => S.earned < v && S.earned + sa >= v);
+      h += '<div class="card game"><div style="position:relative;z-index:1"><div style="font-size:13px;opacity:.85">🎉 축하해요, 마스터!</div>' +
+        '<div style="font-size:22px;font-weight:900;margin-top:4px">오늘은 ' + num(sa) + '원을 저축할 수 있어요</div>' +
+        '<div style="font-size:12px;opacity:.8;margin-top:6px;line-height:1.6">쓸 거 다 쓰고 보스 안정선도 지키고 남은 돈이에요.<br>' +
+        '<b>파킹통장(MG더드림박스)으로 ' + num(m.amount) + '원</b>을 보내 주세요' + (g ? ' (저축 ' + num(sa) + ' + 🧰 장비비 ' + num(g) + ')' : '') + '. 보내면 알림으로 자동 체크돼요.</div>' +
+        (S.streak ? '<div style="margin-top:8px;font-weight:800">🔥 ' + S.streak + '번 연속 저축 중 → 이번이 ' + (S.streak + 1) + '번째!</div>' : '<div style="margin-top:8px;font-weight:800">🔥 오늘부터 연속 저축 시작!</div>') +
+        (mark ? '<div style="margin-top:4px;font-weight:800">🏅 이번에 넣으면 모은 돈 ' + num(mark) + '원 돌파예요!</div>' : '') +
+        '<div class="row" style="margin-top:12px"><button class="btn pri" style="flex:1" onclick="moveDone(' + m.tx + ',' + m.i + ')">🅿️ 보냈어요</button><button class="btn" onclick="saveSkip(' + m.tx + ',' + m.i + ',' + m.amount + ')">나중에</button></div></div></div>';
+    }
   }
+  h += atmCard(C);
   return h;
+}
+/** 파킹에서 꺼냈는데 아직 현금 인출이 안 잡힘 */
+function atmCard(C) {
+  const M = C.M, atm = (M.pots && M.pots.atm) || 0;
+  if (atm < 1000) return '';
+  const last = M.txs.filter(t => t.target === 'parkout').sort((a, b) => b.ts - a.ts)[0];
+  const old = last ? Date.now() - last.ts : 0;
+  return '<div class="card update"><b>🏧 현금으로 뽑을 돈 ' + num(atm) + '원</b>' +
+    '<div class="muted" style="font-size:12px;margin-top:4px;line-height:1.6">' + (old > 3 * H ? '파킹통장에서 꺼낸 지 ' + Math.floor(old / H) + '시간이 지났어요. 아직 현금으로 안 뽑으셨어요?' : '파킹통장에서 꺼낸 돈이에요. ATM에서 뽑으면 알림으로 봉투에 자동으로 넣어 드려요.') + '</div>' +
+    (old > 3 * H ? '<div class="row" style="margin-top:10px"><button class="btn pri" style="flex:1" onclick="if(A.moneyAtmDone){A.moneyAtmDone(\'' + atm + '\');render()}">💵 뽑아서 봉투에 넣었어요</button><button class="btn" onclick="if(confirm(\'파킹에서 꺼낸 ' + num(atm) + '원을 다른 데 쓰셨어요? 비상금에서 쓴 걸로 기록돼요.\')&&A.moneyAtmSpent){A.moneyAtmSpent();render()}">다른 데 썼어요</button></div>' : '') + '</div>';
 }
 function saveSkip(tx, i, amt) {
   if (!confirm('이번 ' + num(amt) + '원 저축을 건너뛸까요?\n연속 저축이 끊기고, 이 돈은 새마을금고에 그대로 남아요.')) return;
   if (A.moneyMoveSkip) A.moneyMoveSkip(String(tx), String(i));
   render();
 }
+function wishSave(W) { if (A.moneySetWish) A.moneySetWish(JSON.stringify(W)); st.mc = null; }
+function wishAdd() {
+  const name = prompt('사고 싶은 것 (예: 에어프라이어 20L)'); if (!name) return;
+  const price = Math.round(Number(String(prompt('가격 (원)', '') || '').replace(/[^0-9]/g, '')));
+  if (!price) return;
+  const W = Object.assign({ items: [], spent: 0 }, st.mc.M.wish || {}); W.items = (W.items || []).concat([{ id: Date.now(), name: name.slice(0, 30), price, ts: Date.now() }]);
+  wishSave(W); render();
+}
+function wishBuy(id, adv) {
+  const M = st.mc.M, W = Object.assign({ items: [], spent: 0 }, M.wish || {}), it = (W.items || []).find(x => x.id === id); if (!it) return;
+  const S = saveStats(M), mk = key(new Date()).slice(0, 7);
+  if (adv && !confirm('위시 몫 ' + num(Math.max(0, S.wishBal)) + '원 + 앞당기기 ' + num(it.price - Math.max(0, S.wishBal)) + '원으로 살까요?\n앞당긴 돈은 다음 위시 몫에서 자동으로 갚아져요. 이번 달 앞당기기는 이걸로 끝이에요.')) return;
+  if (!adv && !confirm(it.name + ' ' + num(it.price) + '원, 위시 몫으로 샀어요?')) return;
+  W.spent = (W.spent || 0) + it.price; it.bought = Date.now(); if (adv) W.adv = mk;
+  wishSave(W);
+  if (confirm('저축 봉투 현금으로 바로 냈어요?\n(통장에 넣어서 결제했으면 \'취소\' → 그 입금을 "🎁 위시 몫에서 꺼냄"으로 골라 주세요)') && A.moneyEnvSpend) A.moneyEnvSpend('cash', String(it.price), '위시: ' + it.name);
+  render();
+}
+function wishDel(id) {
+  const W = Object.assign({ items: [] }, st.mc.M.wish || {}); W.items = (W.items || []).filter(x => x.id !== id); wishSave(W); render();
+}
+function gearSpend() {
+  const v = Math.round(Number(String(prompt('장비 봉투 현금으로 쓴 금액 (원)', '') || '').replace(/[^0-9]/g, ''))); if (!v) return;
+  const n = prompt('뭘 샀어요? (예: 겨울 토시)', '') || '장비';
+  if (A.moneyEnvSpend) A.moneyEnvSpend('gear', String(v), '장비: ' + n); st.mc = null; render();
+}
 function saveCard(C) {
   const M = C.M, S = saveStats(M), stb = stableState(C);
-  const p = Math.min(100, (S.total - S.prev) / Math.max(1, S.next - S.prev) * 100);
-  let h = '<div class="card"><div class="row between"><h2 style="margin:0">💵 현금 저축</h2><span class="reward">🔥 연속 ' + S.streak + '번</span></div>' +
-    '<div style="font-size:28px;font-weight:900;margin-top:6px">' + num(S.total) + '원 <small style="font-size:13px;font-weight:600;opacity:.6">모은 돈</small></div>' +
+  const p = Math.min(100, (S.earned - S.prev) / Math.max(1, S.next - S.prev) * 100);
+  let h = '<div class="card"><div class="row between"><h2 style="margin:0">💵 저축</h2><span class="reward">🔥 연속 ' + S.streak + '번</span></div>' +
+    '<div style="font-size:28px;font-weight:900;margin-top:6px">' + num(S.now) + '원 <small style="font-size:13px;font-weight:600;opacity:.6">지금 모인 돈</small></div>' +
+    '<div class="muted" style="font-size:12px">🅿️ 파킹통장 ' + num(S.parkSave) + ' · 💵 봉투 ' + num(S.cash) + (S.atmSave ? ' · 🏧 인출 대기 ' + num(S.atmSave) : '') + '</div>' +
     '<div class="mbar"><i class="goal" style="width:' + p.toFixed(0) + '%"></i></div>' +
-    '<div class="muted" style="font-size:12px;margin-top:6px">다음 기념 ' + num(S.next) + '원까지 ' + num(S.next - S.total) + '원 · 저축한 날 ' + S.days + '번 · 최고 연속 ' + S.best + '번</div>' +
-    '<div class="muted" style="font-size:12px;margin-top:2px">지금 봉투(현금 금고)에 ' + num(M.pots.cash || 0) + '원</div>';
+    '<div class="muted" style="font-size:12px;margin-top:6px">지금까지 저축한 돈 ' + num(S.earned) + '원 · 다음 기념 ' + num(S.next) + '원까지 ' + num(Math.max(0, S.next - S.earned)) + '원 · 저축한 날 ' + S.days + '번 · 최고 연속 ' + S.best + '번</div>';
+  // 비상금
+  const eg = S.emg < EMG_GOAL1 ? EMG_GOAL1 : EMG_GOAL, ep = Math.min(100, S.emg / eg * 100);
+  h += '<div style="margin-top:12px"><div class="row between"><b style="font-size:14px">🛡️ 비상금 (80%)</b><b style="font-size:14px">' + num(S.emg) + ' / ' + num(eg) + '원</b></div><div class="mbar"><i class="goal" style="width:' + ep.toFixed(0) + '%"></i></div>' +
+    '<div class="muted" style="font-size:11px;margin-top:4px">' + (S.emg < EMG_GOAL1 ? '1차 목표 100만 원 (흔한 비상사태 대비) → 최종 525만 원 (3개월치)' : S.emg < EMG_GOAL ? '1차 목표 달성! 최종 525만 원 (3개월치)까지' : '3개월치 완성! 🎉') + ' · 일을 못 함, 바이크 고장·사고, 병원비, 급한 이사만</div></div>';
   h += stb.filling
     ? '<div class="card update" style="margin:10px 0 0;padding:10px"><b>🧱 지금은 고정비 메우는 중</b><div class="muted" style="font-size:12px;margin-top:4px">보스가 안정선 ' + num(stb.stable) + '원보다 ' + num(stb.gap) + '원 높아요. 안정선으로 돌아올 때까지는 보스를 넘긴 돈이 고정비로 먼저 가요. 연속 저축은 안 끊겨요.</div></div>'
-    : '<div class="muted" style="font-size:12px;margin-top:8px;color:var(--ok);font-weight:700">✅ 안정권 · 보스가 안정선 ' + num(stb.stable) + '원 안이에요. 보스를 넘겨 번 돈은 다음 날 현금 저축으로 안내해 드려요.</div>';
+    : '<div class="muted" style="font-size:12px;margin-top:10px;color:var(--ok);font-weight:700">✅ 안정권 · 보스를 넘겨 번 돈은 다음 날 저축으로 안내해 드려요.</div>';
   const recent = S.log.slice(-5).reverse();
-  if (recent.length) h += '<div style="margin-top:10px">' + recent.map(x => '<div class="row between" style="padding:3px 0"><span class="muted" style="font-size:13px">' + (parseKey(x.d).getMonth() + 1) + '/' + parseKey(x.d).getDate() + (x.ok ? ' 저축' : ' 건너뜀') + '</span><b style="font-size:13px;color:' + (x.ok ? 'var(--ok)' : 'var(--mut, #999)') + '">' + (x.ok ? '+' + num(x.a) : num(x.a)) + '원</b></div>').join('') + '</div>';
-  return h + '</div>';
+  if (recent.length) h += '<div style="margin-top:10px">' + recent.map(x => '<div class="row between" style="padding:3px 0"><span class="muted" style="font-size:13px">' + (parseKey(x.d).getMonth() + 1) + '/' + parseKey(x.d).getDate() + (x.k === 'spent' ? ' 꺼내 씀' : x.ok ? ' 저축' : ' 건너뜀') + '</span><b style="font-size:13px;color:' + (x.ok ? 'var(--ok)' : 'var(--mut, #999)') + '">' + (x.ok ? '+' + num(x.a) : num(Math.abs(x.a))) + '원' + (x.g > 0 ? ' <small style="opacity:.6">+장비 ' + num(x.g) + '</small>' : '') + '</b></div>').join('') + '</div>';
+  h += '</div>';
+  // 위시리스트
+  const W = S.W, items = (W.items || []).filter(x => !x.bought), mk = key(new Date()).slice(0, 7), advOk = W.adv !== mk;
+  h += '<div class="card"><div class="row between"><h2 style="margin:0">🎁 위시리스트</h2><b style="font-size:14px;color:' + (S.wishBal < 0 ? '#FF8A8A' : 'inherit') + '">위시 몫 ' + (S.wishBal < 0 ? '−' : '') + num(Math.abs(S.wishBal)) + '원</b></div>' +
+    '<div class="muted" style="font-size:12px;margin-top:4px">저축의 20%가 위시 몫으로 쌓여요. 적은 지 7일 지나도 갖고 싶으면 살 수 있어요.' + (advOk ? ' 이번 달 앞당기기(5만 원) 남아 있어요.' : ' 이번 달 앞당기기는 썼어요.') + '</div>';
+  for (const it of items) {
+    const waited = Date.now() - it.ts, wl = Math.max(0, Math.ceil((WISH_WAIT - waited) / DAY));
+    const have = Math.max(0, S.wishBal), pc = Math.min(100, have / it.price * 100), need = Math.max(0, it.price - have);
+    const eta = need <= 0 ? 0 : (S.wishDaily > 0 ? Math.ceil(need / S.wishDaily) : null);
+    const canBuy = wl === 0 && need === 0, canAdv = wl === 0 && need > 0 && need <= WISH_ADV && advOk;
+    h += '<div style="margin-top:12px"><div class="row between"><b style="font-size:14px">' + esc(it.name) + '</b><b style="font-size:14px">' + num(it.price) + '원</b></div>' +
+      '<div class="mbar"><i class="goal" style="width:' + pc.toFixed(0) + '%"></i></div>' +
+      '<div class="muted" style="font-size:12px;margin-top:4px">' + num(have) + ' / ' + num(it.price) + '원 · ' + (need > 0 ? (eta != null ? '약 ' + eta + '일 남음' : '저축이 쌓이면 남은 날짜가 보여요') : '모였어요!') + ' · ' + (wl > 0 ? '⏳ 대기 ' + wl + '일 남음' : '⏳ 7일 대기 통과 ✅') + '</div>' +
+      '<div class="row" style="margin-top:6px;gap:6px">' + (canBuy ? '<button class="btn pri" style="flex:1" onclick="wishBuy(' + it.id + ',false)">🎁 샀어요</button>' : '') + (canAdv ? '<button class="btn pri" style="flex:1" onclick="wishBuy(' + it.id + ',true)">⏩ 앞당겨서 사기</button>' : '') + '<button class="btn" onclick="if(confirm(\'' + esc(it.name).replace(/'/g, '') + ' 위시를 지울까요?\'))wishDel(' + it.id + ')">지우기</button></div></div>';
+  }
+  h += '<button class="btn" style="width:100%;margin-top:12px" onclick="wishAdd()">＋ 사고 싶은 것 적기</button></div>';
+  // 장비비
+  const cap = M.settings.gearCap || 300000, gp = Math.min(100, S.gearNow / cap * 100);
+  h += '<div class="card"><div class="row between"><h2 style="margin:0">🧰 장비비</h2><b style="font-size:14px">' + num(S.gearNow) + ' / ' + num(cap) + '원</b></div><div class="mbar"><i class="goal" style="width:' + gp.toFixed(0) + '%"></i></div>' +
+    '<div class="muted" style="font-size:12px;margin-top:6px">🅿️ 파킹 ' + num((M.pots.pkgear) || 0) + ' · 🧰 봉투 ' + num((M.pots.gear) || 0) + ' · 흑자 나는 날 5천 원 + 자투리씩, ' + num(cap) + '원이 차면 멈추고 전부 저축으로 가요. 일하는 데 쓰는 장비와 바이크 소모품만!</div>' +
+    '<button class="btn" style="width:100%;margin-top:10px" onclick="gearSpend()">🧰 장비 봉투 현금으로 샀어요</button></div>';
+  return h;
 }
 /** 모험 탭: 보스 조작 (스프린트·약한 날 모드) */
 function bossCtl(C) {
@@ -2634,7 +2743,7 @@ function moneyHomeCard() {
     const p = Math.min(100, g / Math.max(1, G) * 100), mark = B / Math.max(1, G) * 100;
     const ph = g >= B ? 0 : Math.min(3, Math.floor(g * 3 / Math.max(1, B)) + 1);
     h += '<div class="mbar"><i class="' + (g >= B ? 'goal' : '') + '" style="width:' + p.toFixed(1) + '%"></i><b style="left:' + mark.toFixed(1) + '%"></b></div><div class="muted" style="font-size:12px;margin-top:6px">지금 ' + num(g) + '원 · ' +
-      (g >= G && G > B ? '🔥 버닝 타임! 추가 수익 +' + num(g - G) + '원' : g >= B ? '처치! 보스를 넘긴 +' + num(g - B) + '원은 저축 몫이에요' : ph + '페이즈 · 처치까지 ' + num(B - g) + '원') + '</div>';
+      (g >= G && G > B ? '🔥 버닝 타임! 추가 수익 +' + num(g - G) + '원' : g >= B ? '처치! 내일 저축 예정 약 +' + num(g - B) + '원' : ph + '페이즈 · 처치까지 ' + num(B - g) + '원') + '</div>';
   }
   h += '<div class="grid two" style="margin-top:10px">' + stat('써도 되는 돈', C.free == null ? '-' : won(C.free)) +
     stat(next ? esc(next.name) + ' ' + ddText(next) : '다음 고정비', next ? won(next.amount) : '-', next ? (next.short ? num(next.short) + '원 모자람' : '다 모임') : '') + '</div>';
@@ -2697,7 +2806,7 @@ function mockAtlas() {
 function mockMoney() {
   const now = Date.now(), dk = ts => key(workDate(ts));
   const M = window._mm || (window._mm = {
-    settings: { living: 20000, workSpend: 20000, offBase: 30000, offBonus: 50000, offWeekdays: [1], stable: 110000 },
+    settings: { living: 20000, workSpend: 20000, offBase: 30000, offBonus: 50000, offWeekdays: [1], stable: 110000, gearCap: 300000 },
     start: key(addDays(workDate(now), -6)),
     bills: [[1, '월세', 400000, 'month', 5], [2, '쿠팡 멤버십', 8000, 'month', 6], [3, '케어원', 60000, 'month', 20], [4, '관리비', 100000, 'month', 25], [5, '운전자보험', 31000, 'month', 26], [6, '유튜브 프리미엄', 14900, 'month', 26], [7, '고고로', 130900, 'week', 4], [8, '핸드폰 요금', 10000, 'week', 5], [9, '마운자로', 430000, 'month', 1, true]].map(b => ({ id: b[0], name: b[1], amount: b[2], cycle: b[3], day: b[4], date: null, paused: !!b[5] })),
     paid: [], off: {}, overs: [], loans: [], lastCheck: '', sprint: {},
@@ -2711,7 +2820,7 @@ function mockMoney() {
     potLog: [{ id: 1, ts: now - 30 * H, pot: 'fixed', amount: 60000, note: '새마을금고에서 옮김', tx: null }, { id: 2, ts: now - 28 * H, pot: 'cash', amount: 5000, note: '저축 퀘스트', tx: null }],
     plans: [], planned: [], bank: { balance: 33359, ts: now - 2 * H }
   });
-  const pots = () => { const o = { fixed: 0, living: 0, off: 0, cash: 0 }; for (const l of M.potLog) o[l.pot] += l.amount; return o; };
+  const pots = () => { const o = { fixed: 0, living: 0, off: 0, cash: 0, park: 0, pkgear: 0, gear: 0, atm: 0, atmgear: 0 }; for (const l of M.potLog) o[l.pot] = (o[l.pot] || 0) + l.amount; return o; };
   let lid = 100;
   const addPot = (pot, amount, note, tx) => M.potLog.unshift({ id: ++lid, ts: Date.now(), pot, amount, note, tx: tx == null ? null : tx });
   return {
@@ -2736,7 +2845,11 @@ function mockMoney() {
     moneyPotLogDelete: id => { M.potLog = M.potLog.filter(l => l.id !== +id); },
     moneyAssign: (id, t) => { const x = M.txs.find(y => y.id === +id); x.target = t; x.status = 'ok'; M.potLog = M.potLog.filter(l => l.tx !== x.id); if (t.indexOf('pot:') === 0) addPot(t.slice(4), x.amount, '새마을금고에서 옮김', x.id); },
     moneySavePlan: (tx, j) => { if (M.planned.indexOf(+tx) < 0) { M.planned.push(+tx); M.plans.push({ tx: +tx, moves: JSON.parse(j) }); } },
-    moneyMoveDone: (tx, i) => { const p = M.plans.find(x => x.tx === +tx); const m = p.moves[+i]; m.done = 2; addPot(m.pot, m.amount, '직접 옮김 체크'); if (m.save) { M.saveLog = M.saveLog || []; M.saveLog.push({ d: key(workDate(Date.now())), a: m.amount, ok: true, ts: Date.now() }); } },
+    moneyMoveDone: (tx, i) => { const p = M.plans.find(x => x.tx === +tx); const m = p.moves[+i]; m.done = 2; addPot(m.pot, m.amount, '직접 옮김 체크'); if (m.save) { if (m.gear) addPot('pkgear', m.gear, ''); M.saveLog = M.saveLog || []; M.saveLog.push({ d: key(workDate(Date.now())), a: m.amount - (m.gear || 0), g: m.gear || 0, ok: true, ts: Date.now() }); } },
+    moneyAtmDone: (a) => { const o = pots(); const g = o.atm > 0 ? Math.min(o.atmgear, Math.round(+a * o.atmgear / o.atm)) : 0; addPot('atm', -a, '현금으로 뽑음'); if (g) { addPot('atmgear', -g, ''); addPot('gear', g, ''); } addPot('cash', +a - g, '저축 봉투'); },
+    moneyAtmSpent: () => { const o = pots(); addPot('atm', -o.atm, ''); addPot('atmgear', -o.atmgear, ''); M.emgSpent = (M.emgSpent || 0) + o.atm - o.atmgear; },
+    moneyEnvSpend: (pot, a, n) => addPot(pot, -a, n),
+    moneySetWish: (j) => { M.wish = JSON.parse(j); },
     moneyMoveSkip: (tx, i) => { const p = M.plans.find(x => x.tx === +tx); const m = p.moves[+i]; m.done = 3; if (m.save) { M.saveLog = M.saveLog || []; M.saveLog.push({ d: key(workDate(Date.now())), a: m.amount, ok: false, ts: Date.now() }); } },
     voiceState: () => JSON.stringify({ hasKey: !!window._vk, keyHint: 'AIza…x9Qk', on: true, name: window._vn || 'ko-KR-Chirp3-HD-Aoede', rate: 1.05, err: '', cached: 8 }),
     voiceSet: j => { const o = JSON.parse(j); if (o.key) window._vk = o.key; if (o.name) window._vn = o.name; }, voiceClearCache: () => {},
