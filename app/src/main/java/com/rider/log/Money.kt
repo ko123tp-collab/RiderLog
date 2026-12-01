@@ -478,11 +478,35 @@ object Money {
         d.update("bank_tx", cv, "id=?", arrayOf(id.toString()))
         applyTarget(ctx, id, target, "ok")
         if (target.startsWith("pot:")) linkMove(ctx, id, target.substring(4))
+        if (target == "in:pass") relinkPassOuts(d, id)
         if (remember) {
             val t = if (target.startsWith("bill:")) target.split(":").take(2).joinToString(":") else target
             learn(d, party, t, !t.startsWith("bill:"))
         } else if (target.startsWith("pot:") || target.startsWith("potback:")) {
             learn(d, party, target, false)
+        }
+    }
+
+/** 입금을 나중에 '바로 나갈 돈'으로 정했을 때: 그 뒤 3시간 안에 이미 나가서 자동 분류된 결제를
+     *  받은 돈만큼(시간 순서대로) '바로 나갈 돈'으로 바꿈. 예: 네이버페이 2만 + 카카오페이 1.1만 받고 쿠팡 3.1만 결제 */
+    private fun relinkPassOuts(d: SQLiteDatabase, id: Long) {
+        var t0 = 0L
+        d.rawQuery("SELECT ts FROM bank_tx WHERE id=?", arrayOf(id.toString())).use { c -> if (c.moveToFirst()) t0 = c.getLong(0) }
+        if (t0 == 0L) return
+        val from = (t0 - 3 * 3600_000L).toString(), to = (t0 + 3 * 3600_000L).toString()
+        var pool = scalar(d, "SELECT SUM(amount) FROM bank_tx WHERE kind='in' AND target='in:pass' AND ts>=? AND ts<=?", from, to) -
+            scalar(d, "SELECT SUM(amount) FROM bank_tx WHERE kind='out' AND target='out:pass' AND ts>=? AND ts<=?", t0.toString(), to)
+        if (pool <= 0) return
+        val ids = ArrayList<Pair<Long, Int>>()
+        d.rawQuery("SELECT id, amount FROM bank_tx WHERE kind='out' AND status='auto' AND target LIKE 'cat:%' AND ts>=? AND ts<=? ORDER BY ts, id",
+            arrayOf((t0 - 10 * 60_000L).toString(), to)).use { c -> while (c.moveToNext()) ids.add(Pair(c.getLong(0), c.getInt(1))) }
+        for ((oid, amt) in ids) {
+            if (amt > pool) continue
+            val cv = ContentValues()
+            cv.put("target", "out:pass"); cv.put("status", "auto")
+            d.update("bank_tx", cv, "id=?", arrayOf(oid.toString()))
+            pool -= amt
+            if (pool <= 0) break
         }
     }
 
