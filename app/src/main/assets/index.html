@@ -126,6 +126,7 @@
   .chips { display: flex; gap: 8px; margin-top: 14px; position: relative; z-index: 1; }
   .chip { flex: 1; background: rgba(255,255,255,.08); border-radius: 12px; padding: 9px 10px; border: 0; color: #F5F7FA; text-align: left; }
   .chip .k { font-size: 11px; opacity: .7; } .chip .v { font-size: 15px; font-weight: 800; margin-top: 2px; }
+  .rlegend.fold .rl-body { display: none; }
   .quest { display: flex; gap: 12px; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--line); }
   .quest:last-child { border-bottom: 0; }
   .qicon { width: 36px; height: 36px; border-radius: 11px; background: var(--card2); display: grid; place-items: center; font-size: 18px; flex: none; }
@@ -846,7 +847,14 @@ function buildTrips(data) {
     }
     if (['ARRIVE', 'READY', 'PICKUP', 'DELIVER'].indexOf(e.type) < 0) continue;
     const k = e.type.toLowerCase(), c = code(e), nm = nameOf(e);
-    let t = (c && open.find(x => x.code === c)) || (nm && open.find(x => !x[k] && x.store === nm && (!x.code || !c))) || open.find(x => !x[k] && (!x.code || !c));
+    // 3시간 넘게 진행이 없는 건은 끝난 걸로 봄 (밤새 안 닫혀서 나중 기록이 엉뚱하게 붙는 걸 막음)
+    for (let oi = open.length - 1; oi >= 0; oi--) { const x = open[oi], lt = Math.max(...['accept', 'arrive', 'ready', 'pickup'].map(q => x[q] ? x[q].ts : 0)); if (lt && e.ts - lt > 3 * H) open.splice(oi, 1); }
+    // 같은 가게 이름이면 코드가 달라도(완료 화면 코드 오인식) 그 가게 건으로: 픽업해서 들고 있던 건이 우선
+    const sameStore = nm ? open.filter(x => !x[k] && x.store === nm) : [];
+    let t = (c && open.find(x => x.code === c)) ||
+      (k === 'deliver' && sameStore.find(x => x.pickup)) ||
+      sameStore.find(x => !x.code || !c) ||
+      open.find(x => !x[k] && (!x.code || !c));
     // 완료 코드가 잘못 읽힌 경우: 픽업해서 들고 있던 주문 중 가장 오래된 것 (그 코드로 나중에 완료가 따로 안 나오면)
     if (!t && e.type === 'DELIVER') t = open.filter(x => x.pickup && !x.deliver && !(x.code && laterDeliver(ei, x.code))).sort((a, b) => a.pickup.ts - b.pickup.ts)[0];
     if (!t) { t = { store: nm, code: null }; trips.push(t); open.push(t); }
@@ -1260,7 +1268,8 @@ function metricOf(d, band, metric) { const b = bandVal(d, band); return metric =
 function metricText(v, metric) { return v == null ? '-' : metric === 'n' ? num(v) + '건' : won(v); }
 function renderMap() {
   const v = st.mapView || 'explore';
-  let h = '<div class="seg">' + [['explore', '탐험'], ['money', '수익']].map(m => '<button class="' + (v === m[0] ? 'on' : '') + '" onclick="st.mapView=\'' + m[0] + '\';render()">' + m[1] + '</button>').join('') + '</div>';
+  let h = '<div class="seg">' + [['explore', '탐험'], ['money', '수익'], ['route', '하루 동선']].map(m => '<button class="' + (v === m[0] ? 'on' : '') + '" onclick="st.mapView=\'' + m[0] + '\';render()">' + m[1] + '</button>').join('') + '</div>';
+  if (v === 'route') return h + renderRoute();
   const R = JSON.parse(A.getRegions()); st.regions = R;
   if (v === 'money') {
     const band = st.mapBand || 'all', metric = st.mapMetric || 'hourly';
@@ -1274,6 +1283,79 @@ function renderMap() {
   h += v === 'money' ? moneyList(R) : exploreList(R);
   setTimeout(drawAtlas, 0);
   return h;
+}
+/* ---------- 지도: 하루 동선 (시간대별 색) ---------- */
+// 17시부터 한 시간씩: 파랑 → 초록 → 노랑 → 주황 → 빨강 → 분홍 → 보라 → 갈색 → 회색 → 검정 (낮 근무도 같은 순서로 돌아감)
+const HOUR_COLORS = ['#1D4ED8', '#0891B2', '#059669', '#65A30D', '#CA8A04', '#EA580C', '#DC2626', '#DB2777', '#9333EA', '#92400E', '#64748B', '#0F172A'];
+function hourColor(h) { return HOUR_COLORS[((h - 17) % 12 + 12) % 12]; }
+function routeDay() {
+  if (!st.routeDay) {
+    // 오늘 기록이 없으면 가장 최근 근무일
+    let d = workDate(Date.now());
+    for (let i = 0; i < 14; i++) { const f = dayFrom(d); if (load(f, f + DAY).shifts.some(x => x.start < f + DAY && (x.end == null || x.end > f))) break; d = addDays(d, -1); }
+    st.routeDay = d;
+  }
+  return st.routeDay;
+}
+function moveRouteDay(n) { const nd = addDays(routeDay(), n); if (dayFrom(nd) <= Date.now()) { st.routeDay = nd; render(); } }
+function renderRoute() {
+  const d = routeDay(), isToday = sameDay(d, workDate(Date.now()));
+  let h = '<div class="datenav"><button onclick="moveRouteDay(-1)">◀</button><b>' + dLabel(d) + '</b><button onclick="moveRouteDay(1)" ' + (isToday ? 'disabled style="opacity:.3"' : '') + '>▶</button></div>';
+  h += '<div class="card" style="padding:10px;position:relative"><div id="routemap" style="height:62vh;border-radius:12px;display:grid;place-items:center;color:var(--sub);font-size:13px">지도 불러오는 중…</div><div id="routelegend"></div></div>';
+  h += '<div class="legend" style="margin:0 4px 12px">선 색이 그 시간대예요 (왼쪽 위 표를 누르면 접혀요). 점은 배달 완료 위치, 누르면 시간과 가게가 보여요. 5분 넘게 기록이 끊긴 곳은 선을 잇지 않아요.</div>';
+  setTimeout(drawRoute, 0);
+  return h;
+}
+function drawRoute() {
+  const box = document.getElementById('routemap'), lg = document.getElementById('routelegend');
+  if (!box) return;
+  const d = routeDay(), f = dayFrom(d), t = f + DAY;
+  const track = JSON.parse(A.getTrack(String(f), String(t)));
+  const data = load(f, t);
+  const dels = data.events.filter(e => e.type === 'DELIVER' && e.lat != null);
+  if (!track.length && !dels.length) { box.textContent = '이날은 GPS 기록이 없어요'; return; }
+  // 시간(시계 기준 1시간)별로 선을 나눔. 기록이 5분 넘게 끊기거나 2km 넘게 튀면 끊음
+  const segs = [];
+  let cur = null, last = null;
+  for (const p of track) {
+    const hr = new Date(p[0]).getHours();
+    const brk = !last || p[0] - last[0] > 5 * 60000 || hav(last[1], last[2], p[1], p[2]) > 2000;
+    if (!cur || cur.hr !== hr || brk) {
+      cur = { hr, pts: [] };
+      if (last && !brk) cur.pts.push(last); // 시간이 바뀔 때는 이어 그림
+      segs.push(cur);
+    }
+    cur.pts.push(p); last = p;
+  }
+  const hours = [];
+  for (const sg of segs) if (hours.indexOf(sg.hr) < 0) hours.push(sg.hr);
+  for (const e of dels) { const hr = new Date(e.ts).getHours(); if (hours.indexOf(hr) < 0) hours.push(hr); }
+  hours.sort((a, b) => ((a - 6 + 24) % 24) - ((b - 6 + 24) % 24));
+  const cnt = {}; for (const e of dels) { const hr = new Date(e.ts).getHours(); cnt[hr] = (cnt[hr] || 0) + 1; }
+  loadNaver(() => {
+    box.innerHTML = '';
+    const map = new naver.maps.Map(box, { zoom: 13, center: track.length ? LL(track[0][1], track[0][2]) : LL(dels[0].lat, dels[0].lng), scaleControl: false, mapDataControl: false });
+    const bounds = new naver.maps.LatLngBounds();
+    for (const sg of segs) {
+      if (sg.pts.length < 2) continue;
+      const path = sg.pts.map(p => LL(p[1], p[2]));
+      new naver.maps.Polyline({ map, path, strokeColor: hourColor(sg.hr), strokeWeight: 5, strokeOpacity: .9, strokeLineCap: 'round', strokeLineJoin: 'round' });
+      path.forEach(p => bounds.extend(p));
+    }
+    for (const e of dels) {
+      const c = hourColor(new Date(e.ts).getHours());
+      const m = new naver.maps.Marker({ map, position: LL(e.lat, e.lng), icon: { content: '<div style="width:12px;height:12px;border-radius:50%;background:' + c + ';border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.4)"></div>', anchor: new naver.maps.Point(8, 8) } });
+      const info = new naver.maps.InfoWindow({ content: '<div style="padding:8px 10px;font-size:13px;color:#111">' + clock(e.ts) + ' 배달 완료' + (storeName(data, e.store) ? '<br><b>' + esc(storeName(data, e.store)) + '</b>' : '') + (e.amount != null ? '<br>' + won(e.amount) : '') + '</div>', borderWidth: 0 });
+      naver.maps.Event.addListener(m, 'click', () => info.getMap() ? info.close() : info.open(map, m));
+      bounds.extend(LL(e.lat, e.lng));
+    }
+    map.fitBounds(bounds, { top: 40, right: 30, bottom: 30, left: 30 });
+  }, why => mapFail(box, why));
+  if (lg) {
+    lg.innerHTML = '<div onclick="this.classList.toggle(\'fold\')" class="rlegend" style="position:absolute;top:18px;left:18px;z-index:5;background:rgba(255,255,255,.92);color:#111827;border-radius:10px;padding:7px 9px;font-size:11px;line-height:1.55;max-height:46vh;overflow:auto;box-shadow:0 2px 8px rgba(0,0,0,.3)">' +
+      '<div style="font-weight:800;margin-bottom:2px">🕒 시간대</div><div class="rl-body">' +
+      hours.map(hr => '<div style="display:flex;align-items:center;gap:6px;white-space:nowrap"><i style="display:inline-block;width:16px;height:4px;border-radius:2px;background:' + hourColor(hr) + '"></i>' + pad(hr) + '~' + pad((hr + 1) % 24) + '시' + (cnt[hr] ? ' <span style="opacity:.7">' + cnt[hr] + '건</span>' : '') + '</div>').join('') + '</div></div>';
+  }
 }
 function exploreList(R) {
   const now = R.now, ds = R.dongs;
