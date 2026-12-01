@@ -493,7 +493,8 @@ object Money {
         var t0 = 0L
         d.rawQuery("SELECT ts FROM bank_tx WHERE id=?", arrayOf(id.toString())).use { c -> if (c.moveToFirst()) t0 = c.getLong(0) }
         if (t0 == 0L) return
-        val from = (t0 - 3 * 3600_000L).toString(), to = (t0 + 3 * 3600_000L).toString()
+        val from = (t0 - 3 * 3600_000L).toString()
+        val to = (t0 + 3 * 3600_000L).toString()
         var pool = scalar(d, "SELECT SUM(amount) FROM bank_tx WHERE kind='in' AND target='in:pass' AND ts>=? AND ts<=?", from, to) -
             scalar(d, "SELECT SUM(amount) FROM bank_tx WHERE kind='out' AND target='out:pass' AND ts>=? AND ts<=?", t0.toString(), to)
         if (pool <= 0) return
