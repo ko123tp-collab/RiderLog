@@ -182,3 +182,83 @@ object Share {
         if (code !in 200..299) throw Exception("수신함 응답 $code ${msg.trim()}")
     }
 }
+
+/**
+ * 인식 개선용 화면 기록 보내기 (배포용, 동의 후 버튼으로만).
+ * 폰에 쌓인 화면 기록(날짜별 .jsonl, 전화번호·주소는 이미 가려짐)을 gzip으로 묶어
+ * 1.5MB씩 나눠 수신함(/capture)으로 보내고, 다 보낸 파일은 폰에서 지운다.
+ * 운행 중이면 오늘 파일은 아직 쓰는 중이라 건너뛴다.
+ */
+object CaptureUpload {
+    private const val URL_CAP = "https://riderlog-inbox.ko123tp.workers.dev/capture"
+    private const val PART = 1_500_000
+
+    @Volatile var busy = false
+
+    private fun targets(ctx: Context): List<java.io.File> {
+        val today = SimpleDateFormat("yyyyMMdd", Locale.KOREA).format(Date())
+        return (ScreenReaderService.captureDir(ctx).listFiles() ?: emptyArray())
+            .filter { it.isFile && it.name.matches(Regex("\\d{8}\\.jsonl")) && it.length() > 0 }
+            .filter { !(TrackingService.running && it.name.startsWith(today)) }
+            .sortedBy { it.name }
+    }
+
+    fun infoJson(ctx: Context): String {
+        val fs = targets(ctx)
+        var lines = 0L
+        for (f in fs) f.forEachLine { lines++ }
+        return JSONObject().put("files", fs.size).put("bytes", fs.sumOf { it.length() }).put("lines", lines)
+            .put("busy", busy).put("last", Share.prefs(ctx).getString("capLast", "")).toString()
+    }
+
+    fun runAsync(ctx: Context, done: (Boolean, String) -> Unit) {
+        if (busy) { done(false, "이미 보내는 중이에요"); return }
+        val app = ctx.applicationContext
+        Thread {
+            busy = true
+            var sentFiles = 0
+            var err: String? = null
+            try {
+                val id = Share.deviceId(app)
+                val name = Share.prefs(app).getString("name", "") ?: ""
+                val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.KOREA).format(Date())
+                for (f in targets(app)) {
+                    val bos = java.io.ByteArrayOutputStream()
+                    java.util.zip.GZIPOutputStream(bos).use { gz -> f.inputStream().use { it.copyTo(gz) } }
+                    val gzb = bos.toByteArray()
+                    val parts = maxOf(1, (gzb.size + PART - 1) / PART)
+                    for (p in 0 until parts) {
+                        val chunk = gzb.copyOfRange(p * PART, minOf(gzb.size, (p + 1) * PART))
+                        val body = JSONObject().put("id", id).put("name", name).put("stamp", stamp)
+                            .put("file", f.name + ".gz").put("part", p + 1).put("parts", parts)
+                            .put("data", android.util.Base64.encodeToString(chunk, android.util.Base64.NO_WRAP))
+                            .toString().toByteArray()
+                        post(body)
+                    }
+                    f.delete()
+                    sentFiles++
+                }
+            } catch (e: Exception) {
+                err = e.message ?: "인터넷 확인"
+            }
+            busy = false
+            val msg = if (err == null) (if (sentFiles == 0) "보낼 화면 기록이 없어요" else "화면 기록 ${sentFiles}일치를 보냈어요. 보낸 기록은 폰에서 지웠어요.")
+                else "보내기 실패: $err" + (if (sentFiles > 0) " (${sentFiles}일치는 보냈어요)" else "")
+            Share.prefs(app).edit().putString("capLast", SimpleDateFormat("M/d HH:mm", Locale.KOREA).format(Date()) + " · " + msg).apply()
+            done(err == null, msg)
+        }.start()
+    }
+
+    private fun post(body: ByteArray) {
+        val c = (URL(URL_CAP).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"; doOutput = true
+            setRequestProperty("Content-Type", "application/json")
+            connectTimeout = 15000; readTimeout = 90000
+        }
+        c.outputStream.use { it.write(body) }
+        val code = c.responseCode
+        val msg = try { (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() }?.take(120) ?: "" } catch (e: Exception) { "" }
+        c.disconnect()
+        if (code !in 200..299) throw Exception("수신함 응답 $code ${msg.trim()}")
+    }
+}

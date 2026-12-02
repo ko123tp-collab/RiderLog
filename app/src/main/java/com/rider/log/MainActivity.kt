@@ -684,6 +684,14 @@ class MainActivity : Activity() {
         // ---------- 기록 공유 (배포용) ----------
 
         @JavascriptInterface
+        fun captureUploadInfo(): String = CaptureUpload.infoJson(this@MainActivity)
+
+        @JavascriptInterface
+        fun captureUpload() {
+            CaptureUpload.runAsync(this@MainActivity) { ok, msg -> runOnUiThread { toast(msg); refreshWeb() } }
+        }
+
+        @JavascriptInterface
         fun reportInfo(): String = Report.infoJson(this@MainActivity)
 
         @JavascriptInterface
@@ -871,7 +879,7 @@ class MainActivity : Activity() {
                     ""
                 }
                 if (!isDeliveryApp(p, label)) continue
-                apps.put(JSONObject().put("pkg", p).put("label", label).put("on", p in selected))
+                apps.put(JSONObject().put("pkg", p).put("label", label).put("on", p in selected).put("auto", p == ScreenReaderService.BAEMIN))
             }
             val files = ScreenReaderService.captureDir(this@MainActivity).listFiles() ?: emptyArray<File>()
             var lines = 0L

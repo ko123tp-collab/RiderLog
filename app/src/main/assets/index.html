@@ -578,7 +578,7 @@ function captureCard(inSettings) {
   const ready = c.enabled && anyOn && c.on;
   const open = inSettings || localStorage.getItem('capOpen') === '1';
   const summary = ready ? '<span class="badge b-hi">기록 중 · ' + num(c.count) + '개</span>' : '<span class="badge b-na">' + (!c.enabled ? '권한 필요' : !anyOn ? '앱 선택 필요' : '꺼짐') + '</span>';
-  let h = inSettings ? '<div class="card"><div class="row between"><b>배민 화면 자동 인식</b>' + summary + '</div>' : '<div class="card"><div class="fold' + (open ? ' open' : '') + '" onclick="toggleCap()"><h2 style="margin:0">자동 인식 · 화면 기록</h2><div class="row">' + summary + CHEV + '</div></div>';
+  let h = inSettings ? '<div class="card"><div class="row between"><b>배달 화면 자동 인식</b>' + summary + '</div>' : '<div class="card"><div class="fold' + (open ? ' open' : '') + '" onclick="toggleCap()"><h2 style="margin:0">배달 화면 자동 인식</h2><div class="row">' + summary + CHEV + '</div></div>';
   if (!open) return h + '</div>';
   h += '<div class="muted" style="margin:10px 0 4px">운행 중에 고른 배달 앱의 화면 글자를 기록해요. 이 기록으로 수락·픽업·전달을 자동 인식하게 만들어요.</div>';
   h += '<div class="step"><span class="no' + (c.enabled ? ' done' : '') + '">' + (c.enabled ? '✓' : '1') + '</span><div style="flex:1"><div class="row between"><b>접근성 권한</b>' +
@@ -587,7 +587,7 @@ function captureCard(inSettings) {
   h += '<div class="step"><span class="no' + (anyOn ? ' done' : '') + '">' + (anyOn ? '✓' : '2') + '</span><div style="flex:1"><b>기록할 배달 앱</b>';
   if (!c.apps.length) h += '<div class="muted" style="margin-top:6px">배민커넥트나 쿠팡이츠 배달 파트너를 한 번 열었다 오면 여기에 나타나요.</div>';
   for (const a of c.apps) {
-    h += '<label class="row between" style="padding:8px 0 0"><span>' + esc(a.label || a.pkg) + '</span><span class="sw"><input type="checkbox" ' + (a.on ? 'checked' : '') +
+    h += '<label class="row between" style="padding:8px 0 0"><span>' + esc(a.label || a.pkg) + '<span class="muted" style="display:block;font-size:12px">' + (a.auto ? '✅ 자동 인식돼요' : '🛠️ 화면 기록만 돼요 (자동 인식 준비 중)') + '</span></span><span class="sw"><input type="checkbox" ' + (a.on ? 'checked' : '') +
       ' onchange="A.setCaptureApp(\'' + esc(a.pkg) + '\',this.checked);render()"><span></span></span></label>';
   }
   h += '</div></div>';
@@ -596,7 +596,9 @@ function captureCard(inSettings) {
   h += '<div class="step" style="align-items:center"><span class="no">≡</span><div style="flex:1" class="row between"><span class="muted">' + num(c.count) + '개 · ' + (c.bytes / 1048576).toFixed(1) + 'MB</span>' +
     '<span class="row"><button class="btn" onclick="event.stopPropagation();if(confirm(\'화면 기록을 모두 지울까요?\')){A.clearCapture();render()}">지우기</button>' +
     '<button class="btn pri" onclick="A.exportCapture()">내보내기</button></span></div></div>';
-  h += '<div class="muted" style="font-size:12px">전화번호·주소로 보이는 글자는 저장 전에 가려져요. 운행 중이 아닐 때와 고르지 않은 앱은 기록하지 않아요.</div></div>';
+  h += '<div class="muted" style="font-size:12px">전화번호·주소로 보이는 글자는 저장 전에 가려져요. 운행 중이 아닐 때와 고르지 않은 앱은 기록하지 않아요.</div>';
+  h += capUploadBox();
+  h += '</div>';
   return h;
 }
 function toggleCap() { localStorage.setItem('capOpen', localStorage.getItem('capOpen') === '1' ? '0' : '1'); render(); }
@@ -796,6 +798,24 @@ function homePick() {
 }
 
 
+
+/* ----- 인식 개선용 화면 기록 보내기 (배포용) ----- */
+function capUploadBox() {
+  if (!appInfo().share || !A.captureUploadInfo) return '';
+  let I = {}; try { I = JSON.parse(A.captureUploadInfo()); } catch (e) {}
+  let h = '<div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line)"><b>📤 인식 개선용 화면 기록 보내기</b>' +
+    '<div class="muted" style="font-size:12px;margin:4px 0 8px;line-height:1.6">쌓인 화면 기록을 앱을 만든 사람에게 보내면, 자동 인식이 잘 안 되는 부분(쿠팡이츠 인식, 내 폰에서 놓치는 화면 등)을 고치는 데 써요. 보낸 기록은 폰에서 지워져요.</div>';
+  if (I.busy) h += '<div class="muted">보내는 중이에요…</div>';
+  else h += '<div class="row between"><span class="muted" style="font-size:13px">보낼 기록 ' + (I.files || 0) + '일치 · ' + num(I.lines || 0) + '개 · ' + ((I.bytes || 0) / 1048576).toFixed(1) + 'MB</span>' +
+    (I.files ? '<button class="btn pri" onclick="event.stopPropagation();capUpload(' + (I.files || 0) + ',' + (I.lines || 0) + ')">보내기</button>' : '') + '</div>';
+  if (I.last) h += '<div class="muted" style="font-size:12px;margin-top:6px">마지막: ' + esc(I.last) + '</div>';
+  return h + '<div class="muted" style="font-size:11px;margin-top:6px">운행 중에는 오늘 기록은 빼고 보내요.</div></div>';
+}
+function capUpload(files, lines) {
+  const ok = confirm('[화면 기록 보내기]\n\n' + files + '일치, 화면 ' + lines.toLocaleString('ko-KR') + '개를 앱을 만든 사람에게 보내요.\n\n들어 있는 것: 배달 앱(배민커넥트·쿠팡이츠) 화면에 보이던 글자와 버튼 구조, 시각\n이미 가려진 것: 전화번호, 주소로 보이는 글자\n\n자동 인식을 고치는 데만 쓰고, 보낸 기록은 폰에서 지워져요.\n보낼까요?');
+  if (!ok) return;
+  A.captureUpload(); setTimeout(render, 500);
+}
 /* ----- 패치노트 ----- */
 const NOTES_URL = 'https://ko123tp-collab.github.io/riderlog-download/notes.json';
 function loadNotes() {
@@ -938,7 +958,7 @@ function renderSettings() {
   h += '</div>';
   h += voiceCard();
   h += secCard();
-  h += '<div class="sec">자동 인식 · 화면 기록</div>' + captureCard(true);
+  h += '<div class="sec">배달 화면 자동 인식 · 화면 기록</div>' + captureCard(true);
   h += appInfo().share ? shareCard() : syncCard();
   h += '<div class="sec">데이터</div><div class="card list" style="padding-top:4px;padding-bottom:4px">';
   h += item('전체 데이터 내보내기', '운행·배달 기록 전체를 파일로 저장해요. 백업이나 분석에 쓰세요.', '<button class="btn" onclick="A.exportAll()">저장</button>');
