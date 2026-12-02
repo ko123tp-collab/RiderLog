@@ -436,7 +436,11 @@ class MainActivity : Activity() {
         fun advState(): String = Adventure.stateJson(this@MainActivity)
 
         @JavascriptInterface
-        fun appInfo(): String = JSONObject().put("share", BuildConfig.SHARE).put("pkg", packageName).put("version", myVersion()).toString()
+        fun appInfo(): String {
+            val pi = packageManager.getPackageInfo(packageName, 0)
+            return JSONObject().put("share", BuildConfig.SHARE).put("pkg", packageName).put("version", myVersion())
+                .put("fresh", pi.firstInstallTime == pi.lastUpdateTime).put("installed", pi.firstInstallTime).toString()
+        }
 
         @JavascriptInterface
         fun getHome(): String = Adventure.homeJson(this@MainActivity).toString()

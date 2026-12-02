@@ -795,6 +795,60 @@ function homePick() {
   }, why => mapFail(document.getElementById('homemap'), why));
 }
 
+
+/* ----- 패치노트 ----- */
+const NOTES_URL = 'https://ko123tp-collab.github.io/riderlog-download/notes.json';
+function loadNotes() {
+  if (st.notesLoading) return; st.notesLoading = 1;
+  fetch(NOTES_URL + '?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(j => { st.notes = j.versions || []; checkNotesPopup(); if (st.tab === 'home' || st.tab === 'settings') render(); }).catch(() => { st.notesLoading = 0; });
+}
+function notesFor(from, to) {
+  if (!st.notes) return [];
+  const aud = appInfo().share ? 'share' : 'personal';
+  const ok = f => !f || f === 'all' || f === aud;
+  return st.notes.filter(v => v.v > from && v.v <= to && ok(v.for))
+    .map(v => ({ v: v.v, date: v.date, items: (v.items || []).filter(i => ok(i.for)) })).filter(v => v.items.length).sort((a, b) => b.v - a.v);
+}
+const NOTE_T = { new: '새로 생긴 것', change: '바뀐 것', fix: '고친 것' };
+function notesHtml(list, small) {
+  return list.map(v => {
+    let h = '<div style="margin-top:' + (small ? 8 : 14) + 'px"><div class="row between"><b style="font-size:' + (small ? 13 : 15) + 'px">v1.0.' + v.v + '</b><span class="muted" style="font-size:12px">' + esc(v.date || '') + '</span></div>';
+    for (const t of ['new', 'change', 'fix']) {
+      const it = v.items.filter(i => (i.t || 'change') === t); if (!it.length) continue;
+      h += '<div class="muted" style="font-size:12px;margin-top:6px;font-weight:700">' + NOTE_T[t] + '</div><ul style="margin:4px 0 0;padding-left:18px;font-size:' + (small ? 12.5 : 13.5) + 'px;line-height:1.6">' + it.map(i => '<li>' + esc(i.text) + '</li>').join('') + '</ul>';
+    }
+    return h + '</div>';
+  }).join('');
+}
+function notesSeen() { try { return +(localStorage.getItem('notesSeen') || 0); } catch (e) { return 0; } }
+function setNotesSeen(v) { try { localStorage.setItem('notesSeen', String(v)); } catch (e) {} }
+function checkNotesPopup() {
+  const info = appInfo(), cur = +info.version || 0; if (!cur || !st.notes) return;
+  let seen = notesSeen();
+  if (!seen) {
+    if (info.fresh) { setNotesSeen(cur); return; }
+    // 이 기능 전에 설치한 사람: 설치한 날 이후 바뀐 내용을 보여 줌
+    const day = info.installed ? key(workDate(+info.installed)) : '';
+    const before = st.notes.filter(v => day && v.date && v.date < day).map(v => v.v);
+    seen = before.length ? Math.max(...before) : cur - 1;
+  }
+  if (cur <= seen) return;
+  const list = notesFor(seen, cur);
+  if (!list.length) { setNotesSeen(cur); return; }
+  st.notesPop = list;
+}
+function notesPopup() {
+  if (!st.notesPop) return '';
+  return '<div class="msheet" onclick="if(event.target===this)closeNotesPopup()"><div class="in" style="max-height:80vh;overflow:auto"><div style="font-size:34px;text-align:center">🎉</div><b style="font-size:18px;display:block;text-align:center">v1.0.' + st.notesPop[0].v + '(으)로 업데이트됐어요</b><div class="muted" style="text-align:center;font-size:13px">이번에 바뀐 내용이에요</div>' +
+    notesHtml(st.notesPop) + '<button class="btn pri" style="width:100%;margin-top:16px" onclick="closeNotesPopup()">확인</button></div></div>';
+}
+function closeNotesPopup() { setNotesSeen(+appInfo().version || 0); st.notesPop = null; render(); }
+function notesSheet() {
+  const list = notesFor(0, 1e9);
+  return '<div class="msheet" onclick="if(event.target===this){st.notesAll=0;render()}"><div class="in" style="max-height:85vh;overflow:auto"><b style="font-size:18px">📜 패치노트</b>' +
+    (list.length ? notesHtml(list) : '<div class="muted" style="margin-top:10px">패치노트를 불러오지 못했어요. 인터넷 연결을 확인해 주세요.</div>') +
+    '<button class="btn" style="width:100%;margin-top:16px" onclick="st.notesAll=0;render()">닫기</button></div></div>';
+}
 /* ----- 내 리포트 (배포용) ----- */
 function repInfo() { if (!A.reportInfo) return null; try { return JSON.parse(A.reportInfo()); } catch (e) { return null; } }
 function repMD(d) { const x = parseKey(d); return (x.getMonth() + 1) + '/' + x.getDate(); }
@@ -893,6 +947,7 @@ function renderSettings() {
   h += '<div class="sec">앱 정보</div><div class="card list" style="padding-top:4px;padding-bottom:4px">';
   const u = st.update;
   const ustat = !u ? '' : u.checking ? '확인 중…' : u.error ? '확인 실패 (인터넷 확인)' : u.available ? 'v' + u.latest + ' 업데이트 가능' : '최신 버전이에요';
+  h += item('📜 패치노트', '버전마다 무엇이 바뀌었는지 볼 수 있어요', '<button class="btn" onclick="st.notesAll=1;loadNotes();render()">보기</button>');
   h += item('Rider Log v' + (A.version ? A.version() : '-'), ustat,
     (u && u.available) ? '<button class="btn pri" onclick="A.installUpdate()">업데이트</button>' : '<button class="btn" onclick="st.update={checking:true};render();A.checkUpdate&&A.checkUpdate()">확인</button>');
   h += '</div>';
@@ -1382,6 +1437,8 @@ function renderHome() {
   if (u && u.available) {
     h += '<div class="card update"><div class="row between"><div><b>새 버전이 있어요</b><div class="muted">v' + u.current + ' → v' + u.latest + (running ? ' · 일시 정지 후 업데이트하세요' : '') + '</div></div>' +
       (running ? '' : '<button class="btn pri" onclick="A.installUpdate()">업데이트</button>') + '</div></div>';
+    const pre = notesFor(+u.current || 0, +u.latest || 0);
+    if (pre.length) h += '<div class="card" style="margin-top:-4px"><b style="font-size:13px">이번 업데이트에서 바뀌는 것</b>' + notesHtml(pre, 1) + '</div>';
   }
   h += '<div class="card">';
   const pz = pausedInfo();
@@ -2935,7 +2992,7 @@ function render() {
   document.getElementById('setbtn').classList.toggle('on', st.tab === 'settings' || st.tab === 'cams');
   const fn = { home: renderHome, money: renderMoney, rec: renderRec, map: renderMap, dex: renderDexTab, settings: renderSettings, cams: renderCams, vault: renderVault, adv: renderAdv, rpg: renderAdv }[st.tab] || renderHome;
   try {
-    document.getElementById('view').innerHTML = fn() + (st.gate ? gateSheet() : '') + (st.repList ? reportListSheet() : '') + (st.repOpen ? reportView() : '');
+    document.getElementById('view').innerHTML = fn() + (st.gate ? gateSheet() : '') + (st.repList ? reportListSheet() : '') + (st.repOpen ? reportView() : '') + (st.notesAll ? notesSheet() : '') + (!st.repOpen && st.notesPop ? notesPopup() : '');
   } catch (e) {
     document.getElementById('view').innerHTML = '<div class="card warn">화면 오류: ' + esc(e.message) + '</div>';
   }
@@ -2943,7 +3000,7 @@ function render() {
 window.refresh = function () {
   if (st.tab === 'rpg') { if (window.RPGAPP && document.getElementById('rpgCv')) RPGAPP.resume(); else render(); return; }
   if (st.tab === 'cams' || st.tab === 'map' || (st.tab === 'rec' && st.trip != null)) return;
-  if (st.gate || st.repOpen) return;
+  if (st.gate || st.repOpen || st.notesPop || st.notesAll) return;
   if (st.tab === 'settings' && document.activeElement && document.activeElement.tagName === 'INPUT') return;
   if (st.tab === 'dex' && document.activeElement && document.activeElement.tagName === 'INPUT') return;
   if (st.tab === 'money' && (st.assign != null || st.bill || st.xfer || st.mix || (document.activeElement && document.activeElement.tagName === 'INPUT'))) return;
@@ -2955,6 +3012,7 @@ if (A.rpgLoad) loadRpgCode().then(() => { if (st.tab === 'home') render(); }).ca
 document.getElementById('nav').addEventListener('click', e => { const b = e.target.closest('button'); if (b) setTab(b.dataset.tab); });
 setInterval(() => { if (st.tab === 'home') render(); }, 30000);
 render();
+loadNotes();
 
 /* ================= 브라우저 미리보기용 가짜 데이터 ================= */
 function mockAtlas() {
