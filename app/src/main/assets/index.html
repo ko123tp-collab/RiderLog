@@ -1773,13 +1773,23 @@ function cycleText(b) {
 function saveQuest(M, today) {
   return { stage: 0, streak: 0, up: 0, target: 0, got: 0, done: true, off: mIsOff(M, key(today)), next: 0, maxed: true, bonus: false, bonusUntil: '', weekN: 0, hist: {} };
 }
+function potOffM(M, k) { return ((M.settings && M.settings.potOff) || []).indexOf(k) >= 0; }
+/** 꺼 둔 금고(생활비·휴무 용돈)는 옮기지 않고 통장에 남기니, 근무일마다 고정 몫으로 보스에 더함 */
+function planExtra(M) {
+  const s = M.settings; let x = 0;
+  if (potOffM(M, 'living')) x += s.living;
+  if (potOffM(M, 'off')) { const wk = (s.offWeekdays || []).length; x += wk ? Math.round(s.offBase * wk / Math.max(1, 7 - wk)) : 0; }
+  return x;
+}
+/** 오늘 보스: 앞으로 60일 동안 마감마다 '그때까지 필요한 돈 ÷ 그 전 근무일'을 구해 가장 빠듯한 값 + 근무비 */
+function bossOf(M, P) { return Math.ceil((P.T + M.settings.workSpend + (P.extra || 0) + P.immediate.fixed) / 1000) * 1000; }
 /**
  * 앞으로 나갈 돈(고정비·매일 생활비·휴무 용돈)을 금고 잔액으로 가까운 것부터 채우고,
  * 모자란 돈을 '그날 전까지 남은 근무일'로 나눠 근무일 하루 목표(T)를 구한다.
  * 오늘 번 돈은 다음 날 들어오므로 마감일 전날까지의 근무일만 센다.
  */
 function mPlan(M, today, horizon) {
-  today = today || workDate(Date.now()); horizon = horizon || 35;
+  today = today || workDate(Date.now()); horizon = horizon || 60;
   const s = M.settings, paid = {};
   for (const p of M.paid) paid[p.bill + '|' + p.due] = p;
   const quest = saveQuest(M, today);
@@ -1793,8 +1803,8 @@ function mPlan(M, today, horizon) {
     const d = addDays(today, i), k = key(d);
     {
       // 생활비는 근무한 날 하루당 (휴무일 몫까지 감안한 금액이라 휴무일엔 따로 안 잡음)
-      if (!mIsOff(M, k)) occ.push({ kind: 'living', name: '생활비', amount: s.living, due: k, i, pot: 'living' });
-      if (mIsOff(M, k)) {
+      if (!mIsOff(M, k) && !potOffM(M, 'living')) occ.push({ kind: 'living', name: '생활비', amount: s.living, due: k, i, pot: 'living' });
+      if (mIsOff(M, k) && !potOffM(M, 'off')) {
         const bonus = quest.bonus && k <= quest.bonusUntil;
         occ.push({ kind: 'off', name: '휴무 용돈', amount: bonus ? s.offBonus : s.offBase, bonus, due: k, i, pot: 'off' });
       }
@@ -1813,14 +1823,15 @@ function mPlan(M, today, horizon) {
   let w = 0;
   for (let i = 0; i <= horizon + 1; i++) { wd[i] = w; if (!mIsOff(M, key(addDays(today, i)))) w++; }
   const immediate = { fixed: 0, living: 0, off: 0 }, rate = { fixed: 0, living: 0, off: 0 }, cumP = { fixed: 0, living: 0, off: 0 };
-  let T = 0, cum = 0;
+  let T = 0, cum = 0, bind = null, big = null;
   for (const o of occ) {
     o.wd = o.i <= 0 ? 0 : wd[o.i];
     if (o.short <= 0) continue;
     if (o.i < 0) { o.late = true; continue; } // 지난 건 '냈나요?'로만 물어보고 목표에는 안 넣음
     if (o.wd === 0) { immediate[o.pot] += o.short; o.now = true; continue; }
     cum += o.short; cumP[o.pot] += o.short;
-    T = Math.max(T, cum / o.wd);
+    if (!big || o.short > big.short) big = o;
+    if (cum / o.wd > T) { T = cum / o.wd; bind = { due: o.due, name: big.name, need: cum, wd: o.wd }; }
     rate[o.pot] = Math.max(rate[o.pot], cumP[o.pot] / o.wd);
   }
   // 저축(현금)에서 빌린 돈은 일주일 안에 갚는 걸 목표로
@@ -1834,82 +1845,53 @@ function mPlan(M, today, horizon) {
   const mWork = mDays - mOff;
   const mTotal = mBills + s.living * mWork + s.offBase * mOff + s.workSpend * mWork;
   return {
-    occ, immediate, rate, T, quest, wd, loans: L, today,
+    occ, immediate, rate, T, quest, wd, loans: L, today, bind, extra: planExtra(M),
     month: { days: mDays, work: mWork, off: mOff, bills: mBills, total: mTotal, perDay: mWork ? mTotal / mWork : null }
   };
 }
-/** 정산이 들어왔을 때 금고별로 옮길 금액: 급한 것 → 근무일 몫(들어온 돈이 며칠치인지 반영) 순서 */
+/**
+ * 정산이 들어왔을 때 금고별로 옮길 금액.
+ * 1) 빌린 돈 갚기 → 2) 번 날의 보스 몫만큼은 '마감이 가까운 것부터' 금고에 채움 → 3) 보스를 넘겨 번 돈은 전부 저축.
+ * 이렇게 해야 보스만큼 벌면 다음 날 보스가 그대로(또는 마감을 넘기면 내려감) 유지돼요.
+ */
 function makeMoves(M, P, amount, nDays, freeBefore) {
-  const ws = M.settings.workSpend;
-  // 이번 입금이 며칠치 근무인지: 익일정산이라 보통 1일. 모르면 금액으로 어림 (안정선 기준)
-  const daily = Math.max(20000, P.T + ws, M.settings.stable || 110000);
+  const ws = M.settings.workSpend, ex = P.extra != null ? P.extra : planExtra(M);
+  const perKeep = ws + ex;
+  // 이번 입금이 며칠치 근무인지: 익일정산이라 보통 1일. 모르면 금액으로 어림
+  const daily = Math.max(20000, P.T + perKeep);
   const n = nDays > 0 ? Math.min(3, nDays) : Math.max(1, Math.round(amount / daily));
-  // 근무 중 쓸 돈(n일치)은 새마을금고에 남겨 둠. 이미 남아 있는 돈이 있으면 모자란 만큼만 (아낀 근무비는 흑자로)
-  const keep = freeBefore != null ? Math.max(0, Math.min(ws * n, ws * n - freeBefore)) : ws * n;
+  // 근무 중 쓸 돈(n일치, 꺼 둔 금고 몫 포함)은 통장에 남겨 둠. 이미 남아 있는 돈이 있으면 모자란 만큼만
+  const keep = freeBefore != null ? Math.max(0, Math.min(perKeep * n, perKeep * n - freeBefore)) : perKeep * n;
   let left = Math.max(0, amount - keep);
   const out = [];
   const owed = P.loans ? P.loans.owed : { fixed: 0, living: 0, off: 0, cash: 0 };
-  const put = (pot, a) => {
-    a = Math.min(left, Math.ceil(a / 1000) * 1000);
+  const put = (pot, a, exact) => {
+    a = Math.min(left, exact ? a : Math.ceil(a / 1000) * 1000);
     if (a < 1000) return 0;
     const m = out.find(x => x.pot === pot);
     if (m) m.amount += a; else out.push({ pot, amount: a, done: 0 });
     left -= a; return a;
   };
-  // 1) 빌린 돈 갚기 (저축에서 빌린 것 포함)
-  for (const pot of ['fixed', 'living', 'off']) if (owed[pot] > 0) put(pot, owed[pot]);
-  if (owed.cash > 0) put('cash', Math.min(owed.cash, P.rate.cash * n));
-  // 1-1) 오늘 바로 나갈 고정비는 생활비보다 먼저
-  const immF = Math.max(0, P.immediate.fixed - owed.fixed);
-  put('fixed', immF);
-  // 2) 생활비: 근무 하루치 입금마다 하루 몫 (50만 원 넘게 쌓였으면 쉼)
-  const offs = M.settings.potOff || [];
-  if (offs.indexOf('living') < 0 && ((M.pots && M.pots.living) || 0) < 500000) put('living', Math.max(0, M.settings.living * n - owed.living));
-  // 보스 계산 (이번 입금과 지금까지 정한 옮기기를 반영했을 때 오늘 보스)
-  const stable = M.settings.stable || 110000;
-  const bossWith = extraFixed => {
-    if (!P.today) return 0;
-    const M2 = Object.assign({}, M, { pots: Object.assign({}, M.pots) });
-    for (const m of out) M2.pots[m.pot] = (M2.pots[m.pot] || 0) + m.amount;
-    M2.pots.fixed = (M2.pots.fixed || 0) + extraFixed;
-    const P2 = mPlan(M2, P.today);
-    return Math.ceil((P2.T + ws + P2.immediate.fixed) / 1000) * 1000;
-  };
-  // 보스를 안정선 안으로 넣는 데 필요한 최소 고정비 (0 ~ lim 사이). 못 넣으면 -1
-  const fixedToStable = lim => {
-    if (!P.today || lim <= 0) return bossWith(0) > stable ? -1 : 0;
-    if (bossWith(0) <= stable) return 0;
-    if (bossWith(lim) > stable) return -1;
-    let lo = 0, hi = lim;
-    while (hi - lo > 1000) { const mid = Math.floor((lo + hi) / 2); if (bossWith(mid) > stable) lo = mid; else hi = mid; }
-    return hi;
-  };
-  // 3) 고정비: 마감 기준 몫. 단, 그보다 적게 넣어도 보스가 안정선(기본 11만 원) 안이면 그만큼만
-  let dueFixed = 0;
-  for (const o of P.occ) if (o.pot === 'fixed' && o.short > 0 && o.wd >= 1 && o.wd <= n) dueFixed += o.short;
-  const needFixed = Math.max(0, P.immediate.fixed + Math.max(dueFixed, P.rate.fixed * n) - owed.fixed);
-  let wantFixed = needFixed;
+  // 번 날(들)의 보스 몫: 그날 기준 계획(지금 금고 잔액으로 다시 계산)의 하루 몫 × 일수
+  let share = 0;
   if (P.today) {
-    const x = fixedToStable(Math.min(left, needFixed));
-    if (x >= 0) wantFixed = Math.max(P.immediate.fixed - owed.fixed, x);
+    for (let k = 1; k <= n; k++) { const PY = mPlan(M, addDays(P.today, -k)); share += Math.ceil(PY.T / 1000) * 1000; }
+  } else share = Math.ceil(P.T / 1000) * 1000 * n;
+  share = Math.max(share, P.immediate.fixed + P.immediate.living + P.immediate.off);
+  // 1) 빌린 돈 갚기 (보스 몫에서 먼저)
+  for (const pot of ['fixed', 'living', 'off']) if (owed[pot] > 0) share -= put(pot, Math.min(owed[pot], Math.max(0, share)));
+  if (owed.cash > 0) share -= put('cash', Math.min(owed.cash, P.rate.cash * n, Math.max(0, share)));
+  // 2) 보스 몫: 마감이 가까운 것부터 금고별로 채움
+  const want = { fixed: 0, living: 0, off: 0 };
+  let budget = Math.min(left, Math.max(0, share));
+  for (const o of P.occ) {
+    if (budget <= 0) break;
+    if (o.i < 0 || !(o.short > 0) || !(o.pot in want) || potOffM(M, o.pot)) continue;
+    const c = Math.min(o.short, budget); want[o.pot] += c; budget -= c;
   }
-  put('fixed', Math.max(0, wantFixed - immF));
-  // 메우기 모드: 이렇게 넣고도 보스가 안정선보다 높음
-  const filling = P.today ? bossWith(0) > stable : false;
-  // 4) 휴무 용돈: 고정비가 안정권일 때만
-  if (!filling) {
-    let dueOff = 0;
-    for (const o of P.occ) if (o.pot === 'off' && o.short > 0 && o.wd >= 1 && o.wd <= n) dueOff += o.short;
-    if (offs.indexOf('off') < 0) put('off', Math.max(0, P.immediate.off + Math.max(dueOff, P.rate.off * n) - owed.off));
-  }
-  // 5) 남은 돈: 메우기 모드면 보스가 안정선에 들어올 때까지 고정비 먼저,
-  //    안정권이면 나머지는 현금 저축 (ATM에서 찾기 좋게 1만 원 단위, 자투리는 고정비)
-  if (left >= 1000 && filling) {
-    const x = fixedToStable(left);
-    put('fixed', x < 0 ? left : x);
-  }
-  if (left >= 1000 && (!P.today || bossWith(0) <= stable)) {
-    // 흑자 → 파킹통장(MG더드림박스) 한 번에: 장비비(5천 원 + 1만 원 미만 자투리, 상한까지) + 저축
+  for (const pot of ['fixed', 'living', 'off']) if (want[pot] > 0) put(pot, Math.min(want[pot], left));
+  // 3) 남은 돈 = 보스를 넘겨 번 돈 → 저축 (장비비: 5천 원 + 1만 원 미만 자투리, 상한까지)
+  if (left >= 1000) {
     const pots = M.pots || {};
     const G = (pots.pkgear || 0) + (pots.gear || 0) + (pots.atmgear || 0);
     const room = Math.max(0, (M.settings.gearCap || 300000) - G);
@@ -2048,7 +2030,7 @@ function moneyCtx(again) {
   const sd = stats(load(f, f + DAY), f, f + DAY);
   const work = !mIsOff(M, tk);
   const workHold = work ? 0 : M.settings.workSpend;
-  const boss = work ? Math.ceil((P.T + M.settings.workSpend + P.immediate.fixed) / 1000) * 1000 : 0;
+  const boss = work ? bossOf(M, P) : 0;
   const goal = work ? boss + P.quest.target : 0;
 
   // 보스·목표·게이지는 모두 실수령 기준 (3.3%·고용보험·건당 77원 뺀 돈)
@@ -2061,6 +2043,7 @@ function moneyCtx(again) {
     if (sumR > 0) { add('고정비 모으기', P.T * R.fixed / sumR + P.immediate.fixed); add('생활비', P.T * R.living / sumR); add('휴무 용돈', P.T * R.off / sumR); add('빌린 저축 갚기', P.T * R.cash / sumR); }
     else add('오늘 낼 고정비', P.immediate.fixed);
     add('근무 중 지출', M.settings.workSpend);
+    add('꺼 둔 금고 몫 (통장에 둠)', P.extra || 0);
     const diff = bossG - parts.reduce((a, x) => a + x[1], 0);
     if (parts.length) parts[0][1] += diff;
   }
@@ -2078,7 +2061,7 @@ function moneyCtx(again) {
     M, P, fee, today, tk, pending, pendingSum, passHeld, bank, workHold,
     // 휴무일엔 다음 근무일 근무비를 남겨 두고 남는 돈만 '오늘 써도 되는 돈'
     free: bank == null ? null : (bank - pendingSum - passHeld < 0 ? bank - pendingSum - passHeld : Math.max(0, bank - pendingSum - passHeld - workHold)),
-    sd, netToday: netOf(sd.income, sd.c.DELIVER, fee), boss, goal, bossG, goalG, essG, weak, weakUsed, bossEff, goalEff, parts, gross: netOf(sd.income, sd.c.DELIVER, fee), appGross: sd.income, work, spent,
+    sd, netToday: netOf(sd.income, sd.c.DELIVER, fee), boss, goal, bossG, goalG, essG, weak, weakUsed, bossEff, goalEff, parts, bind: P.bind, gross: netOf(sd.income, sd.c.DELIVER, fee), appGross: sd.income, work, spent,
     rank: rankState(M, tk), hours: sd.work / H, sprint: M.sprint && M.sprint.day === tk && Date.now() < M.sprint.end ? M.sprint : null,
     ask: M.txs.filter(t => t.status === 'ask')
   };
@@ -2173,7 +2156,7 @@ function bossCard(C) {
   const eta = paceEta(C, (killed ? G : B) - g);
   h += '<div class="muted" style="font-size:12px;margin-top:6px">' + C.sd.c.DELIVER + '건' + (C.hours >= 0.25 && g > 0 ? ' · 시간당 ' + num(Math.round(g / C.hours / 100) * 100) + '원' : '') + (eta ? ' · ' + (killed ? '저축까지' : '처치까지') + ' 약 ' + eta : '') + '</div>';
   if (all && G > B) h += '<div class="card" style="background:color-mix(in srgb, var(--acc) 12%, transparent);box-shadow:none;margin:10px 0 0;padding:12px"><b>🔥 추가 수익 +' + num(g - G) + '원</b><div class="muted" style="font-size:12px">보상 금고에 30% +' + num(Math.floor((g - G) * 3 / 10 / 100) * 100) + '원 적립 중. 지금부터는 전부 보너스예요!</div></div>';
-  else if (killed) h += '<div class="muted" style="font-size:12px;margin-top:6px;color:var(--ok);font-weight:700">지금 버는 돈은 전부 저축 몫이에요. 저축까지 ' + num(G - g) + '원!</div>';
+  else if (killed) h += '<div class="muted" style="font-size:12px;margin-top:6px;color:var(--ok);font-weight:700">보스를 넘겨 번 ' + num(g - B) + '원은 전부 저축 몫이에요. 지금 버는 돈은 다 마스터 돈이에요!</div>';
   if (C.sprint) h += (g - C.sprint.base >= C.sprint.target ? '<div style="margin-top:8px;font-weight:800;color:var(--ok)">✅ 스프린트 성공! +2,000 XP (' + num(g - C.sprint.base) + '원)</div>' : '<div class="warn" style="margin-top:8px;font-weight:800">⏱ 스프린트 ' + Math.max(1, Math.ceil((C.sprint.end - Date.now()) / 60000)) + '분 남음 · ' + num(Math.max(0, g - C.sprint.base)) + ' / ' + num(C.sprint.target) + '원</div>');
   h += '<div style="margin-top:10px">' + C.parts.map(x => '<div class="row between" style="padding:3px 0"><span class="muted" style="font-size:13px">' + x[0] + '</span><b style="font-size:13px">' + num(x[1]) + '원</b></div>').join('') + (C.weak ? '<div class="muted" style="font-size:12px">약한 날이라 필수선 ' + num(C.essG) + '원(고정비+생활비)만 깨면 연속 기록이 유지돼요</div>' : '') + '</div>';
   h += '<div class="row" style="margin-top:12px">' + (!killed ? '<button class="btn" style="flex:1" onclick="startSprint()">⏱ 30분 스프린트</button>' : '') +
@@ -2340,7 +2323,7 @@ function moneyToday(C) {
   // 한 달 기준
   const mo = P.month;
   h += '<div class="card"><h2>📊 이번 달 기준</h2><div class="grid two">' +
-    stat('근무일 하루 목표', won(C.work ? C.bossG : Math.ceil((P.T + M.settings.workSpend) / 1000) * 1000), '실수령 기준') + stat('한 달 평균', won(mo.perDay ? Math.ceil(mo.perDay / 1000) * 1000 : null), '근무 ' + mo.work + '일 · 휴무 ' + mo.off + '일') + '</div>' +
+    stat('근무일 하루 목표', won(C.work ? C.bossG : bossOf(M, P)), C.bind ? '실수령 · ' + (parseKey(C.bind.due).getMonth() + 1) + '/' + parseKey(C.bind.due).getDate() + ' ' + esc(C.bind.name) + ' 등까지 균등' : '실수령 기준') + stat('한 달 평균', won(mo.perDay ? Math.ceil(mo.perDay / 1000) * 1000 : null), '근무 ' + mo.work + '일 · 휴무 ' + mo.off + '일') + '</div>' +
     '<div class="muted" style="font-size:12px;margin-top:8px">고정비 ' + num(mo.bills) + ' + 생활비 ' + num(M.settings.living * mo.days) + ' + 휴무 용돈 ' + num(M.settings.offBase * mo.off) + ' + 근무 중 지출 ' + num(M.settings.workSpend * mo.work) + ' = <b>' + num(mo.total) + '원</b> (실수령) → 근무일 평균이에요. 배민 앱에는 이보다 약 ' + Math.round((1 / Math.max(0.5, 1 - C.fee.rate - 77 / C.fee.avgFare) - 1) * 100) + '% 더 찍혀야 해요</div></div>';
   return h;
 }
@@ -2666,7 +2649,6 @@ function moneyBills(C) {
   h += row('workSpend', '근무 중 지출 (하루)', '일하면서 ' + mgName() + '로 쓰는 돈 (김밥 한 줄 같은 거). 오늘 쓴 돈 막대의 기준이에요.');
   h += row('offBase', '휴무 용돈 (기본)', '휴무일마다 휴무 용돈 금고에 담아 두고 마음껏 쓰는 돈.');
   h += row('gearCap', '장비비 상한', '장비비가 이 금액까지 차면 그다음 흑자는 전부 저축으로 가요.');
-  h += row('stable', '보스 안정선', '보스가 이 금액 안이면 보스를 넘겨 번 돈은 현금 저축으로, 넘으면 안정선까지 고정비를 먼저 메워요.');
   h += '</div>';
   return h;
 }
@@ -2760,12 +2742,9 @@ function saveStats(M) {
   return { log, earned, total: earned, now, parkSave, atmSave, cash: pots.cash || 0, gearNow, wishBal, emg, wishDaily: wk * WISH_RATE / 7, streak, best, days, next, prev, W };
 }
 function stableState(C) {
-  const M = C.M, stable = M.settings.stable || 110000;
-  const M2 = Object.assign({}, M, { pots: Object.assign({}, M.pots) });
+  const M = C.M, M2 = Object.assign({}, M, { pots: Object.assign({}, M.pots) });
   for (const m of C.pending) M2.pots[m.pot] = (M2.pots[m.pot] || 0) + m.amount;
-  const P2 = mPlan(M2, C.today);
-  const boss = Math.ceil((P2.T + M.settings.workSpend + P2.immediate.fixed) / 1000) * 1000;
-  return { stable, boss, filling: boss > stable, gap: Math.max(0, boss - stable) };
+  return { boss: bossOf(M2, mPlan(M2, C.today)), filling: false, gap: 0 };
 }
 function saveCelebrate(C) {
   const sv = C.pending.filter(m => m.save);
@@ -2778,7 +2757,7 @@ function saveCelebrate(C) {
       const mark = SAVE_MARKS.find(v => S.earned < v && S.earned + sa >= v);
       h += '<div class="card game"><div style="position:relative;z-index:1"><div style="font-size:13px;opacity:.85">🎉 축하해요, 마스터!</div>' +
         '<div style="font-size:22px;font-weight:900;margin-top:4px">오늘은 ' + num(sa) + '원을 저축할 수 있어요</div>' +
-        '<div style="font-size:12px;opacity:.8;margin-top:6px;line-height:1.6">쓸 거 다 쓰고 보스 안정선도 지키고 남은 돈이에요.<br>' +
+        '<div style="font-size:12px;opacity:.8;margin-top:6px;line-height:1.6">쓸 거 다 쓰고 보스를 넘겨 번 돈이에요.<br>' +
         '<b>' + (C.M.settings.saveMode === 'park' ? '파킹통장(' + esc(C.M.settings.parkName || '') + ')' : esc(POTS.cash.app)) + '(으)로 ' + num(m.amount) + '원</b>을 보내 주세요' + (g ? ' (저축 ' + num(sa) + ' + 🧰 장비비 ' + num(g) + ')' : '') + '. 보내면 알림으로 자동 체크돼요.</div>' +
         (S.streak ? '<div style="margin-top:8px;font-weight:800">🔥 ' + S.streak + '번 연속 저축 중 → 이번이 ' + (S.streak + 1) + '번째!</div>' : '<div style="margin-top:8px;font-weight:800">🔥 오늘부터 연속 저축 시작!</div>') +
         (mark ? '<div style="margin-top:4px;font-weight:800">🏅 이번에 넣으면 모은 돈 ' + num(mark) + '원 돌파예요!</div>' : '') +
@@ -2841,9 +2820,7 @@ function saveCard(C) {
   const eg = S.emg < EMG_GOAL1 ? EMG_GOAL1 : EMG_GOAL, ep = Math.min(100, S.emg / eg * 100);
   h += '<div style="margin-top:12px"><div class="row between"><b style="font-size:14px">🛡️ 비상금 (80%)</b><b style="font-size:14px">' + num(S.emg) + ' / ' + num(eg) + '원</b></div><div class="mbar"><i class="goal" style="width:' + ep.toFixed(0) + '%"></i></div>' +
     '<div class="muted" style="font-size:11px;margin-top:4px">' + (S.emg < EMG_GOAL1 ? '1차 목표 100만 원 (흔한 비상사태 대비) → 최종 525만 원 (3개월치)' : S.emg < EMG_GOAL ? '1차 목표 달성! 최종 525만 원 (3개월치)까지' : '3개월치 완성! 🎉') + ' · 일을 못 함, 바이크 고장·사고, 병원비, 급한 이사만</div></div>';
-  h += stb.filling
-    ? '<div class="card update" style="margin:10px 0 0;padding:10px"><b>🧱 지금은 고정비 메우는 중</b><div class="muted" style="font-size:12px;margin-top:4px">보스가 안정선 ' + num(stb.stable) + '원보다 ' + num(stb.gap) + '원 높아요. 안정선으로 돌아올 때까지는 보스를 넘긴 돈이 고정비로 먼저 가요. 연속 저축은 안 끊겨요.</div></div>'
-    : '<div class="muted" style="font-size:12px;margin-top:10px;color:var(--ok);font-weight:700">✅ 안정권 · 보스를 넘겨 번 돈은 다음 날 저축으로 안내해 드려요.</div>';
+  h += '<div class="muted" style="font-size:12px;margin-top:10px;color:var(--ok);font-weight:700">✅ 보스를 넘겨 번 돈은 다음 날 저축으로 안내해 드려요.</div>';
   const recent = S.log.slice(-5).reverse();
   if (recent.length) h += '<div style="margin-top:10px">' + recent.map(x => '<div class="row between" style="padding:3px 0"><span class="muted" style="font-size:13px">' + (parseKey(x.d).getMonth() + 1) + '/' + parseKey(x.d).getDate() + (x.k === 'spent' ? ' 꺼내 씀' : x.ok ? ' 저축' : ' 건너뜀') + '</span><b style="font-size:13px;color:' + (x.ok ? 'var(--ok)' : 'var(--mut, #999)') + '">' + (x.ok ? '+' + num(x.a) : num(Math.abs(x.a))) + '원' + (x.g > 0 ? ' <small style="opacity:.6">+장비 ' + num(x.g) + '</small>' : '') + '</b></div>').join('') + '</div>';
   h += '</div>';
@@ -2877,6 +2854,7 @@ function bossCtl(C) {
     (C.weak ? '<button class="btn" style="flex:1" onclick="toggleWeak();render()">약한 날 모드 끄기</button>' : (!killed && C.essG < C.bossG && C.weakUsed < 2 ? '<button class="btn" style="flex:1" onclick="if(confirm(\'오늘은 필수선 ' + num(C.essG) + '원만 목표로 할까요? (한 주 2번까지, 이번 주 ' + C.weakUsed + '번 사용)\')){toggleWeak();render()}">🛡️ 약한 날 모드</button>' : ''));
   let h = '';
   if (C.sprint) h += (g - C.sprint.base >= C.sprint.target ? '<div style="font-weight:800;color:var(--ok)">✅ 스프린트 성공! +2,000 XP (' + num(g - C.sprint.base) + '원)</div>' : '<div class="warn" style="font-weight:800">⏱ 스프린트 진행 중 · ' + num(Math.max(0, g - C.sprint.base)) + ' / ' + num(C.sprint.target) + '원</div>');
+  if (C.bind && !C.weak) { const bd = parseKey(C.bind.due); h += '<div class="muted" style="font-size:12px;margin-top:6px;line-height:1.6">📐 계산 근거: <b>' + (bd.getMonth() + 1) + '/' + bd.getDate() + ' ' + esc(C.bind.name) + ' 등</b>까지 더 필요한 돈 ' + num(Math.round(C.bind.need / 1000) * 1000) + '원 ÷ 그 전 근무일 ' + C.bind.wd + '일 + 근무비. 앞으로 60일 중 가장 빠듯한 마감 기준이라, 보스만큼 벌면 이 금액이 그대로 이어지고 마감을 넘기면 내려가요.</div>'; }
   if (C.weak) h += '<div class="muted" style="font-size:12px;margin-top:4px">🛡️ 약한 날 모드: 오늘 목표는 필수선 ' + num(C.essG) + '원이에요.</div>';
   if (!btns && !h) return '';
   return '<div class="card">' + h + (btns ? '<div class="row" style="margin-top:' + (h ? 10 : 0) + 'px">' + btns + '</div>' : '') + '</div>';
