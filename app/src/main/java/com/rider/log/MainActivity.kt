@@ -675,6 +675,26 @@ class MainActivity : Activity() {
             return if (Money.ingest(this@MainActivity, text) > 0) "ok" else "dup"
         }
 
+        // ---------- 기록 공유 (배포용) ----------
+
+        @JavascriptInterface
+        fun getShare(): String = Share.statusJson(this@MainActivity)
+
+        @JavascriptInterface
+        fun setShare(on: Boolean, name: String, gps: Boolean) {
+            Share.setConfig(this@MainActivity, on, name, gps)
+        }
+
+        @JavascriptInterface
+        fun shareNow() {
+            Share.runAsync(this@MainActivity) { ok, msg ->
+                runOnUiThread {
+                    toast(if (ok) "기록 공유 · $msg" else "기록 공유 $msg")
+                    refreshWeb()
+                }
+            }
+        }
+
         // ---------- 서버(GitHub) 동기화 ----------
 
         @JavascriptInterface

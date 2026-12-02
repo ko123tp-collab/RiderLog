@@ -187,6 +187,7 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
         override fun run() {
             if (!running) return
             Sync.runAsync(this@TrackingService)
+            Share.runAsync(this@TrackingService)
             main.postDelayed(this, 15 * 60_000L)
         }
     }
@@ -211,6 +212,7 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
         main.removeCallbacks(notifTick)
         main.removeCallbacks(secTick)
         if (!test) Sync.runAsync(this) // 운행 종료 시 마지막 업로드 (테스트 운행은 지운 뒤에 올림)
+        if (!test) main.postDelayed({ Share.runAsync(applicationContext) }, 3000) // 운행 종료 기록 반영 뒤 공유
         alerter?.shutdown()
         alerter = null
         // 비서 마무리 인사 (따로 음성을 잠깐 띄워서 말하고 정리)

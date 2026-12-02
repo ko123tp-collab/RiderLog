@@ -1,0 +1,182 @@
+package com.rider.log
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+
+/**
+ * 배포용 앱 전용: 지인이 동의하면 그날 배달 기록만 수신함(Cloudflare Worker)으로 보낸다.
+ * - 토큰은 앱에 없음. 수신함이 저장소에 대신 저장한다.
+ * - 보내는 것: 운행 시간, 배달 이벤트(시각·종류·단가·가게), 시간대별 주행 거리
+ * - GPS 경로·좌표: 따로 동의한 경우에만
+ * - 절대 안 보내는 것: 고객 주소, 가계부·은행, 게임, 화면 기록 원본
+ */
+object Share {
+
+    private const val PREFS = "share"
+    private const val INBOX = "https://riderlog-inbox.ko123tp.workers.dev/upload"
+
+    fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    fun enabled(ctx: Context) = BuildConfig.SHARE && prefs(ctx).getBoolean("on", false)
+
+    /** 기기마다 무작위 번호 (전화번호·계정과 무관) */
+    fun deviceId(ctx: Context): String {
+        val p = prefs(ctx)
+        p.getString("id", null)?.let { return it }
+        val b = ByteArray(10)
+        SecureRandom().nextBytes(b)
+        val id = b.joinToString("") { "%02x".format(it) }
+        p.edit().putString("id", id).apply()
+        return id
+    }
+
+    fun statusJson(ctx: Context): String {
+        val p = prefs(ctx)
+        return JSONObject()
+            .put("on", p.getBoolean("on", false))
+            .put("name", p.getString("name", ""))
+            .put("gps", p.getBoolean("gps", false))
+            .put("last", p.getLong("last", 0L))
+            .put("status", p.getString("status", ""))
+            .put("ok", p.getBoolean("ok", false))
+            .toString()
+    }
+
+    fun setConfig(ctx: Context, on: Boolean, name: String, gps: Boolean) {
+        val e = prefs(ctx).edit()
+            .putBoolean("on", on)
+            .putString("name", name.trim().take(20))
+            .putBoolean("gps", on && gps)
+        // 공유 범위가 바뀌면 다시 보내도록
+        e.remove("hashes")
+        if (!on) e.putString("status", "꺼짐").putBoolean("ok", false)
+        e.apply()
+        if (on) deviceId(ctx)
+    }
+
+    @Volatile
+    private var busy = false
+
+    fun runAsync(ctx: Context, done: ((Boolean, String) -> Unit)? = null) {
+        if (!enabled(ctx) || busy) {
+            done?.invoke(false, if (busy) "이미 보내는 중" else "공유 꺼짐")
+            return
+        }
+        val app = ctx.applicationContext
+        Thread {
+            busy = true
+            val (ok, msg) = try {
+                run(app)
+            } catch (e: Exception) {
+                Pair(false, "실패: ${e.message ?: "인터넷 확인"}")
+            }
+            busy = false
+            prefs(app).edit().putLong("last", System.currentTimeMillis()).putString("status", msg).putBoolean("ok", ok).apply()
+            done?.invoke(ok, msg)
+        }.start()
+    }
+
+    private fun sha(b: ByteArray) = MessageDigest.getInstance("SHA-256").digest(b).joinToString("") { "%02x".format(it) }
+
+    /** 최근 3근무일(새벽 6시 기준) 중 바뀐 날만 보낸다. 실패한 날은 다음 기회에 다시 */
+    private fun run(ctx: Context): Pair<Boolean, String> {
+        val p = prefs(ctx)
+        val gps = p.getBoolean("gps", false)
+        val name = p.getString("name", "") ?: ""
+        val id = deviceId(ctx)
+        val db = Db.get(ctx)
+        val dayFmt = SimpleDateFormat("yyyy-MM-dd", Locale.KOREA)
+        val cal = Calendar.getInstance()
+        cal.timeInMillis = System.currentTimeMillis() - 6 * 3600_000L
+        cal.set(Calendar.HOUR_OF_DAY, 6); cal.set(Calendar.MINUTE, 0); cal.set(Calendar.SECOND, 0); cal.set(Calendar.MILLISECOND, 0)
+        cal.add(Calendar.DAY_OF_MONTH, -2)
+        val hashes = JSONObject(p.getString("hashes", "{}") ?: "{}")
+        var sent = 0
+        for (k in 0..2) {
+            val from = cal.timeInMillis
+            val to = from + 24 * 3600_000L
+            cal.add(Calendar.DAY_OF_MONTH, 1)
+            val o = JSONObject(db.dataJson(from, to))
+            if (o.getJSONArray("events").length() == 0 && o.getJSONArray("shifts").length() == 0) continue
+            val data = clean(o, gps, if (gps) JSONArray(db.trackJson(from, to)) else null)
+            val day = dayFmt.format(Date(from))
+            val body = JSONObject()
+                .put("id", id)
+                .put("name", name)
+                .put("day", day)
+                .put("app", BuildConfig.VERSION_NAME)
+                .put("gps", gps)
+                .put("data", data)
+                .toString().toByteArray()
+            val h = sha(data.toString().toByteArray() + name.toByteArray())
+            if (hashes.optString(day) == h) continue
+            post(body)
+            hashes.put(day, h)
+            p.edit().putString("hashes", hashes.toString()).apply()
+            sent++
+        }
+        return Pair(true, if (sent == 0) "보낼 새 기록 없음" else "${sent}일치 보냄")
+    }
+
+    /** 보내도 되는 것만 남긴다 */
+    private fun clean(o: JSONObject, gps: Boolean, track: JSONArray?): JSONObject {
+        val out = JSONObject()
+        out.put("shifts", o.getJSONArray("shifts"))
+        out.put("km", o.optJSONObject("km") ?: JSONObject())
+        val used = HashSet<Long>()
+        val evs = JSONArray()
+        val src = o.getJSONArray("events")
+        for (i in 0 until src.length()) {
+            val e = src.getJSONObject(i)
+            val n = JSONObject()
+            for (key in listOf("id", "shift", "ts", "type", "store", "amount", "src")) if (e.has(key)) n.put(key, e.get(key))
+            // 고객 주소·메모는 보내지 않음. 좌표는 GPS 동의한 경우만
+            if (gps) { n.put("lat", e.opt("lat")); n.put("lng", e.opt("lng")) }
+            if (!e.isNull("store")) used.add(e.getLong("store"))
+            evs.put(n)
+        }
+        out.put("events", evs)
+        // 그날 들른 가게만 (가게 이름·주소는 사업장 정보)
+        val stores = JSONArray()
+        val all = o.optJSONArray("stores") ?: JSONArray()
+        for (i in 0 until all.length()) {
+            val s = all.getJSONObject(i)
+            if (s.optLong("id", -1) !in used) continue
+            val n = JSONObject()
+            for (key in s.keys()) {
+                if (!gps && (key == "lat" || key == "lng")) continue
+                n.put(key, s.get(key))
+            }
+            stores.put(n)
+        }
+        out.put("stores", stores)
+        if (track != null) out.put("points", track)
+        return out
+    }
+
+    private fun post(body: ByteArray) {
+        val c = (URL(INBOX).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json")
+            connectTimeout = 15000
+            readTimeout = 60000
+        }
+        c.outputStream.use { it.write(body) }
+        val code = c.responseCode
+        val msg = try {
+            (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() }?.take(120) ?: ""
+        } catch (e: Exception) { "" }
+        c.disconnect()
+        if (code !in 200..299) throw Exception("수신함 응답 $code ${msg.trim()}")
+    }
+}

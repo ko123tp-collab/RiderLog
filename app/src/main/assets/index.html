@@ -788,6 +788,41 @@ function homePick() {
     naver.maps.Event.addListener(map, 'click', e => { pick = { lat: e.coord.y, lng: e.coord.x }; if (mk) mk.setPosition(e.coord); else mk = new naver.maps.Marker({ map, position: e.coord }); });
   }, why => mapFail(document.getElementById('homemap'), why));
 }
+/** 배포용: 기록 공유 (동의해야 켜짐) */
+function shareCard() {
+  if (!A.getShare) return '';
+  let S = {}; try { S = JSON.parse(A.getShare()); } catch (e) {}
+  let h = '<div class="sec">기록 공유</div><div class="card list" style="padding-top:4px;padding-bottom:4px">';
+  if (!S.on) {
+    h += '<div style="padding:10px 0;font-size:13px;line-height:1.7">이 앱을 준 사람에게 <b>배달 기록을 보내 주는</b> 기능이에요. 지금은 <b>꺼져 있어서 아무것도 안 보내요.</b><br>켜려면 아래 버튼을 눌러 내용을 확인하고 동의해 주세요.</div>';
+    h += '<button class="btn pri" style="width:100%;margin:4px 0 10px" onclick="shareConsent()">기록 공유 켜기</button>';
+  } else {
+    const t = S.last ? new Date(S.last).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '-';
+    h += item('📤 공유 중 · ' + esc(S.name || '-'), '마지막: ' + t + (S.status ? ' · ' + esc(S.status) : ''), '<button class="btn" onclick="A.shareNow();setTimeout(render,4000)">지금 보내기</button>');
+    h += item('📍 이동 경로(GPS)', S.gps ? '보내는 중 (언제든 끌 수 있어요)' : '안 보내요', '<label class="sw"><input type="checkbox" ' + (S.gps ? 'checked' : '') + ' onchange="shareGps(this.checked)"><span></span></label>');
+    h += item('보내는 것', '운행 시간, 배달 건별 시각·단가·가게, 시간대별 주행 거리', '');
+    h += item('안 보내는 것', '고객 주소, 메모, 가계부·은행 알림, 화면 기록 원본', '');
+    h += '<button class="btn" style="width:100%;margin:8px 0" onclick="shareOff()">기록 공유 끄기</button>';
+  }
+  return h + '</div>';
+}
+function shareConsent() {
+  const name = prompt('받는 사람이 알아볼 이름(별명)을 적어 주세요', ''); if (!name || !name.trim()) return;
+  const ok = confirm('[기록 공유 동의]\n\n보내는 것:\n· 운행 시작·끝 시간\n· 배달 건별 시각, 종류(수락·픽업·완료), 단가, 가게 이름\n· 시간대별 주행 거리\n\n안 보내는 것:\n· 고객 주소, 메모\n· 가계부·은행 알림\n· 화면 기록 원본\n\n운행을 끝낼 때 자동으로 보내요. 설정에서 언제든 끌 수 있어요.\n동의할까요?');
+  if (!ok) return;
+  const gps = confirm('[이동 경로(GPS) 추가 동의]\n\n운행 중 이동 경로와 배달 위치 좌표도 같이 보낼까요?\n(동선 분석에 쓰여요. "취소"를 누르면 경로 없이 보내요)');
+  A.setShare(true, name.trim(), gps); A.shareNow(); render();
+}
+function shareGps(on) {
+  let S = {}; try { S = JSON.parse(A.getShare()); } catch (e) {}
+  if (on && !confirm('운행 중 이동 경로와 배달 위치 좌표도 같이 보낼까요?')) return render();
+  A.setShare(true, S.name || '', on); render();
+}
+function shareOff() {
+  if (!confirm('기록 공유를 끌까요? 끄면 앞으로 아무것도 보내지 않아요.')) return;
+  let S = {}; try { S = JSON.parse(A.getShare()); } catch (e) {}
+  A.setShare(false, S.name || '', false); render();
+}
 /** 배포용 처음 실행: 홈 맨 위 안내 */
 function setupCard() {
   if (!A.moneyState || !appInfo().share) return '';
@@ -810,7 +845,7 @@ function renderSettings() {
   h += voiceCard();
   h += secCard();
   h += '<div class="sec">자동 인식 · 화면 기록</div>' + captureCard(true);
-  h += syncCard();
+  h += appInfo().share ? shareCard() : syncCard();
   h += '<div class="sec">데이터</div><div class="card list" style="padding-top:4px;padding-bottom:4px">';
   h += item('전체 데이터 내보내기', '운행·배달 기록 전체를 파일로 저장해요. 백업이나 분석에 쓰세요.', '<button class="btn" onclick="A.exportAll()">저장</button>');
   h += item('근무일 기준', '새벽 6시 전 기록은 전날 근무로 계산해요.', '');
@@ -2895,7 +2930,7 @@ window.refresh = function () {
   if (st.tab === 'money' && (st.assign != null || st.bill || st.xfer || st.mix || (document.activeElement && document.activeElement.tagName === 'INPUT'))) return;
   render();
 };
-window.onUpdateInfo = function (info) { st.update = info; if (st.tab === 'home') render(); };
+window.onUpdateInfo = function (info) { st.update = info; if (st.tab === 'home' || st.tab === 'settings') render(); };
 if (A.checkUpdate) A.checkUpdate();
 if (A.rpgLoad) loadRpgCode().then(() => { if (st.tab === 'home') render(); }).catch(() => {});
 document.getElementById('nav').addEventListener('click', e => { const b = e.target.closest('button'); if (b) setTab(b.dataset.tab); });
