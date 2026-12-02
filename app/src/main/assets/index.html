@@ -765,15 +765,16 @@ function parkSetup() {
   const v = prompt('파킹통장(저축용 통장)이 알림에 찍히는 이름을 적어 주세요.\n예: ' + mgName() + ' "MG더드림박스", 다른 은행은 그 통장 이름', S.parkName || ''); if (!v) return;
   setMoney({ saveMode: 'park', parkName: v.trim().slice(0, 20) });
 }
+function myLoc() { try { const v = JSON.parse((A.lastLocation && A.lastLocation()) || 'null'); if (Array.isArray(v)) return { lat: v[0], lng: v[1], acc: v[2] }; return v || {}; } catch (e) { return {}; } }
 function homeHere() {
-  let l = {}; try { l = JSON.parse(A.lastLocation ? A.lastLocation() : '{}'); } catch (e) {}
+  const l = myLoc();
   if (!l.lat) return alert('지금 위치를 아직 못 잡았어요. 위치(GPS)를 켜고 잠깐 뒤에 다시 눌러 주세요.\n또는 "지도"로 직접 골라 주세요.');
-  if (!confirm('지금 위치를 집으로 할까요?\n(정확도 약 ' + Math.round(l.acc || 0) + 'm)')) return;
+  if (!confirm('지금 위치를 집으로 할까요?')) return;
   A.setHome(String(l.lat), String(l.lng)); render();
 }
 function homePick() {
   let home = {}; try { home = JSON.parse(A.getHome ? A.getHome() : '{}'); } catch (e) {}
-  let l = {}; try { l = JSON.parse(A.lastLocation ? A.lastLocation() : '{}'); } catch (e) {}
+  const l = myLoc();
   const c0 = home.lat ? home : l.lat ? l : { lat: 37.5665, lng: 126.978 };
   const box = document.createElement('div');
   box.className = 'msheet'; box.innerHTML = '<div class="in"><b style="font-size:17px">🏠 집 위치 고르기</b><div class="muted" style="font-size:12px;margin:4px 0 8px">지도를 눌러서 집 위치에 핀을 꽂아 주세요.</div><div id="homemap" style="height:55vh;border-radius:12px"></div><div class="row" style="margin-top:10px;gap:8px"><button class="btn pri" style="flex:1" id="homeok">저장</button><button class="btn" id="homeno">닫기</button></div></div>';
@@ -2963,7 +2964,6 @@ function mockMoney() {
     appInfo: () => JSON.stringify({ share: !!window._share, pkg: 'demo', version: 1 }),
     getHome: () => JSON.stringify(window._home || {}),
     setHome: (a, b) => { window._home = { lat: +a, lng: +b }; },
-    lastLocation: () => JSON.stringify({ lat: 37.4979, lng: 127.0276, acc: 12, ts: Date.now() }),
     speakOn: () => window._spk !== false,
     setSpeakOn: (v) => { window._spk = v; },
     moneyAtmDone: (a) => { const o = pots(); const g = o.atm > 0 ? Math.min(o.atmgear, Math.round(+a * o.atmgear / o.atm)) : 0; addPot('atm', -a, '현금으로 뽑음'); if (g) { addPot('atmgear', -g, ''); addPot('gear', g, ''); } addPot('cash', +a - g, '저축 봉투'); },

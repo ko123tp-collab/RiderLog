@@ -445,15 +445,6 @@ class MainActivity : Activity() {
             Adventure.setHome(this@MainActivity, a, b)
         }
 
-        /** 지금 위치 (마지막으로 잡힌 GPS·네트워크 위치). 없으면 {} */
-        @JavascriptInterface
-        @Suppress("MissingPermission")
-        fun lastLocation(): String = try {
-            val lm = getSystemService(Context.LOCATION_SERVICE) as android.location.LocationManager
-            val l = listOf("gps", "network", "fused", "passive").mapNotNull { try { lm.getLastKnownLocation(it) } catch (e: Exception) { null } }.maxByOrNull { it.time }
-            if (l == null) "{}" else JSONObject().put("lat", l.latitude).put("lng", l.longitude).put("ts", l.time).put("acc", l.accuracy.toDouble()).toString()
-        } catch (e: Exception) { "{}" }
-
         @JavascriptInterface
         fun speakOn(): Boolean = Alerter.speakOn(this@MainActivity)
 
