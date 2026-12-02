@@ -43,11 +43,13 @@ jobs:
           cp app/build/outputs/apk/personal/debug/app-personal-debug.apk RiderLog-${{ github.run_number }}.apk
           mkdir -p share && cp app/build/outputs/apk/share/debug/app-share-debug.apk share/RiderLog.apk
 
-      - name: 배포용 APK 보관 (공개 다운로드 저장소에 따로 올림)
-        uses: actions/upload-artifact@v4
+      - name: 배포용 APK (미리보기 릴리스로 따로 보관 → 공개 다운로드 저장소로 옮김)
+        uses: softprops/action-gh-release@v2
         with:
-          name: share-apk
-          path: share/RiderLog.apk
+          tag_name: share-${{ github.run_number }}
+          name: 배포용 v1.0.${{ github.run_number }}
+          prerelease: true
+          files: share/RiderLog.apk
 
       - name: 다운로드 페이지(Releases)에 올리기
         uses: softprops/action-gh-release@v2
