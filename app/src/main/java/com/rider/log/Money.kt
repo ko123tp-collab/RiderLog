@@ -23,13 +23,18 @@ object Money {
     private const val CHANNEL = "money"
     // park: 파킹통장(MG더드림박스) 전체, pkgear: 그중 장비 몫, gear: 장비 봉투(현금), cash: 저축 봉투(현금), atm/atmgear: 파킹에서 꺼내 현금 인출 대기
     val POTS = listOf("fixed", "living", "off", "cash", "park", "pkgear", "gear", "atm", "atmgear")
+    /** 기본 금고 + 직접 만든 목적 금고(x1~x9) */
+    fun isPot(p: String): Boolean = p in POTS || Regex("x[1-9]").matches(p)
     const val FEE_PER_CALL = 77
 
     // 알림 예: [출금] 5,900원 9003-2361-****-5 잔액 33,359원 11/28 23:56 씨유서초청동점
     private val RX = Regex("""\[(입금|출금|출금취소|입금취소|승인취소|취소)\]\s*([\d,]+)원\s+(\S+)\s+잔액\s*(-?[\d,]+)원\s+(\d{1,2})/(\d{1,2})\s+(\d{1,2}):(\d{2})\s*(.*)""")
-    private val INCOME_RX = Regex("디비|익일|주급|배민|우아한")
-    private val POT_HINT_RX = Regex("카카오페이|네이버페이|당근|ATM|CD|현금|자동화기기|더드림박스", RegexOption.IGNORE_CASE)
-    private val PARK_RX = Regex("더드림박스")
+    private val INCOME_RX = Regex("디비|익일|주급|배민|배달의민족|우아한|쿠팡이츠|쿠팡 이츠|요기요|바로고|생각대로|부릉|메쉬코리아|만나플러스|로지올")
+    private val POT_HINT_RX = Regex("카카오페이|네이버페이|당근|토스|ATM|CD|현금|자동화기기|더드림박스|세이프박스|모으기|파킹", RegexOption.IGNORE_CASE)
+    private fun parkRx(ctx: Context): Regex? {
+        val n = settings(ctx).optString("parkName").trim()
+        return if (n.isEmpty()) null else Regex(Regex.escape(n))
+    }
     private val ATM_RX = Regex("ATM|CD|자동화|현금인출|출금기|코너|365", RegexOption.IGNORE_CASE)
 
     /** 가맹점 이름으로 분류 (위에서부터 먼저 맞는 것) */
@@ -79,25 +84,12 @@ object Money {
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    /** 처음 한 번: 알려 준 고정비 목록을 넣어 둠 (앱에서 고치고 지울 수 있음) */
+    /** 처음 한 번: 시작 날짜 기록 */
     private fun seed(ctx: Context, w: SQLiteDatabase) {
         val p = prefs(ctx)
         if (p.getBoolean("seeded", false)) return
         p.edit().putBoolean("seeded", true).putString("start", dayKey(System.currentTimeMillis())).apply()
-        // day: 매월=날짜, 매주=요일(0 일요일 ~ 6 토요일)
-        val list = listOf(
-            arrayOf("월세", 400000, "month", 5, 0), arrayOf("쿠팡 멤버십", 8000, "month", 6, 0),
-            arrayOf("케어원", 60000, "month", 20, 0), arrayOf("관리비", 100000, "month", 25, 0),
-            arrayOf("운전자보험", 31000, "month", 26, 0), arrayOf("유튜브 프리미엄", 14900, "month", 26, 0),
-            arrayOf("고고로", 130900, "week", 4, 0), arrayOf("핸드폰 요금", 10000, "week", 5, 0),
-            arrayOf("마운자로", 430000, "month", 1, 1)
-        )
-        for (b in list) {
-            val cv = ContentValues()
-            cv.put("name", b[0] as String); cv.put("amount", b[1] as Int); cv.put("cycle", b[2] as String)
-            cv.put("day", b[3] as Int); cv.put("paused", b[4] as Int)
-            w.insert("bills", null, cv)
-        }
+        // 고정비는 처음엔 비어 있음: 고정비 탭에서 직접 추가
     }
 
     // ---------------- 날짜 ----------------
@@ -122,6 +114,15 @@ object Money {
             .put("offWeekdays", JSONArray())
             .put("saveSteps", JSONArray(listOf(5000, 10000, 15000, 20000, 30000)))
             .put("streakUp", 5)
+        // 금고 이름(돈이 실제로 있는 곳), 꺼 둔 금고, 직접 만든 목적 금고, 통장 이름, 저축 방식
+        if (BuildConfig.SHARE) {
+            d.put("potApps", JSONObject().put("fixed", "금고1").put("living", "금고2").put("off", "금고3").put("cash", "금고4"))
+            d.put("bankName", "내 통장").put("saveMode", "pot").put("parkName", "").put("setupDone", false)
+        } else {
+            d.put("potApps", JSONObject().put("fixed", "카카오페이").put("living", "네이버페이").put("off", "당근페이").put("cash", "현금"))
+            d.put("bankName", "새마을금고").put("saveMode", "park").put("parkName", "더드림박스").put("setupDone", true)
+        }
+        d.put("potOff", JSONArray()).put("extraPots", JSONArray())
         val s = prefs(ctx).getString("settings", null) ?: return d
         try {
             val j = JSONObject(s)
@@ -166,7 +167,7 @@ object Money {
     fun potBalance(ctx: Context, pot: String): Long = scalar(db(ctx), "SELECT SUM(amount) FROM pot_log WHERE pot=?", pot)
 
     fun addPot(ctx: Context, pot: String, amount: Int, note: String, txId: Long? = null, ts: Long = System.currentTimeMillis()): Long {
-        if (pot !in POTS || amount == 0) return -1
+        if (!isPot(pot) || amount == 0) return -1
         val cv = ContentValues()
         cv.put("ts", ts); cv.put("pot", pot); cv.put("amount", amount); cv.put("note", note.take(40))
         if (txId != null) cv.put("tx_id", txId)
@@ -279,7 +280,7 @@ object Money {
         billUnpaid(ctx, id, due)
         val amt = amount ?: b.second
         var logId: Long? = null
-        if (source in POTS) logId = addPot(ctx, source, -amt, "${b.first} 납부")
+        if (isPot(source)) logId = addPot(ctx, source, -amt, "${b.first} 납부")
         val cv = ContentValues()
         cv.put("bill_id", id); cv.put("due", due); cv.put("ts", System.currentTimeMillis())
         cv.put("amount", amt); cv.put("source", source)
@@ -299,7 +300,7 @@ object Money {
     // ---------------- 금고끼리 옮기기 · 내부 대출 ----------------
 
     fun transfer(ctx: Context, from: String, to: String, amount: Int, note: String) {
-        if (from !in POTS || to !in POTS || from == to || amount <= 0) return
+        if (!isPot(from) || !isPot(to) || from == to || amount <= 0) return
         val now = System.currentTimeMillis()
         addPot(ctx, from, -amount, note, ts = now)
         addPot(ctx, to, amount, note, ts = now)
@@ -307,7 +308,7 @@ object Money {
 
     /** from 금고에서 to 금고로 빌림. 나중에 from 금고로 들어오는 돈이 먼저 갚는 데 쓰인 걸로 계산됨 */
     fun loan(ctx: Context, from: String, to: String, amount: Int, note: String) {
-        if (from !in POTS || to !in POTS || from == to || amount <= 0) return
+        if (!isPot(from) || !isPot(to) || from == to || amount <= 0) return
         val cv = ContentValues()
         cv.put("ts", System.currentTimeMillis()); cv.put("from_pot", from); cv.put("to_pot", to); cv.put("amount", amount); cv.put("note", note.take(40))
         db(ctx).insert("loans", null, cv)
@@ -346,6 +347,57 @@ object Money {
         cal.set(year, mon - 1, g[6].toInt(), g[7].toInt(), g[8].toInt(), 0)
         cal.set(Calendar.MILLISECOND, 0)
         return Parsed(kind, amount, balance, cal.timeInMillis, g[9].trim(), m.value, cancel)
+    }
+
+    // ---- 다른 은행 알림 (형식이 은행마다 달라서 입금/출금, 금액, 잔액, 보낸·받는 사람을 골라냄) ----
+    private val G_KIND = Regex("입금취소|출금취소|결제취소|승인취소|입금|출금|지급|결제|승인|송금|이체|받았|보냈|사용")
+    private val G_AMT = Regex("(잔액|잔고|이용가능)?\\s*:?\\s*(-?\\d{1,3}(?:,\\d{3})+|-?\\d{1,9})\\s*원")
+    private val G_NOISE = Regex("\\[[^\\]]*\\]|\\d{1,2}/\\d{1,2}|\\d{1,2}:\\d{2}(:\\d{2})?|[\\d*\\-]{4,}|[\\d,]+\\s*원|\\d{1,3}(?:,\\d{3})+|입금취소|출금취소|결제취소|승인취소|입금|출금|지급|결제|승인|송금|이체|받았어요|보냈어요|받았|보냈|잔액|잔고|이용가능|알림|입출금|통장|계좌|고객님|님|→|->|[|:·•()]")
+
+    fun parseGeneric(title: String, text: String, postTime: Long): Parsed? {
+        val t = ("$title $text").replace(Regex("\\s+"), " ").trim()
+        val k = G_KIND.find(t) ?: return null
+        val w = k.value
+        val cancel = w.endsWith("취소")
+        val kind = when {
+            w == "입금취소" -> "out"
+            cancel -> "in"
+            w == "입금" || w == "받았" -> "in"
+            else -> "out"
+        }
+        var amount: Int? = null; var balance: Int? = null
+        for (m in G_AMT.findAll(t)) {
+            val v = m.groupValues[2].replace(",", "").toIntOrNull() ?: continue
+            if (m.groupValues[1].isNotEmpty()) { if (balance == null) balance = v } else if (amount == null) amount = kotlin.math.abs(v)
+        }
+        // "입금 150,000 잔액1,234,567" 처럼 '원'이 없는 형식
+        if (amount == null) Regex("(?:입금|출금|지급|결제|승인|송금|이체)\\s*(\\d{1,3}(?:,\\d{3})+|\\d{1,9})").find(t)?.let { amount = it.groupValues[1].replace(",", "").toIntOrNull() }
+        if (balance == null) Regex("(?:잔액|잔고)\\s*:?\\s*(-?\\d{1,3}(?:,\\d{3})+|-?\\d{1,9})").find(t)?.let { balance = it.groupValues[1].replace(",", "").toIntOrNull() }
+        if (amount == null || amount == 0) return null
+        val party = G_NOISE.replace(text, " ").replace(Regex("\\s+"), " ").trim().split(" ").filter { it.length >= 2 && !Regex("\\d+").matches(it) }.take(3).joinToString(" ").take(40)
+        val minute = postTime / 60_000L
+        return Parsed(kind, amount!!, balance ?: Int.MIN_VALUE, postTime, party, "$t @$minute", cancel)
+    }
+
+    /** 새마을금고가 아닌 은행 알림 */
+    @Synchronized
+    fun ingestGeneric(ctx: Context, title: String, text: String, postTime: Long): Long {
+        var p = parseGeneric(title, text, postTime) ?: return -1
+        val d = db(ctx)
+        if (p.balance == Int.MIN_VALUE) {
+            // 잔액이 안 적힌 알림: 직전 잔액에서 더하고 뺌
+            var last = 0L
+            d.rawQuery("SELECT balance FROM bank_tx ORDER BY ts DESC, id DESC LIMIT 1", null).use { c -> if (c.moveToFirst()) last = c.getLong(0) }
+            val bal = (last + if (p.kind == "in") p.amount else -p.amount).toInt()
+            p = Parsed(p.kind, p.amount, bal, p.ts, p.party, p.raw, p.cancel)
+        }
+        val cv = ContentValues()
+        cv.put("ts", p.ts); cv.put("kind", p.kind); cv.put("amount", p.amount); cv.put("balance", p.balance)
+        cv.put("party", p.party); cv.put("raw", p.raw)
+        val id = d.insertWithOnConflict("bank_tx", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
+        if (id <= 0) return -1
+        classify(ctx, id, p)
+        return id
     }
 
     /** 알림 한 줄을 받아 저장·분류. 새로 저장했으면 id, 이미 있던 거면 -1 */
@@ -404,14 +456,15 @@ object Money {
         if (p.kind == "in") {
             when {
                 INCOME_RX.containsMatchIn(p.party) -> { target = "income"; status = "auto" }
-                PARK_RX.containsMatchIn(p.party) -> { target = "parkout"; status = "auto" }
+                parkRx(ctx)?.containsMatchIn(p.party) == true -> { target = "parkout"; status = "auto" }
                 takePassExpect(ctx, p.amount, System.currentTimeMillis()) -> { target = "in:pass"; status = "auto" }
                 mapped != null && mapped.second -> { target = mapped.first; status = "auto" }
                 mapped != null && (mapped.first.startsWith("potback:") || mapped.first.startsWith("in:")) -> { target = mapped.first; status = "ask" }
                 else -> { target = "in:free"; status = "ask" }
             }
         } else {
-            val park = PARK_RX.containsMatchIn(p.party)
+            val prx = parkRx(ctx)
+            val park = prx != null && prx.containsMatchIn(p.party)
             val atmWait = potBalance(ctx, "atm")
             val pot = if (park) (matchPendingMove(ctx, p.amount, "park") ?: "park") else matchPendingMove(ctx, p.amount)
             if (park && pot == "park" && !lastMatchWasPlan) addSaveLog(ctx, p.amount, true, 0)
@@ -462,7 +515,7 @@ object Money {
             target.startsWith("potloan:") -> {
                 // 금고 → 새마을금고로 빌려 옴: 금고에서 빼고, 다음 정산 때 그 금고에 먼저 갚도록 빚으로 남김
                 val pot = target.substring(8)
-                if (pot in POTS) {
+                if (isPot(pot)) {
                     addPot(ctx, pot, -amount, "대출 · 새마을금고로 빌려 감", id, ts)
                     val cv = ContentValues()
                     cv.put("ts", ts); cv.put("from_pot", pot); cv.put("to_pot", "mg"); cv.put("amount", amount); cv.put("note", "새마을금고로 빌림 #$id")
@@ -653,6 +706,7 @@ object Money {
         m.put("saved", 1)
         val g = m.optInt("gear", 0)
         if (g > 0 && m.optString("pot") == "park") addPot(ctx, "pkgear", g, "파킹통장 장비 몫")
+        if (g > 0 && m.optString("pot") == "cash") { addPot(ctx, "cash", -g, "장비비 몫 (저축 금고 안)"); addPot(ctx, "gear", g, "장비비 (저축 금고 안)") }
         addSaveLog(ctx, m.optInt("amount") - g, true, g)
     }
 
@@ -1028,6 +1082,7 @@ object Money {
         }
         val pots = JSONObject()
         for (p in POTS) pots.put(p, potBalance(ctx, p))
+        for (i in 1..9) { val b = potBalance(ctx, "x$i"); if (b != 0L) pots.put("x$i", b) }
         o.put("pots", pots)
         val log = JSONArray()
         d.rawQuery("SELECT id, ts, pot, amount, note, tx_id FROM pot_log WHERE ts >= ? ORDER BY ts DESC, id DESC", arrayOf((System.currentTimeMillis() - 120 * 24 * 3600_000L).toString())).use { c ->

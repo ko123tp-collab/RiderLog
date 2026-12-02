@@ -35,7 +35,7 @@ object Sync {
     fun statusJson(ctx: Context): String {
         val p = prefs(ctx)
         return JSONObject()
-            .put("repo", p.getString("repo", "ko123tp-collab/riderlog-data"))
+            .put("repo", p.getString("repo", if (BuildConfig.SHARE) "" else "ko123tp-collab/riderlog-data"))
             .put("hasToken", !p.getString("token", "").isNullOrBlank())
             .put("last", p.getLong("last", 0L))
             .put("status", p.getString("status", ""))

@@ -3,6 +3,7 @@ package com.rider.log
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.view.View
@@ -41,7 +42,8 @@ class MainActivity : Activity() {
         private const val REQ_PERM = 10
         private const val REQ_EXPORT = 20
         private const val REQ_EXPORT_CAPTURE = 30
-        private const val REPO = "ko123tp-collab/RiderLog"
+        // 업데이트는 공개 다운로드 저장소에서 (코드 저장소는 비공개). 앱마다 자기 APK 이름만 고름
+        private const val REPO = "ko123tp-collab/riderlog-download"
         private const val ACTION_INSTALL_STATUS = "com.rider.log.INSTALL_STATUS"
     }
 
@@ -111,7 +113,7 @@ class MainActivity : Activity() {
                 val assets = j.optJSONArray("assets") ?: JSONArray()
                 for (i in 0 until assets.length()) {
                     val a = assets.getJSONObject(i)
-                    if (a.optString("name").endsWith(".apk")) url = a.optString("browser_download_url")
+                    if (a.optString("name") == BuildConfig.APK_NAME) url = a.optString("browser_download_url")
                 }
                 latestApkUrl = url
                 res.put("latest", latest).put("available", url != null && latest > myVersion())
@@ -430,6 +432,33 @@ class MainActivity : Activity() {
         /** 모험 기록: 탑·시간 성적·콤보·콜사·20분 계약·칭호 */
         @JavascriptInterface
         fun advState(): String = Adventure.stateJson(this@MainActivity)
+
+        @JavascriptInterface
+        fun appInfo(): String = JSONObject().put("share", BuildConfig.SHARE).put("pkg", packageName).put("version", myVersion()).toString()
+
+        @JavascriptInterface
+        fun getHome(): String = Adventure.homeJson(this@MainActivity).toString()
+
+        @JavascriptInterface
+        fun setHome(lat: String, lng: String) {
+            val a = lat.toDoubleOrNull() ?: return; val b = lng.toDoubleOrNull() ?: return
+            Adventure.setHome(this@MainActivity, a, b)
+        }
+
+        /** 지금 위치 (마지막으로 잡힌 GPS·네트워크 위치). 없으면 {} */
+        @JavascriptInterface
+        @Suppress("MissingPermission")
+        fun lastLocation(): String = try {
+            val lm = getSystemService(Context.LOCATION_SERVICE) as android.location.LocationManager
+            val l = listOf("gps", "network", "fused", "passive").mapNotNull { try { lm.getLastKnownLocation(it) } catch (e: Exception) { null } }.maxByOrNull { it.time }
+            if (l == null) "{}" else JSONObject().put("lat", l.latitude).put("lng", l.longitude).put("ts", l.time).put("acc", l.accuracy.toDouble()).toString()
+        } catch (e: Exception) { "{}" }
+
+        @JavascriptInterface
+        fun speakOn(): Boolean = Alerter.speakOn(this@MainActivity)
+
+        @JavascriptInterface
+        fun setSpeakOn(on: Boolean) = Alerter.setSpeakOn(this@MainActivity, on)
 
         // ----- 사냥 게임 -----
         @JavascriptInterface

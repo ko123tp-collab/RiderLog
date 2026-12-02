@@ -20,6 +20,12 @@ import kotlin.math.sin
 /** 음성 안내(한국어 여성 목소리)와 '띠링' 효과음 */
 class Alerter(ctx: Context) {
 
+    companion object {
+        /** 음성 비서 전체 켜기/끄기 (배포용은 처음에 꺼져 있음) */
+        fun speakOn(ctx: Context): Boolean = ctx.getSharedPreferences("voice_master", Context.MODE_PRIVATE).getBoolean("on", !BuildConfig.SHARE)
+        fun setSpeakOn(ctx: Context, on: Boolean) = ctx.getSharedPreferences("voice_master", Context.MODE_PRIVATE).edit().putBoolean("on", on).apply()
+    }
+
     private val app = ctx.applicationContext
     private val main = Handler(Looper.getMainLooper())
     private val audio = app.getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -71,6 +77,7 @@ class Alerter(ctx: Context) {
 
     /** AI 음성(구글 클라우드)이 켜져 있으면 그걸로, 안 되면 폰 기본 음성으로 */
     fun speak(text: String) {
+        if (!speakOn(app)) return
         if (!CloudVoice.enabled(app)) { localSpeak(text); return }
         val my = ++seq
         val hit = CloudVoice.cached(app, text)

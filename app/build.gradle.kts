@@ -17,6 +17,25 @@ android {
         versionName = "1.0.$runNumber"
     }
 
+    buildFeatures { buildConfig = true }
+
+    // 같은 코드로 두 앱: personal(마스터 폰, 기존 이름) / share(지인 배포용, 개발자 콘솔에 등록된 이름)
+    flavorDimensions += "who"
+    productFlavors {
+        create("personal") {
+            dimension = "who"
+            applicationId = "com.rider.log"
+            buildConfigField("boolean", "SHARE", "false")
+            buildConfigField("String", "APK_NAME", "\"RiderLog-personal.apk\"")
+        }
+        create("share") {
+            dimension = "who"
+            applicationId = "io.github.ko123tp.riderlog"
+            buildConfigField("boolean", "SHARE", "true")
+            buildConfigField("String", "APK_NAME", "\"RiderLog.apk\"")
+        }
+    }
+
     // 고정 서명 키: 업데이트할 때 지우고 다시 깔 필요 없이(기록 유지) 덮어서 설치되도록.
     // 키 파일과 비밀번호는 저장소에 없고, GitHub Secrets에서 빌드할 때만 꺼내 씀.
     val ksFile = file("rider.keystore")

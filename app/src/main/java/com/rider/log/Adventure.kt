@@ -15,9 +15,25 @@ object Adventure {
     private const val PREFS = "adv"
     const val FLOOR = 10_000L
 
-    // 집: 서울 강남구 남부순환로359길 28 (운행 시작 위치 기록 기준)
-    const val HOME_LAT = 37.48650
-    const val HOME_LNG = 127.03623
+    // 집 위치: 설정에서 고름 (prefs "homeLat/homeLng"). 안 정했으면 집 근처 기능(20분 계약)은 꺼짐
+    @Volatile private var homeLat = 0.0
+    @Volatile private var homeLng = 0.0
+    @Volatile private var homeLoaded = false
+
+    fun loadHome(ctx: Context) {
+        val p = prefs(ctx)
+        homeLat = p.getFloat("homeLat", 0f).toDouble(); homeLng = p.getFloat("homeLng", 0f).toDouble(); homeLoaded = true
+    }
+
+    fun setHome(ctx: Context, lat: Double, lng: Double) {
+        prefs(ctx).edit().putFloat("homeLat", lat.toFloat()).putFloat("homeLng", lng.toFloat()).apply()
+        homeLat = lat; homeLng = lng; homeLoaded = true
+    }
+
+    fun homeJson(ctx: Context): JSONObject {
+        if (!homeLoaded) loadHome(ctx)
+        return if (homeLat == 0.0) JSONObject() else JSONObject().put("lat", homeLat).put("lng", homeLng)
+    }
     private const val HOME_R = 1500.0
 
     private const val DROUGHT_MIN = 15L      // 이만큼 콜이 없으면 '콜사'
@@ -145,12 +161,12 @@ object Adventure {
     /** 집까지 거리, 3분 전보다 얼마나 가까워졌는지 */
     @Synchronized
     private fun homeApproach(): Pair<Double, Double>? {
-        if (trail.isEmpty()) return null
+        if (trail.isEmpty() || homeLat == 0.0) return null
         val now = trail.last()
-        val dNow = Db.dist(now.second, now.third, HOME_LAT, HOME_LNG)
+        val dNow = Db.dist(now.second, now.third, homeLat, homeLng)
         val before = trail.firstOrNull { now.first - it.first <= 3 * 60_000L } ?: return null
         if (now.first - before.first < 90_000L) return null
-        val dBefore = Db.dist(before.second, before.third, HOME_LAT, HOME_LNG)
+        val dBefore = Db.dist(before.second, before.third, homeLat, homeLng)
         return Pair(dNow, dBefore - dNow)
     }
 
@@ -165,6 +181,7 @@ object Adventure {
 
     @Synchronized
     fun poll(ctx: Context) {
+        if (!homeLoaded) loadHome(ctx)
         val now = System.currentTimeMillis()
         val day = Money.dayKey(now)
         val from = Game.dayStart(now)
@@ -424,7 +441,7 @@ object Adventure {
         o.put("freeLeave", freeLeave(ctx))
         o.put("life", life(ctx))
         o.put("titles", titlesJson(ctx))
-        o.put("home", JSONObject().put("lat", HOME_LAT).put("lng", HOME_LNG))
+        o.put("home", homeJson(ctx))
         return o.toString()
     }
 }
