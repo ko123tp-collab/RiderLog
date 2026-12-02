@@ -870,6 +870,18 @@ class MainActivity : Activity() {
             val seen = (prefs.getString("seen", "") ?: "").split(',').filter { it.isNotBlank() }
             val all = LinkedHashSet<String>()
             all.addAll(selected)
+            // 폰에 깔린 배달 앱도 바로 보여 줌 (열어 본 적 없어도)
+            val installed = HashSet<String>()
+            try {
+                for (ai in packageManager.getInstalledApplications(0)) {
+                    val p = ai.packageName
+                    val lp = p.lowercase()
+                    if (p == "com.woowahan.bros" || lp.contains("coupang")) {
+                        val lb = try { packageManager.getApplicationLabel(ai).toString() } catch (e: Exception) { "" }
+                        if (isDeliveryApp(p, lb)) { installed.add(p); all.add(p) }
+                    }
+                }
+            } catch (e: Exception) {}
             all.addAll(seen)
             val apps = JSONArray()
             for (p in all) {
@@ -889,6 +901,9 @@ class MainActivity : Activity() {
                 f.forEachLine { lines++ }
             }
             return JSONObject()
+                .put("running", TrackingService.running)
+                .put("hasBaemin", "com.woowahan.bros" in installed)
+                .put("hasCoupang", installed.any { it != "com.woowahan.bros" })
                 .put("enabled", ScreenReaderService.isEnabled(this@MainActivity))
                 .put("on", prefs.getBoolean("on", false))
                 .put("apps", apps)

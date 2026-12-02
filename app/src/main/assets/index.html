@@ -585,11 +585,13 @@ function captureCard(inSettings) {
     (c.enabled ? '' : '<button class="btn pri" onclick="A.openAccessibilitySettings()">켜기</button>') + '</div>' +
     (c.enabled ? '' : '<div class="muted" style="margin-top:6px">설치된 앱 → \'Rider Log · 화면 읽기\'를 켜세요. 회색으로 막혀 있으면 <a href="#" onclick="A.openAppInfo();return false">앱 정보</a> → ⋮ → \'제한된 설정 허용\'을 먼저 누르세요.</div>') + '</div></div>';
   h += '<div class="step"><span class="no' + (anyOn ? ' done' : '') + '">' + (anyOn ? '✓' : '2') + '</span><div style="flex:1"><b>기록할 배달 앱</b>';
-  if (!c.apps.length) h += '<div class="muted" style="margin-top:6px">배민커넥트나 쿠팡이츠 배달 파트너를 한 번 열었다 오면 여기에 나타나요.</div>';
+  if (!c.apps.length && c.hasBaemin === undefined) h += '<div class="muted" style="margin-top:6px">배민커넥트나 쿠팡이츠 배달 파트너를 한 번 열었다 오면 여기에 나타나요.</div>';
   for (const a of c.apps) {
     h += '<label class="row between" style="padding:8px 0 0"><span>' + esc(a.label || a.pkg) + '<span class="muted" style="display:block;font-size:12px">' + (a.auto ? '✅ 자동 인식돼요' : '🛠️ 화면 기록만 돼요 (자동 인식 준비 중)') + '</span></span><span class="sw"><input type="checkbox" ' + (a.on ? 'checked' : '') +
       ' onchange="A.setCaptureApp(\'' + esc(a.pkg) + '\',this.checked);render()"><span></span></span></label>';
   }
+  if (c.hasBaemin === false && !c.apps.some(a => a.auto)) h += '<div class="row between" style="padding:8px 0 0;opacity:.5"><span>배민커넥트<span class="muted" style="display:block;font-size:12px">설치 안 됨 · 설치하면 여기서 켤 수 있어요</span></span></div>';
+  if (c.hasCoupang === false && !c.apps.some(a => !a.auto)) h += '<div class="row between" style="padding:8px 0 0;opacity:.5"><span>쿠팡이츠 배달 파트너<span class="muted" style="display:block;font-size:12px">설치 안 됨 · 설치하면 여기서 켤 수 있어요</span></span></div>';
   h += '</div></div>';
   h += '<div class="step"><span class="no' + (c.on ? ' done' : '') + '">' + (c.on ? '✓' : '3') + '</span><div style="flex:1"><div class="row between"><b>화면 기록</b><label class="sw"><input type="checkbox" ' + (c.on ? 'checked' : '') + (anyOn && c.enabled ? '' : ' disabled') +
     ' onchange="A.setCaptureOn(this.checked);render()"><span></span></label></div></div></div>';
@@ -597,7 +599,7 @@ function captureCard(inSettings) {
     '<span class="row"><button class="btn" onclick="event.stopPropagation();if(confirm(\'화면 기록을 모두 지울까요?\')){A.clearCapture();render()}">지우기</button>' +
     '<button class="btn pri" onclick="A.exportCapture()">내보내기</button></span></div></div>';
   h += '<div class="muted" style="font-size:12px">전화번호·주소로 보이는 글자는 저장 전에 가려져요. 운행 중이 아닐 때와 고르지 않은 앱은 기록하지 않아요.</div>';
-  h += capUploadBox();
+  h += capUploadBox(c);
   h += '</div>';
   return h;
 }
@@ -800,16 +802,27 @@ function homePick() {
 
 
 /* ----- 인식 개선용 화면 기록 보내기 (배포용) ----- */
-function capUploadBox() {
+function capUploadBox(c) {
   if (!appInfo().share || !A.captureUploadInfo) return '';
   let I = {}; try { I = JSON.parse(A.captureUploadInfo()); } catch (e) {}
+  c = c || {};
   let h = '<div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line)"><b>📤 인식 개선용 화면 기록 보내기</b>' +
     '<div class="muted" style="font-size:12px;margin:4px 0 8px;line-height:1.6">쌓인 화면 기록을 앱을 만든 사람에게 보내면, 자동 인식이 잘 안 되는 부분(쿠팡이츠 인식, 내 폰에서 놓치는 화면 등)을 고치는 데 써요. 보낸 기록은 폰에서 지워져요.</div>';
+  const n = I.files || 0;
   if (I.busy) h += '<div class="muted">보내는 중이에요…</div>';
-  else h += '<div class="row between"><span class="muted" style="font-size:13px">보낼 기록 ' + (I.files || 0) + '일치 · ' + num(I.lines || 0) + '개 · ' + ((I.bytes || 0) / 1048576).toFixed(1) + 'MB</span>' +
-    (I.files ? '<button class="btn pri" onclick="event.stopPropagation();capUpload(' + (I.files || 0) + ',' + (I.lines || 0) + ')">보내기</button>' : '') + '</div>';
+  else h += '<div class="row between"><span class="muted" style="font-size:13px">' + (n ? '보낼 기록 ' + n + '일치 · ' + num(I.lines || 0) + '개 · ' + ((I.bytes || 0) / 1048576).toFixed(1) + 'MB' : '아직 보낼 기록이 없어요') + '</span>' +
+    '<button class="btn' + (n ? ' pri' : '') + '" ' + (n ? '' : 'disabled style="opacity:.45" ') + 'onclick="event.stopPropagation();capUpload(' + n + ',' + (I.lines || 0) + ')">보내기</button></div>';
+  if (!n && !I.busy) {
+    const miss = [];
+    if (!c.enabled) miss.push('접근성 권한이 꺼져 있어요');
+    if (!(c.apps || []).some(a => a.on)) miss.push('기록할 배달 앱이 하나도 켜져 있지 않아요');
+    if (!c.on) miss.push('화면 기록 스위치가 꺼져 있어요');
+    if (!c.running) miss.push('운행 중일 때만 기록이 쌓여요');
+    else if ((c.count || 0) > 0) miss.push('오늘 기록은 운행을 마친 뒤에 보낼 수 있어요');
+    h += '<div class="muted" style="font-size:12px;margin-top:6px;line-height:1.6">' + (miss.length ? '기록이 쌓이려면: ' + miss.map(esc).join(' · ') : '운행하면서 기록이 쌓이면 여기서 보낼 수 있어요.') + '</div>';
+  }
   if (I.last) h += '<div class="muted" style="font-size:12px;margin-top:6px">마지막: ' + esc(I.last) + '</div>';
-  return h + '<div class="muted" style="font-size:11px;margin-top:6px">운행 중에는 오늘 기록은 빼고 보내요.</div></div>';
+  return h + (n ? '<div class="muted" style="font-size:11px;margin-top:6px">운행 중에는 오늘 기록은 빼고 보내요.</div>' : '') + '</div>';
 }
 function capUpload(files, lines) {
   const ok = confirm('[화면 기록 보내기]\n\n' + files + '일치, 화면 ' + lines.toLocaleString('ko-KR') + '개를 앱을 만든 사람에게 보내요.\n\n들어 있는 것: 배달 앱(배민커넥트·쿠팡이츠) 화면에 보이던 글자와 버튼 구조, 시각\n이미 가려진 것: 전화번호, 주소로 보이는 글자\n\n자동 인식을 고치는 데만 쓰고, 보낸 기록은 폰에서 지워져요.\n보낼까요?');
