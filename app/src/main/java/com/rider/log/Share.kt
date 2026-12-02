@@ -61,6 +61,8 @@ object Share {
         if (!on) e.putString("status", "꺼짐").putBoolean("ok", false)
         e.apply()
         if (on) deviceId(ctx)
+        Report.schedule(ctx)
+        if (on) Report.fetchAsync(ctx)
     }
 
     @Volatile

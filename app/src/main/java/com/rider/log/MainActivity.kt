@@ -65,6 +65,7 @@ class MainActivity : Activity() {
         }
         web.webChromeClient = WebChromeClient()
         web.addJavascriptInterface(Bridge(), "Android")
+        if (BuildConfig.SHARE) { Report.schedule(this); Report.fetchAsync(this) { runOnUiThread { refreshWeb() } } }
         setContentView(web)
         // 네이버 지도 인증이 https://ko123tp-collab.github.io 주소로 등록되어 있어서, 그 주소에서 연 화면으로 띄움
         val html = assets.open("index.html").bufferedReader().use { it.readText() }
@@ -77,7 +78,8 @@ class MainActivity : Activity() {
     private fun openTabFrom(i: Intent?, delay: Long) {
         val tab = i?.getStringExtra("tab") ?: return
         if (tab.any { !it.isLetter() }) return
-        main.postDelayed({ if (::web.isInitialized) web.evaluateJavascript("window.setTab && setTab('$tab')", null) }, delay)
+        val rep = i.getBooleanExtra("report", false)
+        main.postDelayed({ if (::web.isInitialized) web.evaluateJavascript("window.setTab && setTab('$tab')" + (if (rep) ";window.openLatestReport && openLatestReport()" else ""), null) }, delay)
     }
 
     // ---------------- 자동 업데이트 ----------------
@@ -676,6 +678,24 @@ class MainActivity : Activity() {
         }
 
         // ---------- 기록 공유 (배포용) ----------
+
+        @JavascriptInterface
+        fun reportInfo(): String = Report.infoJson(this@MainActivity)
+
+        @JavascriptInterface
+        fun reportSeen(date: String) = Report.setSeen(this@MainActivity, date)
+
+        @JavascriptInterface
+        fun setReportNotify(on: Boolean) = Report.setNotify(this@MainActivity, on)
+
+        @JavascriptInterface
+        fun reportFetch() { Report.fetchAsync(this@MainActivity) { runOnUiThread { refreshWeb() } } }
+
+        @JavascriptInterface
+        fun openExternal(url: String) {
+            if (!url.startsWith("https://ko123tp-collab.github.io/")) return
+            try { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))) } catch (e: Exception) {}
+        }
 
         @JavascriptInterface
         fun getShare(): String = Share.statusJson(this@MainActivity)

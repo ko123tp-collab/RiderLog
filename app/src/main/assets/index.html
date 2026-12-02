@@ -231,6 +231,12 @@
   .wdsel { display: flex; gap: 5px; }
   .wdsel button { flex: 1; border: 1px solid var(--line); background: var(--card); color: var(--sub); border-radius: 10px; padding: 9px 0; font-weight: 800; font-size: 13px; }
   .wdsel button.on { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+  .rview { position: fixed; inset: 0; z-index: 70; background: var(--bg); display: flex; flex-direction: column; }
+  .rview .rvbar { display: flex; gap: 8px; align-items: center; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+  .rview .rvbar > * { flex: none; width: auto; margin: 0; }
+  .rview .rvbar b { flex: 1; min-width: 0; text-align: center; }
+  .rview iframe { min-height: 0; }
+  .rview iframe { flex: 1; border: 0; width: 100%; background: #fff; }
   .msheet { position: fixed; inset: 0; background: rgba(0,0,0,.5); z-index: 60; display: flex; align-items: flex-end; animation: fadein .2s; }
   .msheet .in { background: var(--card); width: 100%; border-radius: 22px 22px 0 0; padding: 18px 16px 24px; max-height: 82vh; overflow-y: auto; }
   .opts { display: flex; flex-wrap: wrap; gap: 7px; margin: 8px 0 14px; }
@@ -788,6 +794,39 @@ function homePick() {
     naver.maps.Event.addListener(map, 'click', e => { pick = { lat: e.coord.y, lng: e.coord.x }; if (mk) mk.setPosition(e.coord); else mk = new naver.maps.Marker({ map, position: e.coord }); });
   }, why => mapFail(document.getElementById('homemap'), why));
 }
+
+/* ----- 내 리포트 (배포용) ----- */
+function repInfo() { if (!A.reportInfo) return null; try { return JSON.parse(A.reportInfo()); } catch (e) { return null; } }
+function repMD(d) { const x = parseKey(d); return (x.getMonth() + 1) + '/' + x.getDate(); }
+function reportTopCard() {
+  const R = repInfo(); if (!R || !R.available || !R.list.length) return '';
+  const r = R.list[0]; if (r.date <= (R.seen || '')) return '';
+  return '<div class="card update" onclick="openReport(0)" style="cursor:pointer"><div class="row between"><div><b>📊 새 리포트가 왔어요!</b><div class="muted" style="font-size:13px;margin-top:2px">' + repMD(r.date) + ' 운행 리포트' + (r.title ? ' · ' + esc(r.title) : '') + '</div></div><button class="btn pri" onclick="event.stopPropagation();openReport(0)">보기</button></div></div>';
+}
+function reportBottom() {
+  const R = repInfo(); if (!R || !R.available || !R.list.length) return '';
+  return '<div class="card" onclick="st.repList=1;render()" style="cursor:pointer"><div class="row between"><b>📁 지난 리포트 보기</b>' + CHEV + '</div><div class="muted" style="font-size:12px;margin-top:4px">매일 아침 어제 운행을 분석해서 보내 드려요 · ' + R.list.length + '개</div></div>';
+}
+function reportListSheet() {
+  const R = repInfo(); if (!R) return '';
+  let h = '<div class="msheet" onclick="if(event.target===this){st.repList=0;render()}"><div class="in"><div class="row between"><b style="font-size:18px">📁 내 리포트</b><button class="btn" onclick="A.reportFetch&&A.reportFetch()">새로고침</button></div><div class="list" style="margin-top:8px">';
+  R.list.forEach((r, i) => { h += item('📊 ' + repMD(r.date) + ' 운행 리포트' + (r.date > (R.seen || '') ? ' <span class="badge b-hi">새</span>' : ''), esc(r.title || ''), '<button class="btn" onclick="openReport(' + i + ')">열기</button>'); });
+  return h + '</div><button class="btn" style="width:100%;margin-top:12px" onclick="st.repList=0;render()">닫기</button></div></div>';
+}
+function openReport(i) {
+  const R = repInfo(); if (!R || !R.list[i]) return;
+  const r = R.list[i];
+  if (A.reportSeen && r.date > (R.seen || '')) A.reportSeen(r.date);
+  st.repList = 0; st.repOpen = r; render();
+}
+function openLatestReport() {
+  const R = repInfo(); if (R && R.list.length) return openReport(0);
+  if (A.reportFetch) { A.reportFetch(); setTimeout(() => { const R2 = repInfo(); if (R2 && R2.list.length) openReport(0); }, 2500); }
+}
+function reportView() {
+  const r = st.repOpen; if (!r) return '';
+  return '<div class="rview"><div class="rvbar" style="display:flex;flex-direction:row;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line)"><button class="btn" onclick="st.repOpen=null;render()">← 닫기</button><b style="flex:1;font-size:15px">' + repMD(r.date) + ' 운행 리포트</b><button class="btn" onclick="A.openExternal&&A.openExternal(\'' + esc(r.url) + '\')">브라우저</button></div><iframe src="' + esc(r.url) + '" title="운행 리포트"></iframe></div>';
+}
 /** 배포용: 기록 공유 (동의해야 켜짐) */
 function shareCard() {
   if (!A.getShare) return '';
@@ -800,6 +839,7 @@ function shareCard() {
     const t = S.last ? new Date(S.last).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '-';
     h += item('📤 공유 중 · ' + esc(S.name || '-'), '마지막: ' + t + (S.status ? ' · ' + esc(S.status) : ''), '<button class="btn" onclick="A.shareNow();setTimeout(render,4000)">지금 보내기</button>');
     h += item('📍 이동 경로(GPS)', S.gps ? '보내는 중 (언제든 끌 수 있어요)' : '안 보내요', '<label class="sw"><input type="checkbox" ' + (S.gps ? 'checked' : '') + ' onchange="shareGps(this.checked)"><span></span></label>');
+    { const R = repInfo(); if (R) h += item('🔔 리포트 알림', '매일 아침 8시, 어제 운행 리포트가 오면 알려 드려요', '<label class="sw"><input type="checkbox" ' + (R.notify ? 'checked' : '') + ' onchange="A.setReportNotify(this.checked)"><span></span></label>'); }
     h += item('보내는 것', '운행 시간, 배달 건별 시각·단가·가게, 시간대별 주행 거리', '');
     h += item('안 보내는 것', '고객 주소, 메모, 가계부·은행 알림, 화면 기록 원본', '');
     h += '<button class="btn" style="width:100%;margin:8px 0" onclick="shareOff()">기록 공유 끄기</button>';
@@ -1337,7 +1377,7 @@ function renderHome() {
   const data = load(f, f + DAY);
   const s = stats(data, f, f + DAY);
   let h = '';
-  h = setupCard() + h;
+  h = setupCard() + reportTopCard() + h;
   const u = st.update;
   if (u && u.available) {
     h += '<div class="card update"><div class="row between"><div><b>새 버전이 있어요</b><div class="muted">v' + u.current + ' → v' + u.latest + (running ? ' · 일시 정지 후 업데이트하세요' : '') + '</div></div>' +
@@ -1356,6 +1396,7 @@ function renderHome() {
   h += moneyHomeCard();
   h += gameCard();
   h += setupHint();
+  h += reportBottom();
   return h;
 }
 /* 자동 인식이 꺼져 있을 때만 홈에 짧게 알림 */
@@ -2894,7 +2935,7 @@ function render() {
   document.getElementById('setbtn').classList.toggle('on', st.tab === 'settings' || st.tab === 'cams');
   const fn = { home: renderHome, money: renderMoney, rec: renderRec, map: renderMap, dex: renderDexTab, settings: renderSettings, cams: renderCams, vault: renderVault, adv: renderAdv, rpg: renderAdv }[st.tab] || renderHome;
   try {
-    document.getElementById('view').innerHTML = fn() + (st.gate ? gateSheet() : '');
+    document.getElementById('view').innerHTML = fn() + (st.gate ? gateSheet() : '') + (st.repList ? reportListSheet() : '') + (st.repOpen ? reportView() : '');
   } catch (e) {
     document.getElementById('view').innerHTML = '<div class="card warn">화면 오류: ' + esc(e.message) + '</div>';
   }
@@ -2902,7 +2943,7 @@ function render() {
 window.refresh = function () {
   if (st.tab === 'rpg') { if (window.RPGAPP && document.getElementById('rpgCv')) RPGAPP.resume(); else render(); return; }
   if (st.tab === 'cams' || st.tab === 'map' || (st.tab === 'rec' && st.trip != null)) return;
-  if (st.gate) return;
+  if (st.gate || st.repOpen) return;
   if (st.tab === 'settings' && document.activeElement && document.activeElement.tagName === 'INPUT') return;
   if (st.tab === 'dex' && document.activeElement && document.activeElement.tagName === 'INPUT') return;
   if (st.tab === 'money' && (st.assign != null || st.bill || st.xfer || st.mix || (document.activeElement && document.activeElement.tagName === 'INPUT'))) return;
