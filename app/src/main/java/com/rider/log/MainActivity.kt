@@ -788,8 +788,15 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
+        fun getGameChime(): Boolean = Alerter.gameChimeOn(this@MainActivity)
+
+        @JavascriptInterface
+        fun setGameChime(on: Boolean) = Alerter.setGameChimeOn(this@MainActivity, on)
+
+        @JavascriptInterface
         fun testVoice() {
-            runOnUiThread { previewAlerter().speak("전방 50킬로, 후면 단속 카메라입니다.") }
+            // 카메라 경고 미리 듣기: 음성 안내가 꺼져 있어도 들려야 함
+            runOnUiThread { previewAlerter().speakAlert("전방 50킬로, 후면 단속 카메라입니다.") }
         }
 
         @JavascriptInterface
