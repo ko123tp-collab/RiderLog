@@ -585,6 +585,10 @@ def main():
         hint = a.platform
     else:
         ap.error('--data 또는 --share/--rider 가 필요해요')
+    # 저장소를 못 받았을 때 "기록 없음"으로 오해하지 않게 폴더가 없으면 실패로 끝낸다
+    base = os.path.join(a.data, 'days') if a.data else os.path.join(a.share, 'riders', a.rider)
+    if not os.path.isdir(base):
+        sys.exit('analyze.py: 폴더가 없어요: ' + base)
     day, _ = analyze_day(src, d, atlas, now, hint)
     out = {'version': 1, 'who': who, 'generated': datetime.now(KST).isoformat(timespec='seconds'),
            **day, 'baseline': baseline(src, d, atlas, now, hint)}
