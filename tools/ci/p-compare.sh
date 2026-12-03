@@ -13,7 +13,11 @@ fail=0
 
 for f in personal-manifest.txt personal-classes.txt personal-files.txt; do
   if [ ! -f "$bl/$f" ]; then
-    echo "::error::기준선 파일이 없어요: $bl/$f (결과 보관 artifact 의 out/pr/$f 를 확인 후 넣기)"
+    echo "::error::기준선 파일이 없어요: $bl/$f (아래 로그의 FP 줄 = main 빌드 지문. 확인 후 기준선으로 넣기)"
+    # 로그에서 그대로 꺼낼 수 있게 main 빌드(없으면 PR 빌드) 지문을 한 줄씩 찍는다
+    src="$pr/$f"; [ -n "$base" ] && [ -f "$base/$f" ] && src="$base/$f"
+    sed "s|^|FP:$f:|" "$src"
+    if [ -n "$base" ] && [ -f "$base/$f" ]; then diff -q "$base/$f" "$pr/$f" >/dev/null && echo "FPSAME:$f" || echo "FPDIFF:$f"; fi
     fail=1
     continue
   fi
