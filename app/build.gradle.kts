@@ -67,4 +67,16 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+
+    // 자동 시험(app/src/test). 시험용 라이브러리라 APK에는 들어가지 않는다.
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+        }
+    }
+}
+
+dependencies {
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.13")
 }

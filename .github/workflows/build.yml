@@ -1,7 +1,10 @@
 name: 앱 만들기
 
+# 정식 APK·릴리스는 main 에 들어간 것만 만든다(기능 브랜치 push 마다 릴리스가 쌓이지 않게).
+# PR 검증(시험·빌드·P 불변 확인)은 test.yml.
 on:
   push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
