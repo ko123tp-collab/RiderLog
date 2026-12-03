@@ -1216,7 +1216,7 @@ function renderDay() {
       '<span class="t">' + clock(e.ts) + '</span><span class="tag ' + e.type + '">' + (LABEL[e.type] || e.type) + '</span>' +
       '<span class="d">' + detail + (e.addr ? '<div class="muted" style="font-size:12px;font-weight:400">' + esc(e.addr) + '</div>' : '') + '</span><span class="m">' + meta + '</span></li>';
   }
-  h += '</ul><div class="muted" style="margin-top:8px">배민 화면에서 자동으로 기록돼요. 배달 완료를 누르면 금액 수정, 다른 기록을 누르면 삭제할 수 있어요.</div></div>';
+  h += '</ul><div class="muted" style="margin-top:8px">배달 앱 화면에서 자동으로 기록돼요. 배달 완료를 누르면 금액 수정, 다른 기록을 누르면 삭제할 수 있어요.</div></div>';
   return h + hc;
 }
 function openTrip(i) { st.trip = i; render(); window.scrollTo(0, 0); }

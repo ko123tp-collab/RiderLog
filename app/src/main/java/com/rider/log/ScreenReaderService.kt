@@ -28,6 +28,10 @@ class ScreenReaderService : AccessibilityService() {
     companion object {
         const val PREFS = "capture"
         const val BAEMIN = "com.woowahan.bros"
+        const val COUPANG = "com.coupang.mobile.eats.courier"
+
+        /** 자동 인식이 되는 앱 */
+        fun isAuto(pkg: String) = pkg == BAEMIN || pkg == COUPANG
 
         /** 계속 번갈아 바뀌는 안내 문구 — 같은 화면으로 취급 */
         private val ROTATING = setOf("새로운 대기배달을 0 배지로 알려드려요!", "현재 위치와 가까운 배차를 찾고 있어요")
@@ -39,8 +43,13 @@ class ScreenReaderService : AccessibilityService() {
             "(\\S+(로|길)\\s?\\d+)|(\\d+\\s?동\\s?\\d+\\s?호)|(\\d+\\s?층)|(\\d+\\s?호(?!점))|(아파트|오피스텔|빌라|맨션|타워|빌딩)|(\\S+(시|구)\\s\\S+(동|읍|면))"
         )
 
+        /** 고객 요청사항 속 공동현관·문 비밀번호 */
+        private val DOORCODE = Regex("(비번|비밀번호|현관|출입|도어|게이트|\\bpw\\b)", RegexOption.IGNORE_CASE)
+        private val DIGITS = Regex("[#*]?\\d[\\d#*]{2,}")
+
         fun redact(s: String): String {
-            val x = PHONE.replace(s, "[전화]")
+            var x = PHONE.replace(s, "[전화]")
+            if (DOORCODE.containsMatchIn(x)) x = DIGITS.replace(x, "[비번]")
             return if (ADDRESS.containsMatchIn(x)) "[주소]" else x
         }
 
@@ -60,15 +69,18 @@ class ScreenReaderService : AccessibilityService() {
     /** 화면을 읽은 마지막 시각 (0.5초 간격 제한용) */
     private var lastWalkTs = 0L
     private val recognizer = Recognizer()
+    private val coupang = CoupangRecognizer()
     private var lastRemind = 0L
 
-    /** 배민은 운행 중인데 Rider Log 운행이 꺼져 있으면 알림 (30분에 한 번) */
-    private fun remindIfWorking() {
+    /** 배달 앱은 운행 중인데 Rider Log 운행이 꺼져 있으면 알림 (30분에 한 번) */
+    private fun remindIfWorking(pkg: String) {
         val now = System.currentTimeMillis()
         if (now - lastRemind < 30 * 60_000L) return
         val root = try { rootInActiveWindow } catch (e: Exception) { null } ?: return
         val working = try {
-            root.findAccessibilityNodeInfosByViewId("$BAEMIN:id/신규배차_끄기버튼").isNotEmpty() ||
+            if (pkg == COUPANG) root.packageName?.toString() == COUPANG &&
+                (root.findAccessibilityNodeInfosByText("온라인 상태입니다").isNotEmpty() || root.findAccessibilityNodeInfosByText("고객님께 배달중").isNotEmpty())
+            else root.findAccessibilityNodeInfosByViewId("$BAEMIN:id/신규배차_끄기버튼").isNotEmpty() ||
                 root.findAccessibilityNodeInfosByViewId("$BAEMIN:id/신규배차_켜기버튼").isNotEmpty()
         } catch (e: Exception) {
             false
@@ -85,7 +97,7 @@ class ScreenReaderService : AccessibilityService() {
         nm.notify(
             2, android.app.Notification.Builder(this, "remind")
                 .setSmallIcon(R.drawable.ic_stat_r)
-                .setContentTitle("배민은 운행 중이에요")
+                .setContentTitle(if (pkg == COUPANG) "쿠팡이츠는 운행 중이에요" else "배민은 운행 중이에요")
                 .setContentText("눌러서 Rider Log 운행도 시작하세요")
                 .setContentIntent(pi)
                 .setAutoCancel(true)
@@ -111,7 +123,7 @@ class ScreenReaderService : AccessibilityService() {
         val pkg = ev.packageName?.toString() ?: return
         if (pkg == packageName || pkg == "com.android.systemui") return
         val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
-        if (pkg == BAEMIN && TrackingService.running) TrackingService.markBaemin(this) // 테스트 운행 구분용
+        if (isAuto(pkg) && TrackingService.running) TrackingService.markBaemin(this) // 테스트 운행 구분용 (배민·쿠팡이츠)
 
         // 어떤 앱이 쓰였는지 '이름'만 기억해서 설정 화면 목록에 보여 줌
         if (ev.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) rememberApp(pkg)
@@ -120,7 +132,7 @@ class ScreenReaderService : AccessibilityService() {
         val selected = prefs.getStringSet("apps", emptySet()) ?: emptySet()
         if (pkg !in selected) return
         if (!TrackingService.running) { // 운행 중에만 기록. 대신 배민이 운행 중이면 알려 줌
-            if (pkg == BAEMIN) remindIfWorking()
+            if (isAuto(pkg)) remindIfWorking(pkg)
             return
         }
 
@@ -174,11 +186,10 @@ class ScreenReaderService : AccessibilityService() {
         val sig = StringBuilder()
         val raw = ArrayList<Recognizer.N>()
         walk(root, 0, nodes, sig, raw)
-        if (pkg == BAEMIN) {
-            try {
-                TrackingService.instance?.let { recognizer.onScreen(raw, now, it) }
-            } catch (e: Exception) {
-            }
+        try {
+            if (pkg == BAEMIN) TrackingService.instance?.let { recognizer.onScreen(raw, now, it) }
+            else if (pkg == COUPANG) TrackingService.instance?.let { coupang.onScreen(raw, now, it) }
+        } catch (e: Exception) {
         }
         val exact = sig.toString().hashCode()
         val norm = sig.toString().replace(Regex("\\d"), "#").hashCode()

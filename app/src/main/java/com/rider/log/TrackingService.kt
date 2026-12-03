@@ -373,7 +373,7 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
         }
     }
 
-    // ---------------- 배민 화면 자동 인식 결과 기록 ----------------
+    // ---------------- 배달 앱(배민·쿠팡이츠) 화면 자동 인식 결과 기록 ----------------
 
     override fun autoEvent(type: String, ts: Long, store: String?, amount: Int?, note: String?, addr: String?) {
         main.post {
@@ -382,6 +382,12 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
             val window = if (type == "OFFER" || type == "ACCEPT" || type == "REJECT") 8_000L else 60_000L
             if (type != "OFFER" && type != "READY" && db.hasNear(shiftId, type, ts, window)) return@post
             if (type == "DELIVER" && db.isDupDeliver(shiftId, ts, amount, note)) return@post
+            if (type == "DELIVER" && note == CoupangRecognizer.HISTORY) {
+                // 쿠팡 내 수입 내역으로 보충한 완료: 이번 운행 것만, 같은 가게·금액 완료가 3분 안에 이미 있으면 건너뜀
+                val start = db.openShiftStart() ?: return@post
+                if (ts < start || ts > System.currentTimeMillis() + 60_000L) return@post
+                if (db.hasDeliverLike(shiftId, ts, amount, store?.let { db.storeByName(it) }, 3 * 60_000L)) return@post
+            }
             val loc = lastLoc
             var storeId: Long? = null
             if (store != null && (type == "ARRIVE" || type == "PICKUP" || type == "READY" || type == "DELIVER")) {

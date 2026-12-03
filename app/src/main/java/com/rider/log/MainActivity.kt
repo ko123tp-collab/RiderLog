@@ -891,7 +891,7 @@ class MainActivity : Activity() {
                     ""
                 }
                 if (!isDeliveryApp(p, label)) continue
-                apps.put(JSONObject().put("pkg", p).put("label", label).put("on", p in selected).put("auto", p == ScreenReaderService.BAEMIN))
+                apps.put(JSONObject().put("pkg", p).put("label", label).put("on", p in selected).put("auto", ScreenReaderService.isAuto(p)))
             }
             val files = ScreenReaderService.captureDir(this@MainActivity).listFiles() ?: emptyArray<File>()
             var lines = 0L

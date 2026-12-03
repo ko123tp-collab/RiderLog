@@ -234,6 +234,16 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "rider.db", n
         return false
     }
 
+    /** 같은 금액(가게를 알면 같은 가게) 완료가 ±window 안에 있으면 true */
+    fun hasDeliverLike(shift: Long, ts: Long, amount: Int?, storeId: Long?, window: Long): Boolean {
+        if (amount == null) return false
+        val q = "SELECT 1 FROM events WHERE shift_id=? AND type='DELIVER' AND amount=? AND ts BETWEEN ? AND ?" +
+            (if (storeId != null) " AND (store_id=? OR store_id IS NULL)" else "") + " LIMIT 1"
+        val args = arrayListOf(shift.toString(), amount.toString(), (ts - window).toString(), (ts + window).toString())
+        if (storeId != null) args.add(storeId.toString())
+        readableDatabase.rawQuery(q, args.toTypedArray()).use { c -> return c.moveToFirst() }
+    }
+
     /** 이미 쌓인 중복 완료 지우기 (코드 없는 완료가 5분 안 같은 금액 완료 뒤에 있으면) */
     fun purgeDupDelivers(): Int {
         val ids = ArrayList<Long>()
