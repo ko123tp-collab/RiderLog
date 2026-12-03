@@ -26,6 +26,9 @@ class Db private constructor(ctx: Context, private val ver: Int) : SQLiteOpenHel
     /** app 칸이 있는지 (업그레이드를 미룬 경우 false) */
     private val hasApp get() = ver >= 5
 
+    /** events.app 칸을 쓸 수 있는지 */
+    val appReady: Boolean get() = hasApp
+
     companion object {
         const val VERSION = 5
 

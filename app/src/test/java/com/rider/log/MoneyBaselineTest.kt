@@ -60,6 +60,17 @@ class MoneyBaselineTest {
     }
 
     @Test
+    fun 쿠팡_완료는_77원을_빼지_않는다() {
+        val db = Db.get(ctx)
+        val sid = db.startShift(at(2026, 12, 4, 18))
+        db.addAutoEvent(sid, at(2026, 12, 4, 19), "DELIVER", null, null, null, 3000, "A1B2", null, "baemin")
+        db.addAutoEvent(sid, at(2026, 12, 4, 20), "DELIVER", null, null, null, 4000, "123456", null, "coupang")
+        db.addAutoEvent(sid, at(2026, 12, 4, 21), "DELIVER", null, null, null, 2000, null) // 업데이트 전 방식(미확인)
+        // round(9000 × 0.96) − 77 × 2(배민 1 + 미확인 1) = 8640 − 154
+        assertEquals(8486L, Money.dayGross(ctx, "2026-12-04"))
+    }
+
+    @Test
     fun 실수령은_음수가_되지_않는다() {
         val db = Db.get(ctx)
         val sid = db.startShift(at(2026, 12, 4, 18))

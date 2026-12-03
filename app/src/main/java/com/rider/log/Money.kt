@@ -811,8 +811,15 @@ object Money {
     /** 실수령 기준 오늘 번 돈 = 배달료 × (1 − 차감률) − 건당 77원. 보스·탑·비서는 모두 이 기준 */
     fun dayGross(ctx: Context, day: String): Long {
         val raw = dayRaw(ctx, day)
-        val n = dayCount(ctx, day)
-        return maxOf(0L, Math.round(raw * (1 - feeRate(ctx))) - 77L * n)
+        return maxOf(0L, Math.round(raw * (1 - feeRate(ctx))) - FEE_PER_CALL.toLong() * feeCount(ctx, day))
+    }
+
+    /** 77원 대상 완료: 배민 + 업데이트 전 기록(앱 미확인). 쿠팡은 0원 */
+    private fun feeCount(ctx: Context, day: String): Long {
+        val db = Db.get(ctx)
+        if (!db.appReady) return dayCount(ctx, day)
+        val from = keyToCal(day).timeInMillis
+        return scalar(db.readableDatabase, "SELECT COUNT(*) FROM events WHERE type='DELIVER' AND (app IS NULL OR app='baemin') AND ts>=? AND ts<?", from.toString(), (from + 24 * 3600_000L).toString())
     }
 
     private fun dayCount(ctx: Context, day: String): Long {
@@ -876,6 +883,11 @@ object Money {
         val gross = dayGross(ctx, today)
         val n = dayCount(ctx, today)
         val j = try { JSONObject(prefs(ctx).getString("boss", null) ?: "{}") } catch (e: Exception) { JSONObject() }
+        countGoal(j, today)?.let { ct ->
+            val t = Adventure.Tower.count(ct, n)
+            return if (n < ct) Raid("🗼 ${t.cur} / ${t.floors}층 · 보스까지 ${ct - n}건", "오늘 ${n}건 / 목표 ${ct}건 · ${won(gross)}원", "보스까지 ${ct - n}건 · 다음 층까지 ${t.toNext}건\n오늘 ${n}건 · ${won(gross)}원", t.floors, t.cur)
+            else Raid("🏆 목표 ${ct}건 달성!", "오늘 ${n}건 · ${won(gross)}원", "목표 ${ct}건 달성! 오늘 ${n}건 · ${won(gross)}원", t.floors, t.floors)
+        }
         if (j.optString("day") != today || j.optInt("bossG") <= 0) {
             return Raid("Rider Log · 운행 중", "오늘 ${won(gross)}원 · ${n}건", "오늘 ${won(gross)}원 · ${n}건\n앱을 한 번 열면 오늘의 보스가 잡혀요", 0, 0)
         }
@@ -933,11 +945,29 @@ object Money {
     }
 
     /** 운행 중 수입이 페이즈·처치·저축 구간을 넘으면 한 번씩 음성 안내 */
+    /** 건수 목표 모드면 오늘 목표 건수 (아니면 null). 화면이 moneySetBoss 로 보낸 값 */
+    fun countGoal(j: JSONObject, day: String): Long? =
+        if (j.optString("day") == day && j.optString("mode") == "count" && j.optInt("countTarget") > 0 && j.optBoolean("work", true)) j.optInt("countTarget").toLong() else null
+
+    /** 오늘 완료 건수 (금액 없는 완료 포함, 플랫폼 구분 없음) */
+    fun deliverCount(ctx: Context, day: String): Long = dayCount(ctx, day)
+
     fun bossCheck(ctx: Context): String? {
         val p = prefs(ctx)
         val now = System.currentTimeMillis()
         val today = dayKey(now)
         val j = try { JSONObject(p.getString("boss", null) ?: return null) } catch (e: Exception) { return null }
+        val ct = countGoal(j, today)
+        if (ct != null) {
+            // 건수 모드: 처치는 건수로 한 번만 (금액 보스 계산은 화면에서 계속 돎)
+            val n = deliverCount(ctx, today)
+            val saidKey = "said_$today"
+            val said = (p.getString(saidKey, "") ?: "").split(',').filter { it.isNotEmpty() }.toMutableSet()
+            if (n < ct || "ckill" in said) return null
+            said.add("ckill")
+            p.edit().putString(saidKey, said.joinToString(",")).apply()
+            return Secretary.lineOr(ctx, "c_kill", Secretary.vars(ctx), "목표 ${ct}건 완료! 보스를 잡았어요.")
+        }
         if (j.optString("day") != today || j.optInt("bossG") <= 0) return null
         val weak = j.optBoolean("weak")
         val boss = (if (weak) j.optInt("essG") else j.optInt("bossG")).toLong()
