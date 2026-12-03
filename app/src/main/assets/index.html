@@ -530,7 +530,7 @@ function renderAdv() {
     stat('20분 계약', ct.won ? '승리 🎉' : ct.over ? '정당한 퇴근' : (ct.count ? '진행' : '없음'), '집 1.5km 안 · 하루 2번') + '</div>';
   if (a.grades && a.grades.length) {
     h += '<div style="font-weight:800;margin:14px 0 6px">⏱️ 시간 성적표</div><div class="row" style="flex-wrap:wrap;gap:6px">' +
-      a.grades.map(x => '<span class="gchip"><b style="color:' + GCOL[x.g] + '">' + x.g + '</b> ' + x.h + '시 · ' + num(x.amt) + '원 · ' + x.n + '건</span>').join('') + '</div>' +
+      a.grades.map(x => '<span class="gchip"><b style="color:' + GCOL[x.g] + '">' + x.g + '</b> ' + x.h + '시 · ' + num(dispMode() === 'net' ? Math.round(netOf(x.amt, x.n, curFee())) : x.amt) + '원 · ' + x.n + '건</span>').join('') + '</div>' +
       '<div class="muted" style="font-size:11px;margin-top:6px">S 2만 5천 이상 · A 1만 8천 · B 1만 2천 · C 그 아래 (40분 넘게 운행한 시간만)</div>';
   } else h += '<div class="muted" style="font-size:12px;margin-top:10px">⏱️ 시간 성적표는 운행 중 정각마다 지난 한 시간을 S·A·B·C로 매겨요.</div>';
   h += '</div>';
@@ -988,6 +988,10 @@ function renderSettings() {
   let h = basicCard() + '<div class="sec">화면</div><div class="card list" style="padding-top:6px;padding-bottom:6px">';
   h += '<div style="padding:10px 0"><div class="tt" style="font-weight:700;margin-bottom:8px">테마</div><div class="seg" style="margin:0">' +
     [['system', '시스템'], ['light', '라이트'], ['dark', '다크']].map(m => '<button class="' + (mode === m[0] ? 'on' : '') + '" onclick="setThemeMode(\'' + m[0] + '\')">' + m[1] + '</button>').join('') + '</div></div>';
+  const dmode = dispMode();
+  h += '<div style="padding:10px 0"><div class="tt" style="font-weight:700;margin-bottom:8px">금액 표시 기준</div><div class="seg" style="margin:0">' +
+    [['legacy', '지금처럼'], ['net', '모두 실수령'], ['gross', '모두 앱 금액']].map(m => '<button class="' + (dmode === m[0] ? 'on' : '') + '" onclick="setMoney({display:\'' + m[0] + '\'})">' + m[1] + '</button>').join('') +
+    '</div><div class="muted" style="font-size:12px;margin-top:6px">지금처럼: 홈은 실수령, 기록은 배달 앱 금액(세전)</div></div>';
   h += '</div>';
   h += '<div class="sec">운행</div><div class="card list" style="padding-top:4px;padding-bottom:4px">';
   h += item('오버레이 버튼', '배달 앱 위에 수락·도착·픽업·완료 버튼을 띄워요. 자동 인식을 쓰면 꺼 둬도 돼요.',
@@ -1228,7 +1232,7 @@ function renderDay() {
     '<div class="muted" style="margin-top:6px">근무 1시간당 콜 ' + one(s.offersPerHour) + '개 · 100이 지난 4주 평균이에요.</div></div>';
   h += '<div class="card"><div class="grid">' +
     stat('근무', hmShort(s.work)) + stat('완료', s.c.DELIVER + '건') + stat('시간당', one(s.perHour) + '건') +
-    stat('수입', won(s.income)) + stat('평균 단가', won(s.avgFare)) + stat('시급', won(s.incomePerHour)) +
+    (rm => stat('수입', won(rm.income)) + stat('평균 단가', won(rm.avg)) + stat('시급', won(rm.hourly)))(recMoney(s, data.events)) +
     stat('콜 수', s.offers + '개') + stat('수락률', pct(s.acceptRate)) + stat('주행', kmf(s.km)) +
     '</div>' + (s.unpaid > 0 ? '<div class="warn" style="margin-top:8px">금액이 안 적힌 배달이 ' + s.unpaid + '건 있어요. 아래 기록에서 배달 완료를 눌러 입력하세요.</div>' : '') +
     (s.avgWait != null ? '<div class="muted" style="margin-top:8px">평균 조리 대기 ' + one(s.avgWait / 60000) + '분 (가게 도착 → 픽업 완료)</div>' : '') +
@@ -1408,7 +1412,7 @@ function renderPeriod() {
   const worked = r.days.filter(x => x.s.work > 0);
   h += '<div class="card"><h2>' + dShort(a) + ' ~ ' + dShort(b) + '</h2><div class="grid">' +
     stat('근무일', worked.length + '일') + stat('총 근무', hmShort(s.work)) + stat('완료', s.c.DELIVER + '건') +
-    stat('시간당', one(s.perHour) + '건') + stat('수입', won(s.income)) + stat('시급', won(s.incomePerHour)) +
+    stat('시간당', one(s.perHour) + '건') + (rm => stat('수입', won(rm.income)) + stat('시급', won(rm.hourly)))(recMoney(s, r.data.events)) +
     stat('콜 수', s.offers + '개') + stat('수락률', pct(s.acceptRate)) + stat('주행', kmf(s.km)) +
     '</div></div>';
   h += hourChart(s, '콜 많은 시간대 (근무 1시간당 콜)');
@@ -1441,16 +1445,19 @@ function renderPay() {
   const s = stats(r.data, f, t);
   const worked = r.days.filter(x => x.s.work > 0 || x.s.c.DELIVER > 0);
   h += '<div class="card"><div class="grid">' +
-    stat('총 수입', won(s.income)) + stat('완료', s.c.DELIVER + '건') + stat('평균 단가', won(s.avgFare)) +
-    stat('근무', hmShort(s.work)) + stat('시급', won(s.incomePerHour)) + stat('주행', kmf(s.km)) +
+    (rm => stat('총 수입', won(rm.income)) + stat('완료', s.c.DELIVER + '건') + stat('평균 단가', won(rm.avg)) +
+    stat('근무', hmShort(s.work)) + stat('시급', won(rm.hourly)))(recMoney(s, r.data.events)) + stat('주행', kmf(s.km)) +
     '</div>' + (s.unpaid > 0 ? '<div class="warn" style="margin-top:8px">금액 미입력 ' + s.unpaid + '건 — 일별 화면에서 입력하면 정확해져요.</div>' : '') + '</div>';
   if (!worked.length) return h + '<div class="card empty">이 달에는 기록이 없어요</div>';
-  h += '<div class="card"><table><tr><th>날짜</th><th>건수</th><th>수입</th><th>평균단가</th><th>근무</th><th>시급</th></tr>';
+  const dm = dispMode(), lab = dm === 'net' ? '(실수령)' : dm === 'gross' ? '(앱 금액)' : '';
+  h += '<div class="card"><table><tr><th>날짜</th><th>건수</th><th>수입' + lab + '</th><th>평균단가</th><th>근무</th><th>시급</th></tr>';
   for (const x of worked) {
+    const xf = dayFrom(x.date), rm = recMoney(x.s, r.data.events.filter(e => e.ts >= xf && e.ts < xf + DAY));
     h += '<tr class="click" onclick="goDay(\'' + key(x.date) + '\')"><td>' + dShort(x.date) + '</td><td>' + x.s.c.DELIVER + (x.s.unpaid > 0 ? '<span class="warn">*</span>' : '') +
-      '</td><td>' + num(x.s.income) + '</td><td>' + num(x.s.avgFare) + '</td><td>' + hmShort(x.s.work) + '</td><td>' + num(x.s.incomePerHour) + '</td></tr>';
+      '</td><td>' + num(rm.income) + '</td><td>' + num(rm.avg) + '</td><td>' + hmShort(x.s.work) + '</td><td>' + num(rm.hourly) + '</td></tr>';
   }
-  h += '<tr class="total"><td>합계</td><td>' + s.c.DELIVER + '</td><td>' + num(s.income) + '</td><td>' + num(s.avgFare) + '</td><td>' + hmShort(s.work) + '</td><td>' + num(s.incomePerHour) + '</td></tr>';
+  const rt = recMoney(s, r.data.events);
+  h += '<tr class="total"><td>합계</td><td>' + s.c.DELIVER + '</td><td>' + num(rt.income) + '</td><td>' + num(rt.avg) + '</td><td>' + hmShort(s.work) + '</td><td>' + num(rt.hourly) + '</td></tr>';
   h += '</table><div class="muted" style="margin-top:8px">* 표시는 금액이 안 적힌 배달이 있는 날이에요.</div></div>';
   return h;
 }
@@ -1529,8 +1536,11 @@ function renderHome() {
   else if (pz) h += '<div class="muted" style="margin-bottom:10px">⏸ 일시 정지 중 · ' + hm(Date.now() - pz.ts) + '째 · 업데이트나 휴식 후 이어서 하세요</div><button class="big" onclick="resumeShift()">▶ 다시 시작</button>' +
     '<button class="btn" style="width:100%;margin-top:8px" onclick="finishPaused()">오늘 운행 끝내기</button>';
   else h += '<button class="big" onclick="startShift()">운행 시작</button>';
-  let netNow = null; try { const C0 = st.mc || moneyCtx(); netNow = netOf(s.income, s.c.DELIVER, C0.fee); } catch (e) {}
-  h += '<div class="grid" style="margin-top:12px">' + stat('오늘 완료', s.c.DELIVER + '건') + stat('실수령', won(netNow != null ? Math.round(netNow) : s.income), netNow != null ? '배민 앱 ' + num(s.income) : '') + stat('근무', hmShort(s.work)) + '</div>' +
+  let netNow = null; try { const C0 = st.mc || moneyCtx(); netNow = netOf(s.income, feeCount(data.events), C0.fee); } catch (e) {}
+  const unk = unknownCount(data.events), info = unk ? ' <span onclick="alert(\'이 금액에는 업데이트 전 계산 방식이 쓰였어요. 플랫폼을 확인해서 계산한 값이 아니에요. (미확인 ' + unk + '건)\')">ⓘ</span>' : '';
+  h += '<div class="grid" style="margin-top:12px">' + stat('오늘 완료', s.c.DELIVER + '건') +
+    (dispMode() === 'gross' ? stat('앱 금액', won(s.income), netNow != null ? '실수령 ' + num(Math.round(netNow)) : '')
+      : stat('실수령', won(netNow != null ? Math.round(netNow) : s.income) + info, netNow != null ? '배민 앱 ' + num(s.income) : '')) + stat('근무', hmShort(s.work)) + '</div>' +
     '<div class="muted" style="margin-top:8px;font-size:12px" onclick="st.recView=\'day\';st.day=workDate(Date.now());setTab(\'rec\')">시간당 ' + one(s.perHour) + '건 · 수락률 ' + pct(s.acceptRate) + ' · 주행 ' + kmf(s.km) + ' · 자세히 ›</div></div>';
   h += moneyHomeCard();
   h += gameCard();
@@ -2144,8 +2154,52 @@ function spendBy(M, from, to) {
 /* MONEY-ENGINE-END */
 
 /* ================= 가계부: 화면 ================= */
+/* 77원 대상 완료 건수: 배민 + 업데이트 전 기록(앱 미확인). 쿠팡은 0원 */
+function feeCount(evs) { let n = 0; for (const e of evs || []) if (e.type === 'DELIVER' && (!e.app || e.app === 'baemin')) n++; return n; }
+function unknownCount(evs) { let n = 0; for (const e of evs || []) if (e.type === 'DELIVER' && !e.app) n++; return n; }
+function netOfEvents(gross, evs, fee) { return netOf(gross, feeCount(evs), fee || curFee()); }
+function curFee() { try { return (st.mc || moneyCtx()).fee; } catch (e) { return { rate: 0.04, avgFare: 3500 }; } }
+/* 금액 표시 기준: legacy(지금처럼: 홈 실수령, 기록은 앱 금액) / net(모두 실수령) / gross(모두 앱 금액) */
+function dispMode() { return mSettings().display || 'legacy'; }
+/* 기록 화면의 수입·평균 단가·시급 (계산은 stats 그대로, 실수령이면 같은 비율로 환산) */
+function recMoney(s, evs) {
+  if (dispMode() !== 'net' || !(s.income > 0)) return { income: s.income, avg: s.avgFare, hourly: s.incomePerHour };
+  const k = netOfEvents(s.income, evs) / s.income;
+  return { income: Math.round(s.income * k), avg: s.avgFare != null ? Math.round(s.avgFare * k) : s.avgFare, hourly: s.incomePerHour != null ? Math.round(s.incomePerHour * k) : s.incomePerHour };
+}
 function feeInfo(M) {
   if (st._fee && Date.now() - st._fee.t < 60000) return st._fee;
+  const S = M.settings || {};
+  const today0 = workDate(Date.now()), f00 = dayFrom(addDays(today0, -14)), t00 = dayFrom(today0);
+  const avgFare = stats(load(f00, t00), f00, t00).avgFare || 3500;
+  // 처음 한 번: 지금까지 방식 그대로 계산해서 고정값으로 저장 (업데이트 순간 보스·저축 계획이 그대로)
+  let fz = S.feeFrozen;
+  if (!fz) {
+    const old = feeLegacy(M);
+    fz = { rate: old.rate, learned: old.learned, at: Date.now() };
+    S.feeFrozen = fz;
+    if (A.moneySettings) A.moneySettings(JSON.stringify({ feeFrozen: fz }));
+  }
+  // 이후 학습: 그날 완료가 모두 배달 앱이 확인된 근무일만 (식: 1 − (입금 + 77 × 배민 건수) / 배달료합)
+  const rs = [];
+  const incs = M.txs.filter(t => t.kind === 'in' && t.target === 'income' && /익일/.test(t.party));
+  for (const t of incs) {
+    if (rs.length >= 10) break;
+    const f = dayFrom(addDays(workDate(t.ts), -1));
+    const data = load(f, f + DAY);
+    const dl = data.events.filter(e => e.type === 'DELIVER');
+    if (!dl.length || dl.some(e => !e.app)) continue;
+    const s = stats(data, f, f + DAY);
+    if (s.income > 0 && s.unpaid === 0) {
+      const r = 1 - (t.amount + FEE_PER * feeCount(dl)) / s.income;
+      if (r >= 0 && r <= 0.2) rs.push(r);
+    }
+  }
+  return (st._fee = rs.length ? { t: Date.now(), rate: rs.reduce((a, b) => a + b, 0) / rs.length, learned: rs.length, avgFare }
+    : { t: Date.now(), rate: fz.rate, learned: fz.learned, frozen: true, avgFare });
+}
+/* 업데이트 전 방식 (고정값을 처음 만들 때 한 번만 씀) */
+function feeLegacy(M) {
   const rs = [];
   const incs = M.txs.filter(t => t.kind === 'in' && t.target === 'income' && /익일/.test(t.party)).slice(0, 10);
   for (const t of incs) {
@@ -2156,9 +2210,7 @@ function feeInfo(M) {
       if (r >= 0 && r <= 0.2) rs.push(r);
     }
   }
-  const today = workDate(Date.now()), f0 = dayFrom(addDays(today, -14)), t0 = dayFrom(today);
-  const s14 = stats(load(f0, t0), f0, t0);
-  return (st._fee = { t: Date.now(), rate: rs.length ? rs.reduce((a, b) => a + b, 0) / rs.length : 0.04, learned: rs.length, avgFare: s14.avgFare || 3500 });
+  return { rate: rs.length ? rs.reduce((a, b) => a + b, 0) / rs.length : 0.04, learned: rs.length };
 }
 function grossFor(net, fee) { const k = 1 - fee.rate - FEE_PER / fee.avgFare; return net / (k > 0.5 ? k : 0.9); }
 function netOf(gross, n, fee) { return Math.max(0, gross * (1 - fee.rate) - FEE_PER * n); }
@@ -2207,7 +2259,7 @@ function moneyCtx(again) {
   // 파킹에서 꺼내 현금 인출 대기 중인 돈도 쓸 수 있는 돈이 아님
   passHeld += Math.max(0, (M.pots && M.pots.atm) || 0);
   const f = dayFrom(today);
-  const sd = stats(load(f, f + DAY), f, f + DAY);
+  const sdData = load(f, f + DAY), sd = stats(sdData, f, f + DAY);
   const work = !mIsOff(M, tk);
   const workHold = work ? 0 : M.settings.workSpend;
   const boss = work ? bossOf(M, P) : 0;
@@ -2241,7 +2293,7 @@ function moneyCtx(again) {
     M, P, fee, today, tk, pending, pendingSum, passHeld, bank, workHold,
     // 휴무일엔 다음 근무일 근무비를 남겨 두고 남는 돈만 '오늘 써도 되는 돈'
     free: bank == null ? null : (bank - pendingSum - passHeld < 0 ? bank - pendingSum - passHeld : Math.max(0, bank - pendingSum - passHeld - workHold)),
-    sd, netToday: netOf(sd.income, sd.c.DELIVER, fee), boss, goal, bossG, goalG, essG, weak, weakUsed, bossEff, goalEff, parts, bind: P.bind, gross: netOf(sd.income, sd.c.DELIVER, fee), appGross: sd.income, work, spent,
+    sd, netToday: netOf(sd.income, feeCount(sdData.events), fee), boss, goal, bossG, goalG, essG, weak, weakUsed, bossEff, goalEff, parts, bind: P.bind, gross: netOf(sd.income, feeCount(sdData.events), fee), appGross: sd.income, work, spent,
     rank: rankState(M, tk), hours: sd.work / H, sprint: M.sprint && M.sprint.day === tk && Date.now() < M.sprint.end ? M.sprint : null,
     ask: M.txs.filter(t => t.status === 'ask')
   };

@@ -811,8 +811,15 @@ object Money {
     /** 실수령 기준 오늘 번 돈 = 배달료 × (1 − 차감률) − 건당 77원. 보스·탑·비서는 모두 이 기준 */
     fun dayGross(ctx: Context, day: String): Long {
         val raw = dayRaw(ctx, day)
-        val n = dayCount(ctx, day)
-        return maxOf(0L, Math.round(raw * (1 - feeRate(ctx))) - 77L * n)
+        return maxOf(0L, Math.round(raw * (1 - feeRate(ctx))) - FEE_PER_CALL.toLong() * feeCount(ctx, day))
+    }
+
+    /** 77원 대상 완료: 배민 + 업데이트 전 기록(앱 미확인). 쿠팡은 0원 */
+    private fun feeCount(ctx: Context, day: String): Long {
+        val db = Db.get(ctx)
+        if (!db.appReady) return dayCount(ctx, day)
+        val from = keyToCal(day).timeInMillis
+        return scalar(db.readableDatabase, "SELECT COUNT(*) FROM events WHERE type='DELIVER' AND (app IS NULL OR app='baemin') AND ts>=? AND ts<?", from.toString(), (from + 24 * 3600_000L).toString())
     }
 
     private fun dayCount(ctx: Context, day: String): Long {
