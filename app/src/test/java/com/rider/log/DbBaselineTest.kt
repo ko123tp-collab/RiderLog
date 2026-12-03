@@ -110,7 +110,7 @@ class DbBaselineTest {
         }
     }
 
-    /** 화면과 업로드(days/*.json)에 쓰이는 이벤트 JSON 모양: 칸 이름·순서·null 표기 */
+    /** 화면과 업로드(days 폴더의 날짜별 json)에 쓰이는 이벤트 JSON 모양: 칸 이름·순서·null 표기 */
     @Test
     fun 이벤트_JSON_모양_기준선() {
         val db = Db.get(ctx)
