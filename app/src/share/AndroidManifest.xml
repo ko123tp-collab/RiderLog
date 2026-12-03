@@ -1,0 +1,7 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+          xmlns:tools="http://schemas.android.com/tools">
+  <application>
+    <!-- 지인용: 은행 알림을 읽지 않음 (알림 접근 목록에 나타나지 않게) -->
+    <service android:name="com.rider.log.BankListener" tools:node="remove" />
+  </application>
+</manifest>
