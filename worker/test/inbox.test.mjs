@@ -200,6 +200,16 @@ ok(`대기 기록 최대 ${LIMITS.pendingMax}개`, pendingCount <= LIMITS.pendin
 ok('Worker가 auth/keys.json을 쓰지 않음(내용 변화 없음)', JSON.parse(getText(SHARE, 'auth/keys.json')).riders[A].keys[dA2.kid].status === 'active');
 r = await call(new Request(HOST + '/v/garbage')); ok('엉터리 링크 → 404', r.status === 404);
 
+console.log('8. 배포 파일(dist/worker.js)');
+{ const dist = (await import('../dist/worker.js')).default;
+  const src = (await import('node:fs')).readFileSync(new URL('../dist/worker.js', import.meta.url), 'utf8');
+  ok('배포 파일은 export default 하나만', (src.match(/^export /gm) || []).length === 1);
+  r = await dist.fetch(new Request(HOST + '/'), env); ok('배포 파일도 같은 응답', r.status === 200 && (await r.text()).includes('inbox v2'));
+  r = await dist.fetch(plain('/upload', upload(X)), env); ok('배포 파일도 미승인 거절', r.status === 403);
+  const s2 = (await import('node:fs')).readFileSync(new URL('../inbox.js', import.meta.url), 'utf8');
+  ok('배포 파일이 최신 inbox.js에서 만들어짐', src.includes(s2.slice(s2.indexOf('export default'))));
+}
+
 const pass = results.filter(x => x[0]).length;
 console.log(`\n결과: ${pass}/${results.length} 통과`);
 process.exit(pass === results.length ? 0 : 1);
