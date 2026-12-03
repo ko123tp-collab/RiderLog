@@ -57,7 +57,7 @@ jobs:
           (cd ../base && gradle assemblePersonalDebug --no-daemon)
           bash tools/ci/p-fingerprint.sh ../base/app/build/outputs/apk/personal/debug/app-personal-debug.apk out/base
 
-      - name: P 기준선 비교
+      - name: P 지문 비교 (참고)
         run: bash tools/ci/p-compare.sh out/pr out/base
 
       - name: 결과 보관
