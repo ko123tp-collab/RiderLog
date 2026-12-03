@@ -190,6 +190,7 @@ object Money {
      */
     @Synchronized
     fun consumeDaily(ctx: Context) {
+        if (BuildConfig.SHARE) return // 지인용: 금고·생활비 소진 없음
         val p = prefs(ctx)
         val today = dayKey(System.currentTimeMillis())
         val from = p.getString("consumed", null)
@@ -978,11 +979,14 @@ object Money {
         val msgs = ArrayList<String>()
         fun once(k: String, m: () -> String) { if (k !in said) { said.add(k); msgs.add(m()) } }
         // 1·2페이즈 안내는 '탑 층'(Adventure)이 대신함
-        if (gross >= boss) { said.add("p1"); said.add("p2"); once("kill") { if (weak) "약한 날 필수선 달성! 연속 기록을 지켰어요." else Secretary.lineOr(ctx, "kill", Secretary.vars(ctx), "오늘의 보스를 잡았어요! 지금부터 버는 돈은 저축이에요.") } }
+        if (gross >= boss) { said.add("p1"); said.add("p2"); once("kill") { if (weak) "약한 날 필수선 달성! 연속 기록을 지켰어요." else if (BuildConfig.SHARE) Secretary.lineOr(ctx, "kill_s", Secretary.vars(ctx), "오늘의 보스를 잡았어요! 지금부터는 보너스 타임이에요.") else Secretary.lineOr(ctx, "kill", Secretary.vars(ctx), "오늘의 보스를 잡았어요! 지금부터 버는 돈은 저축이에요.") } }
         if (goal > boss && gross >= goal) once("goal") { Secretary.lineOr(ctx, "goal", Secretary.vars(ctx), "저축 퀘스트까지 완료! 버닝 타임 시작이에요.") }
         if (gross >= goal) {
             val k = ((gross - goal) / 20000L).toInt()
-            if (k >= 1) once("burn$k") { Secretary.lineOr(ctx, "burn", Secretary.vars(ctx) + mapOf("extra" to "${k * 2}만 원"), "보스 넘기고 ${k * 2}만 원 더! 다 저축 몫이에요.") }
+            if (k >= 1) once("burn$k") {
+                if (BuildConfig.SHARE) Secretary.lineOr(ctx, "burn_s", Secretary.vars(ctx) + mapOf("extra" to "${k * 2}만 원"), "보스 넘기고 ${k * 2}만 원 더!")
+                else Secretary.lineOr(ctx, "burn", Secretary.vars(ctx) + mapOf("extra" to "${k * 2}만 원"), "보스 넘기고 ${k * 2}만 원 더! 다 저축 몫이에요.")
+            }
         }
         // 스프린트 성공
         try {

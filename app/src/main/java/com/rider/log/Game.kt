@@ -366,6 +366,7 @@ object Game {
 
     /** 같은 이유로는 한 번만. 5장 꽉 차 있으면 안 줌 (그 주 안에 자리 나면 다시 시도) */
     private fun grant(d: SQLiteDatabase, ts: Long, source: String, msgs: MutableList<String>): Boolean {
+        if (BuildConfig.SHARE) return false // 지인용: 배달권 지급 안 함
         if (scalarLong(d, "SELECT COUNT(*) FROM tickets WHERE source=?", source) > 0L) return false
         val held = scalarLong(d, "SELECT COUNT(*) FROM tickets WHERE used_ts IS NULL")
         if (held >= TICKET_MAX) return false

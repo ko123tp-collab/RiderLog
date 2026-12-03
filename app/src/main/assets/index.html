@@ -461,7 +461,7 @@ function levelUpCheck(g) {
     setTimeout(() => {
       const m = document.createElement('div'); m.className = 'modal';
       m.innerHTML = '<div class="box"><div style="font-weight:800;letter-spacing:3px;opacity:.8">LEVEL UP</div><div class="big-lv">Lv ' + g.level + '</div><div style="font-size:18px;font-weight:800;margin-top:6px">' + esc(g.title) + '</div>' +
-        (g.level % 10 === 0 ? '<div style="margin-top:14px;color:#FFC27A;font-weight:800">🍔 배달권 획득!</div>' : '') + '<div style="margin-top:18px;opacity:.6;font-size:13px">눌러서 닫기</div></div>';
+        (g.level % 10 === 0 && !appInfo().share ? '<div style="margin-top:14px;color:#FFC27A;font-weight:800">🍔 배달권 획득!</div>' : '') + '<div style="margin-top:18px;opacity:.6;font-size:13px">눌러서 닫기</div></div>';
       m.onclick = () => m.remove(); document.body.appendChild(m);
     }, 300);
   }
@@ -480,6 +480,7 @@ function deliveryInfo(g) {
   return { week, ask, sum: week.reduce((a, t) => a + t.amount, 0), withTicket: week.filter(t => linked.has(t.id)).length };
 }
 function deliveryCard(g) {
+  if (appInfo().share) return '';
   const info = deliveryInfo(g); if (!info || !info.ask.length) return '';
   const t = info.ask[0], free = g.tickets.filter(x => !x.used);
   const over = Math.max(0, t.amount - (g.ticketLimit || 30000));
@@ -503,7 +504,7 @@ function renderAdv() {
     const cu = t.count ? '건' : '원';
     h += '<div style="font-size:12px;opacity:.75">🗼 오늘의 탑 · ' + (t.count ? '한 층 5건 (건수 목표)' : '한 층 1만 원 (실수령 기준)') + '</div>' +
       '<div style="font-size:34px;font-weight:900;letter-spacing:-1px">' + (top ? '👑 꼭대기' : t.cur + ' <small style="font-size:18px;opacity:.7">/ ' + t.floors + '층</small>') + (t.sky ? ' <small style="font-size:16px">☁️ 하늘 ' + t.sky + '층</small>' : '') + '</div>' +
-      '<div style="font-size:13px;opacity:.85;margin-top:2px">' + (top ? (t.count ? '오늘 목표 건수 달성! 지금부터는 하늘층이에요' : '오늘 보스 처치! 지금부터는 하늘층(저축·보너스)이에요') : '다음 층까지 <b>' + num(t.toNext) + cu + '</b> · 꼭대기까지 ' + num(t.boss - t.gross) + cu) + '</div>';
+      '<div style="font-size:13px;opacity:.85;margin-top:2px">' + (top ? (t.count ? '오늘 목표 건수 달성! 지금부터는 하늘층이에요' : (appInfo().share ? '오늘 보스 처치! 지금부터는 하늘층(보너스)이에요' : '오늘 보스 처치! 지금부터는 하늘층(저축·보너스)이에요')) : '다음 층까지 <b>' + num(t.toNext) + cu + '</b> · 꼭대기까지 ' + num(t.boss - t.gross) + cu) + '</div>';
     h += '<div class="tower">';
     // 아래층부터 위로 (각 줄은 왼쪽→오른쪽으로 올라감)
     for (let r = Math.ceil(t.floors / 5) - 1; r >= 0; r--) for (let c = 0; c < 5; c++) {
@@ -562,7 +563,7 @@ function renderAdv() {
     stat('계약 승리', (L.contractWins || 0) + '번', '집 앞 역전') + stat('최고 콤보', (L.bestCombo || 0) + '콤보', '') + stat('S 성적', (L.gradeS || 0) + '번', L.bestHour ? '최고 한 시간 ' + num(L.bestHour) + '원' : '') +
     stat('하루 최다', (L.bestCount || 0) + '건', '') + '</div></div>';
   // 보상
-  h += '<div class="card" onclick="setTab(\'vault\')" style="cursor:pointer"><div class="row between"><b>🍔 배달권</b>' + CHEV + '</div><div class="muted" style="font-size:12px;margin-top:4px">한 장에 3만 원까지 마음 편히 시켜 먹는 권리예요.</div></div>';
+  if (!appInfo().share) h += '<div class="card" onclick="setTab(\'vault\')" style="cursor:pointer"><div class="row between"><b>🍔 배달권</b>' + CHEV + '</div><div class="muted" style="font-size:12px;margin-top:4px">한 장에 3만 원까지 마음 편히 시켜 먹는 권리예요.</div></div>';
   return h;
 }
 /* ================= 화면: 홈 ================= */
@@ -725,10 +726,11 @@ function basicCard() {
   let h = '<div class="sec">기본 설정</div><div class="card list" style="padding-top:4px;padding-bottom:4px">';
   h += item('🏠 집 위치', home.lat ? '설정됨 · ' + home.lat.toFixed(4) + ', ' + home.lng.toFixed(4) + ' (집 근처 20분 계약 등에 써요)' : '아직 안 정했어요. 정하면 집 근처 기능이 켜져요.',
     '<div class="row" style="gap:6px"><button class="btn" onclick="homeHere()">지금 위치</button><button class="btn" onclick="homePick()">지도</button></div>');
-  h += item('🏦 주거래 통장 이름', '정산이 들어오는 통장 (화면에 보이는 이름): ' + esc(S.bankName || '통장'), '<button class="btn" onclick="const v=prompt(\'통장 이름 (예: 국민은행, 토스뱅크)\',\'' + esc(S.bankName || '') + '\');if(v)setMoney({bankName:v.slice(0,12)})">바꾸기</button>');
+  if (!info.share) h += item('🏦 주거래 통장 이름', '정산이 들어오는 통장 (화면에 보이는 이름): ' + esc(S.bankName || '통장'), '<button class="btn" onclick="const v=prompt(\'통장 이름 (예: 국민은행, 토스뱅크)\',\'' + esc(S.bankName || '') + '\');if(v)setMoney({bankName:v.slice(0,12)})">바꾸기</button>');
   h += item('🎙️ 음성 비서', '운행 중 목표·콜사·퇴근을 말로 알려 줘요.', '<label class="sw"><input type="checkbox" ' + (sp ? 'checked' : '') + ' onchange="A.setSpeakOn&&A.setSpeakOn(this.checked);render()"><span></span></label>');
   h += soundItems();
   h += '</div>';
+  if (info.share) return h; // 지인용: 집 위치·소리만 (금고·통장·저축 방식 없음)
   // 금고
   const apps = Object.assign({ fixed: '금고1', living: '금고2', off: '금고3', cash: '금고4' }, S.potApps || {});
   const roles = [['fixed', '💳', '고정비', '월세·보험처럼 정해진 돈을 모아 둬요 (끌 수 없어요)', false], ['living', '🛒', '생활비', '장보기·생필품 돈', true], ['off', '🥕', '휴무 용돈', '쉬는 날 마음 편히 쓸 돈', true], ['cash', '💵', '저축', '흑자를 모으는 곳 (끌 수 없어요)', false]];
@@ -963,10 +965,45 @@ function shareOff() {
   A.setShare(false, S.name || '', false); render();
 }
 /** 배포용 처음 실행: 홈 맨 위 안내 */
+/** 배포용 처음 실행: 권한 안내 (필수: 정확한 위치, 알림(Android 13 이상), 배달 화면 자동 인식) */
+function permState() { try { return A.permState ? JSON.parse(A.permState()) : null; } catch (e) { return null; } }
+const PERM_NEED = [['location', '📍 정확한 위치', '운행 기록·주행 거리·가게 위치가 안 남아요', 'A.askPerms()'],
+  ['notif', '🔔 알림', '운행 중 상태 알림과 보스·리포트 알림이 안 와요', 'A.askPerms()'],
+  ['a11y', '🤖 배달 화면 자동 인식', '콜·픽업·완료가 자동으로 기록되지 않아요', 'A.openAccessibilitySettings()']];
+function permMissing(p) { return PERM_NEED.filter(x => !(x[0] === 'notif' && !p.notifNeeded) && !p[x[0]]); }
 function setupCard() {
   if (!A.moneyState || !appInfo().share) return '';
-  const S = mSettings(); if (S.setupDone) return '';
-  return '<div class="card update"><b>👋 반가워요, 마스터!</b><div class="muted" style="font-size:12px;margin:6px 0 10px;line-height:1.6">처음 한 번만 기본 설정을 해 주세요. 집 위치, 정산 들어오는 통장 이름, 금고 이름(돈을 나눠 둘 곳), 저축 방식을 정하면 돼요. 쉬는 요일은 돈 → 달력에서 정할 수 있어요.</div><button class="btn pri" style="width:100%" onclick="setTab(\'settings\')">기본 설정 하러 가기</button></div>';
+  const S = mSettings(), p = permState();
+  if (S.setupDone) {
+    // 이미 끝낸 사람: 필수 권한이 꺼지면 작은 경고만
+    const miss = p ? permMissing(p) : [];
+    return miss.length ? '<div class="card" onclick="setTab(\'settings\')" style="cursor:pointer"><b class="warn">' + miss.map(x => x[1].replace(/^\S+ /, '')).join(', ') + ' 권한이 꺼져 있어요</b></div>' : '';
+  }
+  let h = '<div class="card update"><b>👋 반가워요, 마스터!</b><div class="muted" style="font-size:12px;margin:6px 0 10px;line-height:1.6">아래 권한을 허용하면 배달 기록이 자동으로 쌓여요. 쉬는 요일은 목표 → 달력에서 정할 수 있어요.</div>';
+  if (p) {
+    for (const x of PERM_NEED) {
+      if (x[0] === 'notif' && !p.notifNeeded) continue;
+      h += item(x[1] + ' <small class="muted">필수</small>', p[x[0]] ? '<span style="color:var(--ok)">허용됨</span>' : x[2], p[x[0]] ? '' : '<button class="btn pri" onclick="' + x[3] + '">허용하러 가기</button>');
+      if (x[0] === 'a11y' && !p.a11y && p.restrictedLikely) h += '<div class="muted" style="font-size:12px;margin:-2px 0 8px">회색으로 막혀 있으면: 앱 정보 → 오른쪽 위 ⋮ → 제한된 설정 허용 <button class="btn" style="padding:4px 8px" onclick="A.openAppInfo()">앱 정보</button></div>';
+    }
+    h += item('🪟 다른 앱 위에 표시 <small class="muted">선택</small>', p.overlay ? '허용됨' : '오버레이 버튼을 쓸 때만 필요해요', p.overlay ? '' : '<button class="btn" onclick="A.openOverlaySettings&&A.openOverlaySettings()">열기</button>');
+    h += item('🔋 배터리 최적화 제외 <small class="muted">선택</small>', p.battery ? '허용됨' : '운행 중 기록이 끊기지 않게 해 줘요', p.battery ? '' : '<button class="btn" onclick="A.openBatterySettings()">열기</button>');
+  }
+  h += '<div class="row" style="margin-top:10px"><button class="btn" style="flex:1" onclick="setTab(\'settings\')">집 위치·소리 설정</button><button class="btn pri" style="flex:1" onclick="setupLater()">나중에 하기</button></div></div>';
+  return h;
+}
+/* 지인용 가계부 기록 정리 안내 (지금은 앱에서 꺼 둠: ShareCleanup.ENABLED) */
+function cleanupCard() {
+  if (!appInfo().share || !A.shareCleanupState) return '';
+  let s; try { s = JSON.parse(A.shareCleanupState()); } catch (e) { return ''; }
+  if (!s.enabled || s.done || !s.ready) return '';
+  return '<div class="card update"><b>가계부 기능이 정리됐어요</b><div class="muted" style="font-size:12px;margin:6px 0 10px;line-height:1.6">이번 버전부터 Rider Log는 배달 기록과 목표 달성에 집중해요. 그래서 은행 알림으로 기록하던 가계부 기능(거래 내역, 금고, 저축, 위시리스트, 장비비, 보상 금고, 배달권)을 없애고, 기기에 남아 있던 관련 기록도 지울게요.<br><b>고정비, 납부 기록, 휴무 요일과 날짜별 휴무는 그대로 남아요.</b> 목표 계산에 계속 쓰여요.<br>서버에 있는 배달 기록에는 영향이 없어요. 은행 알림 접근 권한도 더 이상 필요 없어요.</div>' +
+    '<button class="btn pri" style="width:100%" onclick="const r=A.shareCleanupRun();if(r!==\'ok\'&&r!==\'done\')alert(\'정리하지 못했어요. 다음에 다시 안내할게요.\');render()">확인</button></div>';
+}
+function setupLater() {
+  const p = permState(), miss = p ? permMissing(p) : [];
+  if (miss.length) { alert('다음 권한이 없으면 앱이 정상적으로 동작하지 않아요:\n\n' + miss.map(x => '· ' + x[1].replace(/^\S+ /, '') + ': ' + x[2]).join('\n')); return; }
+  setMoney({ setupDone: true });
 }
 /* 기록 저장소(rider.db) 버전·업데이트 전 백업 (진단용) */
 function dbInfo() { try { return JSON.parse(A.dbInfo ? A.dbInfo() : '{}'); } catch (e) { return {}; } }
@@ -1492,7 +1529,7 @@ function gameCard() {
     h += '<div class="statrow" onclick="st.dexView=\'achieve\';setTab(\'dex\')">' + STATS.map(s => '<div><span>' + s[1] + '</span><b>' + (g.stats[s[0]] ? g.stats[s[0]].level : 0) + '</b><small>' + s[2] + '</small></div>').join('') + '</div>';
   }
   h += '<div class="chips"><button class="chip" onclick="setTab(\'adv\')"><div class="k">🗼 모험 기록</div><div class="v">' + esc(advChipText()) + '</div></button>' +
-    '<button class="chip" onclick="setTab(\'vault\')"><div class="k">🍔 배달권</div><div class="v">' + unused + ' / ' + (g.ticketMax || 5) + '장</div></button></div></div>';
+    (appInfo().share ? '' : '<button class="chip" onclick="setTab(\'vault\')"><div class="k">🍔 배달권</div><div class="v">' + unused + ' / ' + (g.ticketMax || 5) + '장</div></button>') + '</div></div>';
   h = deliveryCard(g) + h;
   h += '<div class="card"><div class="row between" style="margin-bottom:2px"><h2 style="margin:0">오늘의 퀘스트</h2><span class="muted" style="font-size:12px">완료 시 +3,000 XP</span></div>';
   for (const q of g.quests) {
@@ -1522,7 +1559,7 @@ function renderHome() {
   const data = load(f, f + DAY);
   const s = stats(data, f, f + DAY);
   let h = dbBlockedCard();
-  h = setupCard() + reportTopCard() + h;
+  h = cleanupCard() + setupCard() + reportTopCard() + h;
   const u = st.update;
   if (u && u.available) {
     h += '<div class="card update"><div class="row between"><div><b>새 버전이 있어요</b><div class="muted">v' + u.current + ' → v' + u.latest + (running ? ' · 일시 정지 후 업데이트하세요' : '') + '</div></div>' +
@@ -2268,7 +2305,8 @@ function moneyCtx(again) {
   const G = goalCfg(M);
   const manual = G.type === 'money' && G.money.mode === 'manual';
   // 직접 정한 목표(실수령 기준)는 화면 목표에만 쓰고, 나눠 담기·저축 계획(mPlan)은 그대로
-  const boss = !work ? 0 : manual ? Math.ceil((+G.money.amount || 0) / 1000) * 1000 : bossOf(M, P);
+  const SP = appInfo().share ? sharePlan(M, today) : null;
+  const boss = !work ? 0 : manual ? Math.ceil((+G.money.amount || 0) / 1000) * 1000 : SP ? SP.boss : bossOf(M, P);
   const goal = work ? boss + P.quest.target : 0;
 
   // 보스·목표·게이지는 모두 실수령 기준 (3.3%·고용보험·건당 77원 뺀 돈)
@@ -2276,6 +2314,7 @@ function moneyCtx(again) {
   // 보스 구성 (대략): 금고별 필요 속도 비율로 나눔
   const parts = [];
   if (work && manual) parts.push(['직접 정한 목표', boss]);
+  else if (work && SP) SP.parts.forEach(x => parts.push(x));
   else if (work) {
     const R = P.rate, sumR = R.fixed + R.living + R.off + R.cash, k = 1;
     const add = (label, net) => { if (net > 0) parts.push([label, Math.round(net * k / 1000) * 1000]); };
@@ -2301,7 +2340,7 @@ function moneyCtx(again) {
     // 휴무일엔 다음 근무일 근무비를 남겨 두고 남는 돈만 '오늘 써도 되는 돈'
     free: bank == null ? null : (bank - pendingSum - passHeld < 0 ? bank - pendingSum - passHeld : Math.max(0, bank - pendingSum - passHeld - workHold)),
     sd, netToday: netOf(sd.income, feeCount(sdData.events), fee), boss, goal, bossG, goalG, essG, weak, weakUsed, bossEff, goalEff, parts, bind: P.bind, gross: netOf(sd.income, feeCount(sdData.events), fee), appGross: sd.income, work, spent,
-    G, n: sd.c.DELIVER, countT: G.type === 'count' && work ? G.count.daily : 0,
+    G, SP, n: sd.c.DELIVER, countT: G.type === 'count' && work ? G.count.daily : 0,
     rank: rankState(M, tk), hours: sd.work / H, sprint: M.sprint && M.sprint.day === tk && Date.now() < M.sprint.end ? M.sprint : null,
     ask: M.txs.filter(t => t.status === 'ask')
   };
@@ -2458,11 +2497,13 @@ function mWhen(ts) { const d = new Date(ts); return (d.getMonth() + 1) + '/' + d
 
 function renderMoney() {
   if (!A.moneyState) return '<div class="card empty">앱을 업데이트하면 가계부를 쓸 수 있어요</div>';
-  const v = st.moneyView || 'today';
-  let h = '<div class="seg">' + [['today', '오늘'], ['cal', '달력'], ['bills', '고정비'], ['hist', '내역'], ['goal', '목표']].map(m => '<button class="' + (v === m[0] ? 'on' : '') + '" onclick="st.moneyView=\'' + m[0] + '\';render()">' + m[1] + '</button>').join('') + '</div>';
+  const SH = appInfo().share;
+  const tabs = SH ? [['goal', '목표'], ['cal', '달력'], ['bills', '고정비']] : [['today', '오늘'], ['cal', '달력'], ['bills', '고정비'], ['hist', '내역'], ['goal', '목표']];
+  const v = tabs.some(t => t[0] === st.moneyView) ? st.moneyView : tabs[0][0];
+  let h = '<div class="seg">' + tabs.map(m => '<button class="' + (v === m[0] ? 'on' : '') + '" onclick="st.moneyView=\'' + m[0] + '\';render()">' + m[1] + '</button>').join('') + '</div>';
   const C = moneyCtx();
   st.mc = C;
-  if (A.moneyListener && !A.moneyListener()) {
+  if (!SH && A.moneyListener && !A.moneyListener()) {
     h += '<div class="card update"><b>은행 알림 읽기를 켜 주세요</b><div class="muted" style="margin:4px 0 10px">' + mgName() + ' 입출금 알림만 읽어서 자동으로 기록해요. 목록에서 <b>Rider Log · 은행 알림</b>을 켜면 돼요. 회색으로 막혀 있으면 앱 정보 → 오른쪽 위 ⋮ → <b>제한된 설정 허용</b> 후 다시 켜 주세요.</div>' +
       '<div class="row"><button class="btn pri" onclick="A.moneyOpenListener()">켜러 가기</button><button class="btn" onclick="A.openAppInfo()">앱 정보</button></div></div>';
   }
@@ -2474,6 +2515,47 @@ function renderMoney() {
   return h;
 }
 
+/* ===== 지인용 보스 (A 방식): 고정비 회차를 창 안의 근무일 수로 똑같이 나눔 ===== */
+function shareDays(M, a, b) { let n = 0; for (let d = parseKey(a); key(d) <= b; d = addDays(d, 1)) if (!mIsOff(M, key(d))) n++; return n; }
+function sharePlan(M, today) {
+  const tk = key(today), meta = (M.settings && M.settings.billMeta) || {};
+  const occ = billOcc(M, addDays(today, -120), addDays(today, 120));
+  const paid = new Set((M.paid || []).map(p => p.bill + '|' + p.due));
+  const byBill = {};
+  for (const o of occ) (byBill[o.b.id] = byBill[o.b.id] || []).push(o);
+  const parts = [], zero = [], overdue = [], unknown = [];
+  let sum = 0, calcSave = null;
+  for (const id in byBill) {
+    const list = byBill[id].sort((a, b) => a.date < b.date ? -1 : 1), b = list[0].b, m = meta[id] || {};
+    for (let i = 0; i < list.length; i++) {
+      const o = list[i], isPaid = paid.has(b.id + '|' + o.due);
+      let start;
+      if (b.cycle === 'once') {
+        if (m.created) start = m.created;
+        else {
+          // 등록일 미확인: 계산 시작일(이 버전 첫 실행 근무일)부터. 등록일과는 따로 기록
+          if (o.date < tk) { if (!isPaid) overdue.push(o); continue; }
+          const cf = m.calcFrom || (calcSave = calcSave || {}, calcSave[id] = { calcFrom: tk, createdUnknown: true }, tk);
+          start = cf; unknown.push({ b, calcFrom: cf });
+        }
+      } else {
+        const prev = list[i - 1];
+        if (!prev) continue; // 직전 회차가 범위 밖 (120일 전) → 오늘과 무관
+        start = key(addDays(parseKey(prev.date), 1));
+        if (m.created && m.created > prev.date) start = m.created; // 새로 만든 고정비의 첫 회차
+      }
+      if (o.date < tk) { if (!isPaid && o.date >= key(addDays(today, -40)) && !(list[i + 1] && list[i + 1].date < tk)) overdue.push(o); continue; } // 가장 최근 지난 회차만
+      if (tk < start || tk > o.date || isPaid) continue;
+      const n = shareDays(M, start, o.date);
+      if (!n) { zero.push(o); continue; }
+      sum += o.amount / n;
+      parts.push([o.b.name, Math.round(o.amount / n)]);
+    }
+  }
+  if (calcSave && A.moneySettings) A.moneySettings(JSON.stringify({ billMeta: Object.assign({}, meta, calcSave) }));
+  const off = mIsOff(M, tk);
+  return { boss: off ? 0 : Math.ceil(sum / 1000) * 1000, parts: off ? [] : parts, zero, overdue, unknown };
+}
 /* ===== 목표 (금액 자동 / 금액 직접 / 건수) + 주간 프로모션 ===== */
 function goalCfg(M) {
   const g = (M.settings && M.settings.goal) || {};
@@ -2519,6 +2601,12 @@ function moneyGoal(C) {
   else if (cur === 'count') h += C.countT ? '<div class="mbar"><i class="' + (C.n >= C.countT ? 'goal' : '') + '" style="width:' + Math.min(100, C.n / C.countT * 100).toFixed(1) + '%"></i></div><div class="muted" style="font-size:12px;margin-top:6px">' + C.n + '건 / ' + C.countT + '건' + (C.n >= C.countT ? ' · 처치!' : ' · 보스까지 ' + (C.countT - C.n) + '건' + countEta(C)) + '</div>' : '<div class="muted">목표 건수를 정해 주세요.</div>';
   else h += '<div class="mbar"><i class="' + (C.gross >= C.bossG ? 'goal' : '') + '" style="width:' + Math.min(100, C.gross / Math.max(1, C.bossG) * 100).toFixed(1) + '%"></i></div><div class="muted" style="font-size:12px;margin-top:6px">' + num(Math.round(C.gross)) + '원 / ' + num(C.bossG) + '원 (실수령)</div>';
   h += '</div>';
+  if (C.SP) {
+    for (const o of C.SP.overdue) h += '<div class="card update"><b>' + esc(o.b.name) + ' 마감이 지났어요. 냈나요?</b><div class="row" style="margin-top:8px"><button class="btn pri" onclick="A.moneyBillPaid(\'' + o.b.id + '\',\'' + o.due + '\',false);render()">냈어요</button></div></div>';
+    for (const o of C.SP.zero) h += '<div class="card"><span class="warn">근무일이 없어 목표에 넣지 못했어요: ' + esc(o.b.name) + '</span></div>';
+    const nx = billOcc(C.M, C.today, addDays(C.today, 60)).filter(o => !(C.M.paid || []).some(p => p.bill === o.b.id && p.due === o.due)).sort((a, b) => a.date < b.date ? -1 : 1)[0];
+    h += '<div class="card"><h2>다음 고정비</h2>' + (nx ? '<b>' + esc(nx.b.name) + '</b> · ' + dShort(parseKey(nx.date)) + ' · ' + won(nx.amount) : '<div class="muted">등록된 고정비가 없어요</div>') + '</div>';
+  }
   return h + promoCard(C);
 }
 /* 주간 프로모션: 주 = 수요일 06:00 ~ 다음 수요일 06:00 직전 */
@@ -2960,7 +3048,8 @@ function moneyBills(C) {
     h += '<div class="mrow"><div style="flex:1;min-width:0;' + (b.paused ? 'opacity:.45' : '') + '"><div class="t">' + esc(b.name) + (b.paused ? ' <span class="badge b-na" style="font-size:10px">멈춤</span>' : '') + '</div><div class="s">' + cycleText(b) + (b.cycle === 'week' ? ' · 월 약 ' + num(monthly(b)) + '원' : '') + (b.variable ? ' · 매달 금액 다름' : '') + '</div></div><div class="mamt" style="' + (b.paused ? 'opacity:.45' : '') + '">' + num(b.amount) + '원</div>' +
       '<label class="sw" title="켜기/멈춤"><input type="checkbox" ' + (b.paused ? '' : 'checked') + ' onchange="A.moneyBillPause(\'' + b.id + '\',!this.checked);render()"><span></span></label>' +
       '<button class="btn" style="padding:8px 10px" onclick="st.billEdit=' + b.id + ';render();setTimeout(()=>document.getElementById(\'bf\').scrollIntoView({behavior:\'smooth\'}),50)">수정</button>' +
-      (b.paused ? '' : '<button class="btn pri" style="padding:8px 10px" onclick="payNext(' + b.id + ')">납부</button>') + '</div>';
+      (b.paused ? '' : appInfo().share ? shareBillBtns(C, b) : '<button class="btn pri" style="padding:8px 10px" onclick="payNext(' + b.id + ')">납부</button>') + '</div>' +
+      (appInfo().share ? shareBillNote(C, b) : '');
   }
   h += '<div class="muted" style="font-size:12px;margin-top:6px">스위치를 끄면 계산에서 빠져요 (다시 시작할 때 켜면 돼요).</div></div>';
 
@@ -2977,6 +3066,7 @@ function moneyBills(C) {
   h += '<div class="row" style="margin-top:6px"><button class="btn pri" style="flex:1" onclick="billSave()">' + (b ? '저장' : '추가') + '</button>' + (b ? '<button class="btn" onclick="billDel(' + b.id + ')" style="color:var(--bad)">삭제</button><button class="btn" onclick="st.billEdit=null;st.billForm=null;render()">취소</button>' : '') + '</div>' +
     '<div class="muted" style="font-size:12px;margin-top:8px">여기서 고치면 <b>앞으로 계속</b> 바뀌어요. 이번 한 번만 다르면 오늘 탭의 다가오는 고정비에서 그 항목을 눌러 주세요.<br>\'한 번\'은 일주일 뒤 몇만 원처럼 잊기 쉬운 돈이에요. 넣어 두면 D-day까지 근무일로 나눠서 목표에 들어가요.</div></div>';
 
+  if (appInfo().share) return h;
   const s = M.settings;
   h += '<div class="sec">기준 금액</div><div class="card list" style="padding-top:4px;padding-bottom:4px">';
   const row = (k, t, d) => item(t, d, '<button class="btn" onclick="setNum(\'' + k + '\',\'' + t + '\')">' + num(s[k]) + '원</button>');
@@ -2987,6 +3077,25 @@ function moneyBills(C) {
   h += '</div>';
   return h;
 }
+/* 지인용 고정비: '냈어요' 체크만 (금고 없음) */
+function shareBillBtns(C, b) {
+  const o = C.P.occ.find(x => x.kind === 'bill' && x.id === b.id && !x.paid);
+  const last = (C.M.paid || []).filter(p => p.bill === b.id).sort((x, y) => y.ts - x.ts)[0];
+  return (o ? '<button class="btn pri" style="padding:8px 10px" onclick="if(confirm(\'' + esc(b.name) + ' ' + o.due + ' 회차를 냈나요?\')){A.moneyBillPaid(\'' + b.id + '\',\'' + o.due + '\',false);render()}">냈어요</button>' : '') +
+    (last ? '<button class="btn" style="padding:8px 10px" onclick="if(confirm(\'' + last.due + ' 회차 냈어요를 취소할까요?\')){A.moneyBillUnpaid(\'' + b.id + '\',\'' + last.due + '\');render()}">취소</button>' : '');
+}
+function shareBillNote(C, b) {
+  const meta = (C.M.settings.billMeta || {})[b.id] || {};
+  if (b.cycle !== 'once' || meta.created || !meta.calcFrom) return '';
+  return '<div class="muted" style="font-size:12px;margin:-4px 0 8px">등록일 미확인 · ' + dShort(parseKey(meta.calcFrom)) + '부터 목표에 나눠 넣는 중 <button class="btn" style="padding:4px 8px" onclick="billCreated(' + b.id + ')">시작일 직접 정하기</button></div>';
+}
+function billCreated(id) {
+  const v = prompt('이 고정비를 언제부터 모으기 시작할까요? (예: 2026-12-01)', key(workDate(Date.now())));
+  if (!v || !/^\d{4}-\d{2}-\d{2}$/.test(v.trim())) return;
+  const meta = Object.assign({}, mSettings().billMeta || {});
+  meta[id] = { created: v.trim() };
+  setMoney({ billMeta: meta });
+}
 function billSave() {
   const f = st.billForm;
   const amount = Number(String(f.amount).replace(/[^0-9]/g, ''));
@@ -2996,7 +3105,14 @@ function billSave() {
   const cur = st.billEdit ? st.mc.M.bills.find(x => x.id === st.billEdit) : null;
   o.paused = cur ? cur.paused : false;
   o.variable = o.cycle !== 'once' && !!f.variable;
-  A.moneyBillSave(JSON.stringify(o));
+  const before = new Set(st.mc.M.bills.map(x => x.id));
+  const r = A.moneyBillSave(JSON.stringify(o));
+  if (!o.id) {
+    // 새로 만든 고정비: 등록일 기록 (수정할 때는 안 바꿈)
+    let nid = +r;
+    if (!nid) try { nid = (JSON.parse(A.moneyState()).bills.find(x => !before.has(x.id)) || {}).id; } catch (e) {}
+    if (nid) { const meta = Object.assign({}, mSettings().billMeta || {}); meta[nid] = { created: key(workDate(Date.now())) }; A.moneySettings(JSON.stringify({ billMeta: meta })); }
+  }
   st.billEdit = null; st.billForm = null; render();
 }
 function billDel(id) { if (confirm('이 고정비를 지울까요?')) { A.moneyBillDelete(String(id)); st.billEdit = null; st.billForm = null; render(); } }
@@ -3214,8 +3330,9 @@ function moneyHomeCard() {
     const p = Math.min(100, g / Math.max(1, G) * 100), mark = B / Math.max(1, G) * 100;
     const ph = g >= B ? 0 : Math.min(3, Math.floor(g * 3 / Math.max(1, B)) + 1);
     h += '<div class="mbar"><i class="' + (g >= B ? 'goal' : '') + '" style="width:' + p.toFixed(1) + '%"></i><b style="left:' + mark.toFixed(1) + '%"></b></div><div class="muted" style="font-size:12px;margin-top:6px">지금 ' + num(g) + '원 · ' +
-      (g >= G && G > B ? '🔥 버닝 타임! 추가 수익 +' + num(g - G) + '원' : g >= B ? '처치! 내일 저축 예정 약 +' + num(g - B) + '원' : ph + '페이즈 · 처치까지 ' + num(B - g) + '원') + '</div>';
+      (g >= G && G > B ? '🔥 버닝 타임! 추가 수익 +' + num(g - G) + '원' : g >= B ? (appInfo().share ? '처치! 보너스 +' : '처치! 내일 저축 예정 약 +') + num(g - B) + '원' : ph + '페이즈 · 처치까지 ' + num(B - g) + '원') + '</div>';
   }
+  if (appInfo().share) return h + '<div class="muted" style="font-size:12px;margin-top:8px">다음 고정비: ' + (next ? esc(next.name) + ' ' + ddText(next) + ' · ' + won(next.amount) : '없음') + '</div></div>';
   h += '<div class="grid two" style="margin-top:10px">' + stat('써도 되는 돈', C.free == null ? '-' : won(C.free)) +
     stat(next ? esc(next.name) + ' ' + ddText(next) : '다음 고정비', next ? won(next.amount) : '-', next ? (next.short ? num(next.short) + '원 모자람' : '다 모임') : '') + '</div>';
   const svp = C.pending.filter(m => m.save);
@@ -3235,6 +3352,8 @@ function render() {
   pill.innerHTML = '<span class="dot"></span>' + (running ? '운행 중' : '대기');
   document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === st.tab));
   document.getElementById('setbtn').classList.toggle('on', st.tab === 'settings' || st.tab === 'cams');
+  if (st.tab === 'vault' && appInfo().share) st.tab = 'home';
+  { const mb = document.querySelector('nav button[data-tab="money"]'); if (mb && mb.lastChild) mb.lastChild.textContent = appInfo().share ? '목표' : '돈'; }
   const fn = { home: renderHome, money: renderMoney, rec: renderRec, map: renderMap, dex: renderDexTab, settings: renderSettings, cams: renderCams, vault: renderVault, adv: renderAdv, rpg: renderAdv }[st.tab] || renderHome;
   try {
     document.getElementById('view').innerHTML = fn() + (st.gate ? gateSheet() : '') + (st.repList ? reportListSheet() : '') + (st.repOpen ? reportView() : '') + (st.notesAll ? notesSheet() : '') + (!st.repOpen && st.notesPop ? notesPopup() : '');
@@ -3387,7 +3506,7 @@ function makeMock() {
     getAtlas: () => window._atlasStr || '{"dongs":[],"grid":[],"rows":0,"cols":0}', getMap: () => mockAtlas().map, getRegions: () => mockAtlas().regions, getStoreDex: () => mockAtlas().stores, getRecords: () => mockAtlas().records, getProfile: () => mockAtlas().profile, mergeStores: () => {}, vaultSpend: (a, n) => { window._vlog = window._vlog || []; window._vlog.unshift({ ts: Date.now(), amount: -Number(a), note: n }); },
     rpgLoad: () => localStorage.getItem('mockRpg') || '', rpgSave: j => localStorage.setItem('mockRpg', j), rpgAssets: () => JSON.stringify({ ok: true, sync: true }), rpgDownload: () => {},
     rpgInputs: since => { const t = Date.now(); const ds = events.filter(e => e.type === 'DELIVER' && e.amount); const xp = ds.reduce((a, e) => a + e.amount, 0); return JSON.stringify({ shifts: shifts.filter(x => !x.end || x.end > +since).map(x => [x.start, x.end]), xpBefore: ds.filter(e => e.ts < +since).reduce((a, e) => a + e.amount, 0), xpEvents: ds.filter(e => e.ts >= +since).map(e => [e.ts, e.amount]), bp: Math.floor(xp / 100), xp: xp, running: !shifts[shifts.length - 1].end, now: t }); },
-    version: () => '3', getGame: () => JSON.stringify({ xp: 512340, level: 10, cur: 44340, need: 92000, title: '골목대장', quests: [{ title: '처음 가 보는 가게 3곳 방문', progress: 1, target: 3, done: false, kind: 'NEW_STORES' }, { title: '저녁 피크(18~21시)에 6건 완료', progress: 6, target: 6, done: true, kind: 'PEAK' }, { title: '오늘의 탐방: 방배동 들르기', progress: 0, target: 1, done: false, kind: 'AREA' }], vault: { total: 15000, paid: 6000, pending: 9000 }, questsDone: 5, monthDone: 5, tickets: [{ id: 1, ts: Date.now(), source: '레벨 10 달성', used: null }], explore: { visited: 214, total: 1428, today: 6 }, dex: 37, stats: JSON.parse(mockAtlas().profile).stats, vaultLog: (window._vlog || []).concat([{ ts: Date.now() - 864e5, amount: 3000, note: '저녁 피크(18~21시)에 6건 완료' }]) }), getCells: () => JSON.stringify({ lat0: 37.445, lng0: 126.975, dlat: 0.002695, dlng: 0.003396, rows: 34, cols: 42, cells: [[10, 12, 0], [10, 13, 1]] }), getDex: () => JSON.stringify([{ id: 1, name: '양재동김밥', visits: 12, first: Date.now() - 9e8, last: Date.now() }, { id: 2, name: '교촌치킨 역삼점', visits: 4, first: Date.now() - 5e8, last: Date.now() }, { id: 3, name: '본죽 도곡점', visits: 1, first: Date.now(), last: Date.now() }]), vaultWithdraw: () => {}, useTicket: () => {}, getSync: () => JSON.stringify({ repo: 'ko123tp-collab/riderlog-data', hasToken: true, last: Date.now(), status: '3개 파일 업로드', ok: true }), setSync: () => {}, syncNow: () => {}, getCameras: () => JSON.stringify(window._cams || (window._cams = [{ id: 1, name: '강남대로 양재역 남쪽', lat: 37.48, lng: 127.0357, speed: 50, confirmed: true, passes: 5, dir: 182, both: true }, { id: 2, name: '반포역', lat: 37.508, lng: 127.0104, speed: 50, confirmed: true, passes: 3, center: true, both: true }, { id: 3, name: '서이초등학교 서쪽', lat: 37.4915, lng: 127.0247, speed: 30, confirmed: true, passes: 2, both: false }, { id: 4, name: '써밋옆', lat: 37.5024, lng: 127.0236, speed: 30, confirmed: true }])), getCamAlert: () => true, setCamAlert: () => {}, dbInfo: () => JSON.stringify({ version: 5, blocked: window._dbBlocked || null, backups: [{ name: 'rider.db.v4.202612040610.bak', size: 3145728 }] }), getGameChime: () => window._gc !== false, setGameChime: v => { window._gc = v; }, testVoice: () => {}, testChime: () => {}, lastLocation: () => '', updateCamera: (id, j) => { const c = window._cams.find(x => x.id === +id); Object.assign(c, JSON.parse(j)); }, addCamera: () => '3', deleteCamera: () => {}, getTheme: () => (window._mt || 'system'), setTheme: m => { window._mt = m; }, systemDark: () => false, getOverlay: () => false, setOverlay: () => {}, checkUpdate: () => setTimeout(() => window.onUpdateInfo({ current: 3, latest: 4, available: true }), 50), installUpdate: () => {},
+    version: () => '3', getGame: () => JSON.stringify({ xp: 512340, level: 10, cur: 44340, need: 92000, title: '골목대장', quests: [{ title: '처음 가 보는 가게 3곳 방문', progress: 1, target: 3, done: false, kind: 'NEW_STORES' }, { title: '저녁 피크(18~21시)에 6건 완료', progress: 6, target: 6, done: true, kind: 'PEAK' }, { title: '오늘의 탐방: 방배동 들르기', progress: 0, target: 1, done: false, kind: 'AREA' }], vault: { total: 15000, paid: 6000, pending: 9000 }, questsDone: 5, monthDone: 5, tickets: [{ id: 1, ts: Date.now(), source: '레벨 10 달성', used: null }], explore: { visited: 214, total: 1428, today: 6 }, dex: 37, stats: JSON.parse(mockAtlas().profile).stats, vaultLog: (window._vlog || []).concat([{ ts: Date.now() - 864e5, amount: 3000, note: '저녁 피크(18~21시)에 6건 완료' }]) }), getCells: () => JSON.stringify({ lat0: 37.445, lng0: 126.975, dlat: 0.002695, dlng: 0.003396, rows: 34, cols: 42, cells: [[10, 12, 0], [10, 13, 1]] }), getDex: () => JSON.stringify([{ id: 1, name: '양재동김밥', visits: 12, first: Date.now() - 9e8, last: Date.now() }, { id: 2, name: '교촌치킨 역삼점', visits: 4, first: Date.now() - 5e8, last: Date.now() }, { id: 3, name: '본죽 도곡점', visits: 1, first: Date.now(), last: Date.now() }]), vaultWithdraw: () => {}, useTicket: () => {}, getSync: () => JSON.stringify({ repo: 'ko123tp-collab/riderlog-data', hasToken: true, last: Date.now(), status: '3개 파일 업로드', ok: true }), setSync: () => {}, syncNow: () => {}, getCameras: () => JSON.stringify(window._cams || (window._cams = [{ id: 1, name: '강남대로 양재역 남쪽', lat: 37.48, lng: 127.0357, speed: 50, confirmed: true, passes: 5, dir: 182, both: true }, { id: 2, name: '반포역', lat: 37.508, lng: 127.0104, speed: 50, confirmed: true, passes: 3, center: true, both: true }, { id: 3, name: '서이초등학교 서쪽', lat: 37.4915, lng: 127.0247, speed: 30, confirmed: true, passes: 2, both: false }, { id: 4, name: '써밋옆', lat: 37.5024, lng: 127.0236, speed: 30, confirmed: true }])), getCamAlert: () => true, setCamAlert: () => {}, permState: () => JSON.stringify(window._perm || { location: true, notif: true, notifNeeded: true, a11y: false, overlay: false, battery: false, sdk: 34, restrictedLikely: true }), askPerms: () => {}, openOverlaySettings: () => {}, dbInfo: () => JSON.stringify({ version: 5, blocked: window._dbBlocked || null, backups: [{ name: 'rider.db.v4.202612040610.bak', size: 3145728 }] }), getGameChime: () => window._gc !== false, setGameChime: v => { window._gc = v; }, testVoice: () => {}, testChime: () => {}, lastLocation: () => '', updateCamera: (id, j) => { const c = window._cams.find(x => x.id === +id); Object.assign(c, JSON.parse(j)); }, addCamera: () => '3', deleteCamera: () => {}, getTheme: () => (window._mt || 'system'), setTheme: m => { window._mt = m; }, systemDark: () => false, getOverlay: () => false, setOverlay: () => {}, checkUpdate: () => setTimeout(() => window.onUpdateInfo({ current: 3, latest: 4, available: true }), 50), installUpdate: () => {},
     setCaptureOn: () => {}, setCaptureApp: () => {}, openAccessibilitySettings: () => {}, openAppInfo: () => {}, exportCapture: () => {}, clearCapture: () => {}
   });
 }

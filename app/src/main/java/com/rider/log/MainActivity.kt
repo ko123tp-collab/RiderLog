@@ -40,6 +40,7 @@ class MainActivity : Activity() {
 
     companion object {
         private const val REQ_PERM = 10
+        private const val REQ_PERM_ONLY = 11
         private const val REQ_EXPORT = 20
         private const val REQ_EXPORT_CAPTURE = 30
         // 업데이트는 공개 다운로드 저장소에서 (코드 저장소는 비공개). 앱마다 자기 APK 이름만 고름
@@ -313,6 +314,7 @@ class MainActivity : Activity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == REQ_PERM) startTracking()
+        if (requestCode == REQ_PERM_ONLY && ::web.isInitialized) web.evaluateJavascript("window.render && render()", null)
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -548,10 +550,11 @@ class MainActivity : Activity() {
         fun moneyState(): String = Money.stateJson(this@MainActivity)
 
         @JavascriptInterface
-        fun moneyListener(): Boolean = BankListener.isEnabled(this@MainActivity)
+        fun moneyListener(): Boolean = BuildConfig.SHARE || BankListener.isEnabled(this@MainActivity)
 
         @JavascriptInterface
         fun moneyOpenListener() {
+            if (BuildConfig.SHARE) return
             runOnUiThread {
                 try {
                     startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
@@ -941,6 +944,48 @@ class MainActivity : Activity() {
             val set = HashSet(prefs.getStringSet("apps", emptySet()) ?: emptySet())
             if (on) set.add(pkg) else set.remove(pkg)
             prefs.edit().putStringSet("apps", set).apply()
+        }
+
+        /** 지인용 재정 기록 정리 (지인용 설치 파일에만 ShareCleanup 이 있음 → 개인용은 항상 off) */
+        private fun cleanupCall(m: String): String = try {
+            Class.forName("com.rider.log.ShareCleanup").getMethod(m, Context::class.java).invoke(null, this@MainActivity) as String
+        } catch (e: Exception) { if (m == "state") "{\"enabled\":false}" else "off" }
+
+        @JavascriptInterface
+        fun shareCleanupState(): String = cleanupCall("state")
+
+        @JavascriptInterface
+        fun shareCleanupRun(): String = cleanupCall("run")
+
+        /** 최초 실행 권한 상태 (지인용 시작 안내) */
+        @JavascriptInterface
+        fun permState(): String {
+            val sdk = Build.VERSION.SDK_INT
+            val notif = sdk < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+            val pm = getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+            val src = try {
+                if (sdk >= 30) packageManager.getInstallSourceInfo(packageName).installingPackageName else @Suppress("DEPRECATION") packageManager.getInstallerPackageName(packageName)
+            } catch (e: Exception) { null }
+            return JSONObject().put("location", hasLocation()).put("notif", notif).put("notifNeeded", sdk >= 33)
+                .put("a11y", ScreenReaderService.isEnabled(this@MainActivity)).put("overlay", Settings.canDrawOverlays(this@MainActivity))
+                .put("battery", pm.isIgnoringBatteryOptimizations(packageName)).put("sdk", sdk)
+                .put("restrictedLikely", sdk >= 33 && src != "com.android.vending").toString()
+        }
+
+        /** 위치·알림 권한 요청 */
+        @JavascriptInterface
+        fun askPerms() {
+            runOnUiThread {
+                val need = ArrayList<String>()
+                if (!hasLocation()) { need.add(Manifest.permission.ACCESS_FINE_LOCATION); need.add(Manifest.permission.ACCESS_COARSE_LOCATION) }
+                if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) need.add(Manifest.permission.POST_NOTIFICATIONS)
+                if (need.isNotEmpty()) requestPermissions(need.toTypedArray(), REQ_PERM_ONLY) else startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+            }
+        }
+
+        @JavascriptInterface
+        fun openOverlaySettings() {
+            runOnUiThread { startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) }
         }
 
         @JavascriptInterface
