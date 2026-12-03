@@ -150,8 +150,10 @@ r = await call(await signed(dA, 'POST', '/upload', upload(B)));
 ok('다른 라이더 이름으로 업로드 → 거절', r.status === 400 || r.status === 403);
 r = await call(plain('/upload', upload(A)));
 ok('키가 승인된 뒤에는 서명 없는 업로드 거절 → 401', r.status === 401);
+r = await call(await signed(dA, 'POST', '/upload', upload(A, '2026-12-09', { data: { shifts: [], events: [], km: {}, points: 'p'.repeat(3 * 1024 * 1024) } })));
+ok('3MB짜리 긴 근무 기록 → 200(예전 2MB 제한이면 거절됐을 크기)', r.status === 200);
 r = await call(await signed(dA, 'POST', '/upload', 'x'.repeat(LIMITS.uploadBytes + 1)));
-ok('2MB 초과 → 413', r.status === 413);
+ok('4MB 초과 → 413', r.status === 413);
 
 console.log('4. 앱 안 열람');
 req = await signed(dA, 'GET', '/report/list'); const listReplay = req.clone();

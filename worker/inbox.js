@@ -25,7 +25,7 @@ const KID = /^[0-9a-f]{16}$/;
 const NONCE = /^[A-Za-z0-9_-]{16,64}$/;
 
 export const LIMITS = {
-  uploadBytes: 2 * 1024 * 1024,
+  uploadBytes: 4 * 1024 * 1024, // 실제 하루 최대 약 0.4MB(2026-12 기준) → 10배 여유
   captureBytes: 4 * 1024 * 1024,
   pairBytes: 4096,
   smallBytes: 2048,
