@@ -16,7 +16,7 @@ import org.robolectric.annotation.Config
 import java.util.TimeZone
 
 /**
- * DB 기준선 (버전 4). 이후 PR 2(버전 5)에서 이 값들이 의도한 것 말고는 바뀌지 않는지 비교한다.
+ * DB 기준선. PR 2에서 버전 5(events.app 추가)로 바뀌었다. 그 밖의 칸·표는 그대로여야 한다.
  * 모든 데이터는 가짜다.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -25,7 +25,7 @@ class DbBaselineTest {
 
     private lateinit var ctx: Context
 
-    private val eventCols = listOf("id", "shift_id", "ts", "type", "lat", "lng", "store_id", "amount", "note", "source", "addr")
+    private val eventCols = listOf("id", "shift_id", "ts", "type", "lat", "lng", "store_id", "amount", "note", "source", "addr", "app")
 
     @Before
     fun setUp() {
@@ -41,9 +41,9 @@ class DbBaselineTest {
     }
 
     @Test
-    fun 새로_만든_DB는_버전4_스키마() {
+    fun 새로_만든_DB는_버전5_스키마() {
         val d = Db.get(ctx).readableDatabase
-        assertEquals(4, d.version)
+        assertEquals(5, d.version)
         assertEquals(listOf("cameras", "events", "points", "shifts", "stores"), TestDb.tables(d))
         assertEquals(eventCols, TestDb.columns(d, "events"))
         assertEquals(listOf("id", "start_ts", "end_ts"), TestDb.columns(d, "shifts"))
@@ -55,7 +55,7 @@ class DbBaselineTest {
 
     /** 버전 1 파일을 직접 만든 뒤 4로 올린다: 기존 행이 그대로 남는지 */
     @Test
-    fun 버전1에서_4로_올려도_기존_행이_남는다() {
+    fun 버전1에서_5로_올려도_기존_행이_남는다() {
         val f = ctx.getDatabasePath("rider.db")
         f.parentFile?.mkdirs()
         SQLiteDatabase.openOrCreateDatabase(f, null).use { d ->
@@ -70,14 +70,14 @@ class DbBaselineTest {
             d.version = 1
         }
         val d = Db.get(ctx).readableDatabase
-        assertEquals(4, d.version)
+        assertEquals(5, d.version)
         assertEquals(eventCols, TestDb.columns(d, "events"))
         assertEquals(30, TestDb.count(d, "cameras"))
-        d.rawQuery("SELECT shift_id, ts, type, store_id, amount, note, source, addr FROM events", null).use { c ->
+        d.rawQuery("SELECT shift_id, ts, type, store_id, amount, note, source, addr, app FROM events", null).use { c ->
             assertTrue(c.moveToFirst())
             assertEquals(1L, c.getLong(0)); assertEquals(1500L, c.getLong(1)); assertEquals("DELIVER", c.getString(2))
             assertEquals(1L, c.getLong(3)); assertEquals(3500, c.getInt(4))
-            assertTrue(c.isNull(5)); assertTrue(c.isNull(6)); assertTrue(c.isNull(7))
+            assertTrue(c.isNull(5)); assertTrue(c.isNull(6)); assertTrue(c.isNull(7)); assertTrue(c.isNull(8))
             assertFalse(c.moveToNext())
         }
         assertEquals(1, TestDb.count(d, "points"))
@@ -86,7 +86,7 @@ class DbBaselineTest {
 
     /** 버전 3(주소 칸 없음)에서 4로 */
     @Test
-    fun 버전3에서_4로_올리면_addr_칸만_생긴다() {
+    fun 버전3에서_5로_올리면_addr_app_칸만_생긴다() {
         val f = ctx.getDatabasePath("rider.db")
         f.parentFile?.mkdirs()
         SQLiteDatabase.openOrCreateDatabase(f, null).use { d ->
@@ -101,9 +101,9 @@ class DbBaselineTest {
             d.version = 3
         }
         val d = Db.get(ctx).readableDatabase
-        assertEquals(4, d.version)
+        assertEquals(5, d.version)
         assertEquals(eventCols, TestDb.columns(d, "events"))
-        assertEquals(1, TestDb.count(d, "cameras")) // 3→4 에서는 카메라를 다시 넣지 않음
+        assertEquals(1, TestDb.count(d, "cameras")) // 3→5 에서는 카메라를 다시 넣지 않음
         d.rawQuery("SELECT note, source, addr FROM events", null).use { c ->
             assertTrue(c.moveToFirst())
             assertEquals("가짜가게 · 배민", c.getString(0)); assertEquals("auto", c.getString(1)); assertTrue(c.isNull(2))
