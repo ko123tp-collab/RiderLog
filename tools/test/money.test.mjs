@@ -1,0 +1,77 @@
+// 개인용(P) 돈 계산 기준선: 가짜 가계부 3종 × 날짜 5개.
+// mPlan · bossOf · moneyCtx 의 주요 값과 정산 나눠 담기(inMoves) 결과를 기록해 두고,
+// 이후 PR 에서 P 계산이 바뀌지 않았는지 비교한다.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { makePage, seoul, checkBaseline } from './harness.mjs';
+
+const DATES = [
+  ['fri-night', seoul(2026, 12, 4, 21, 30)],   // 평일 운행 중
+  ['mon-off', seoul(2026, 12, 7, 14, 0)],      // 월요일 = 가짜 가계부의 휴무 요일
+  ['before-6', seoul(2026, 12, 9, 5, 30)],     // 새벽 6시 전 (전날 근무일)
+  ['xmas', seoul(2026, 12, 25, 19, 0)],
+  ['month-end', seoul(2026, 12, 31, 22, 0)]
+];
+
+const LEDGERS = {
+  // 미리보기 기본 가계부 그대로
+  plain: M => M,
+  // 고정비가 며칠 안에 몰린 경우 (월세 마감 임박 + 일회성 큰 지출)
+  crowded: (M, now) => {
+    const d = new Date(now - 6 * 3600000);
+    const day = n => { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate() + n); return x; };
+    const k = x => x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0');
+    M.bills.push({ id: 11, name: '가짜 카드값', amount: 380000, cycle: 'month', day: day(1).getDate(), date: null, paused: false });
+    M.bills.push({ id: 12, name: '가짜 보험', amount: 120000, cycle: 'month', day: day(2).getDate(), date: null, paused: false });
+    M.bills.push({ id: 13, name: '가짜 수리비', amount: 250000, cycle: 'once', day: null, date: k(day(3)), paused: false });
+    return M;
+  },
+  // 저축 금고에서 빌린 돈이 있는 경우
+  loan: (M, now) => {
+    M.loans.push({ id: 1, ts: now - 3 * 86400000, from: 'cash', to: 'fixed', amount: 150000, note: '가짜 대출' });
+    M.potLog.unshift({ id: 50, ts: now - 3 * 86400000, pot: 'cash', amount: -150000, note: '대출 · 가짜 대출', tx: null });
+    M.potLog.unshift({ id: 51, ts: now - 3 * 86400000, pot: 'fixed', amount: 150000, note: '대출 · 가짜 대출', tx: null });
+    return M;
+  }
+};
+
+const PICK = `(() => {
+  const C = moneyCtx();
+  const P = C.P;
+  const ins = C.M.txs.filter(t => t.kind === 'in').map(t => ({ tx: t.id, target: t.target, moves: inMoves(C.M, P, t) }));
+  return {
+    tk: C.tk, work: C.work, boss: C.boss, goal: C.goal, bossG: C.bossG, goalG: C.goalG, essG: C.essG,
+    free: C.free, pendingSum: C.pendingSum, passHeld: C.passHeld, workHold: C.workHold,
+    netToday: C.netToday, appGross: C.appGross, fee: { rate: C.fee.rate, learned: C.fee.learned },
+    parts: C.parts, bind: C.bind,
+    P: { T: P.T, immediate: P.immediate, rate: P.rate, extra: P.extra, quest: P.quest, month: P.month,
+         occ: P.occ.map(o => ({ kind: o.kind, name: o.name, amount: o.amount, due: o.due, i: o.i, covered: o.covered, short: o.short, wd: o.wd, late: !!o.late, now: !!o.now })) },
+    bossOf: bossOf(C.M, P),
+    inMoves: ins,
+    plans: C.M.plans
+  };
+})()`;
+
+function run(ledger, now) {
+  const base = makePage({ now }).json('window._mm');
+  const M = LEDGERS[ledger](base, now);
+  return makePage({ now, mm: M }).json(PICK);
+}
+
+for (const ledger of Object.keys(LEDGERS)) {
+  test('P 돈 계산 기준선: ' + ledger, () => {
+    const out = {};
+    for (const [name, now] of DATES) out[name] = run(ledger, now);
+    checkBaseline('personal/money-' + ledger + '.json', out);
+  });
+}
+
+test('돈 계산은 같은 조건이면 같은 결과', () => {
+  assert.deepEqual(run('crowded', DATES[0][1]), run('crowded', DATES[0][1]));
+});
+
+test('휴무일에는 보스가 0', () => {
+  const r = run('plain', DATES[1][1]);
+  assert.equal(r.work, false);
+  assert.equal(r.boss, 0);
+});

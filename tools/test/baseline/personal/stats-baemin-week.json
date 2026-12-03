@@ -1,0 +1,1225 @@
+[
+ {
+  "day": "2026-11-26",
+  "work": 28800000,
+  "wh": 8,
+  "c": {
+   "OFFER": 21,
+   "ACCEPT": 17,
+   "REJECT": 4,
+   "ARRIVE": 17,
+   "READY": 0,
+   "PICKUP": 17,
+   "DELIVER": 17
+  },
+  "offers": 21,
+  "hours": [
+   {
+    "offer": 2,
+    "acc": 2,
+    "del": 3
+   },
+   {
+    "offer": 2,
+    "acc": 1,
+    "del": 1
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 3,
+    "acc": 3,
+    "del": 2
+   },
+   {
+    "offer": 2,
+    "acc": 2,
+    "del": 2
+   },
+   {
+    "offer": 3,
+    "acc": 2,
+    "del": 2
+   },
+   {
+    "offer": 4,
+    "acc": 3,
+    "del": 2
+   },
+   {
+    "offer": 2,
+    "acc": 2,
+    "del": 3
+   },
+   {
+    "offer": 3,
+    "acc": 2,
+    "del": 2
+   }
+  ],
+  "hourWork": [
+   3600000,
+   3600000,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   3600000,
+   3600000,
+   3600000,
+   3600000,
+   3600000,
+   3600000
+  ],
+  "income": 77500,
+  "paid": 15,
+  "km": 0,
+  "unpaid": 2,
+  "acceptRate": 0.8095238095238095,
+  "rejectRate": 0.19047619047619047,
+  "perHour": 2.125,
+  "offersPerHour": 2.625,
+  "incomePerHour": 9687.5,
+  "avgFare": 5166.666666666667,
+  "avgWait": 169276.75802408854
+ },
+ {
+  "day": "2026-11-27",
+  "work": 28800000,
+  "wh": 8,
+  "c": {
+   "OFFER": 21,
+   "ACCEPT": 19,
+   "REJECT": 2,
+   "ARRIVE": 19,
+   "READY": 0,
+   "PICKUP": 19,
+   "DELIVER": 19,
+   "TIMEOUT": 2
+  },
+  "offers": 21,
+  "hours": [
+   {
+    "offer": 4,
+    "acc": 3,
+    "del": 3
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 1
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 3,
+    "acc": 3,
+    "del": 2
+   },
+   {
+    "offer": 4,
+    "acc": 3,
+    "del": 2
+   },
+   {
+    "offer": 3,
+    "acc": 3,
+    "del": 4
+   },
+   {
+    "offer": 2,
+    "acc": 2,
+    "del": 2
+   },
+   {
+    "offer": 2,
+    "acc": 2,
+    "del": 3
+   },
+   {
+    "offer": 3,
+    "acc": 3,
+    "del": 2
+   }
+  ],
+  "hourWork": [
+   3600000,
+   3600000,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   3600000,
+   3600000,
+   3600000,
+   3600000,
+   3600000,
+   3600000
+  ],
+  "income": 90000,
+  "paid": 19,
+  "km": 0,
+  "unpaid": 0,
+  "acceptRate": 0.9047619047619048,
+  "rejectRate": 0.09523809523809523,
+  "perHour": 2.375,
+  "offersPerHour": 2.625,
+  "incomePerHour": 11250,
+  "avgFare": 4736.8421052631575,
+  "avgWait": 155723.03132629395
+ },
+ {
+  "day": "2026-11-28",
+  "work": 28800000,
+  "wh": 8,
+  "c": {
+   "OFFER": 23,
+   "ACCEPT": 20,
+   "REJECT": 3,
+   "ARRIVE": 20,
+   "READY": 0,
+   "PICKUP": 20,
+   "DELIVER": 20
+  },
+  "offers": 23,
+  "hours": [
+   {
+    "offer": 4,
+    "acc": 3,
+    "del": 3
+   },
+   {
+    "offer": 2,
+    "acc": 1,
+    "del": 2
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 3,
+    "acc": 3,
+    "del": 3
+   },
+   {
+    "offer": 4,
+    "acc": 4,
+    "del": 2
+   },
+   {
+    "offer": 1,
+    "acc": 1,
+    "del": 3
+   },
+   {
+    "offer": 3,
+    "acc": 3,
+    "del": 2
+   },
+   {
+    "offer": 4,
+    "acc": 3,
+    "del": 3
+   },
+   {
+    "offer": 2,
+    "acc": 2,
+    "del": 2
+   }
+  ],
+  "hourWork": [
+   3600000,
+   3600000,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   3600000,
+   3600000,
+   3600000,
+   3600000,
+   3600000,
+   3600000
+  ],
+  "income": 82000,
+  "paid": 16,
+  "km": 0,
+  "unpaid": 4,
+  "acceptRate": 0.8695652173913043,
+  "rejectRate": 0.13043478260869565,
+  "perHour": 2.5,
+  "offersPerHour": 2.875,
+  "incomePerHour": 10250,
+  "avgFare": 5125,
+  "avgWait": 169963.91768973213
+ },
+ {
+  "day": "2026-11-29",
+  "work": 28800000,
+  "wh": 8,
+  "c": {
+   "OFFER": 23,
+   "ACCEPT": 18,
+   "REJECT": 5,
+   "ARRIVE": 18,
+   "READY": 0,
+   "PICKUP": 18,
+   "DELIVER": 18,
+   "TIMEOUT": 2
+  },
+  "offers": 23,
+  "hours": [
+   {
+    "offer": 2,
+    "acc": 2,
+    "del": 3
+   },
+   {
+    "offer": 1,
+    "acc": 1,
+    "del": 2
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 4,
+    "acc": 3,
+    "del": 2
+   },
+   {
+    "offer": 3,
+    "acc": 2,
+    "del": 2
+   },
+   {
+    "offer": 3,
+    "acc": 2,
+    "del": 2
+   },
+   {
+    "offer": 3,
+    "acc": 2,
+    "del": 3
+   },
+   {
+    "offer": 4,
+    "acc": 3,
+    "del": 2
+   },
+   {
+    "offer": 3,
+    "acc": 3,
+    "del": 2
+   }
+  ],
+  "hourWork": [
+   3600000,
+   3600000,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   3600000,
+   3600000,
+   3600000,
+   3600000,
+   3600000,
+   3600000
+  ],
+  "income": 85000,
+  "paid": 18,
+  "km": 0,
+  "unpaid": 0,
+  "acceptRate": 0.782608695652174,
+  "rejectRate": 0.21739130434782608,
+  "perHour": 2.25,
+  "offersPerHour": 2.875,
+  "incomePerHour": 10625,
+  "avgFare": 4722.222222222223,
+  "avgWait": 180823.26634306065
+ },
+ {
+  "day": "2026-11-30",
+  "work": 28800000,
+  "wh": 8,
+  "c": {
+   "OFFER": 22,
+   "ACCEPT": 19,
+   "REJECT": 3,
+   "ARRIVE": 19,
+   "READY": 0,
+   "PICKUP": 19,
+   "DELIVER": 19,
+   "TIMEOUT": 1
+  },
+  "offers": 22,
+  "hours": [
+   {
+    "offer": 3,
+    "acc": 3,
+    "del": 3
+   },
+   {
+    "offer": 1,
+    "acc": 1,
+    "del": 1
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 3,
+    "acc": 3,
+    "del": 2
+   },
+   {
+    "offer": 2,
+    "acc": 2,
+    "del": 3
+   },
+   {
+    "offer": 3,
+    "acc": 3,
+    "del": 2
+   },
+   {
+    "offer": 3,
+    "acc": 2,
+    "del": 3
+   },
+   {
+    "offer": 5,
+    "acc": 3,
+    "del": 1
+   },
+   {
+    "offer": 2,
+    "acc": 2,
+    "del": 4
+   }
+  ],
+  "hourWork": [
+   3600000,
+   3600000,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   3600000,
+   3600000,
+   3600000,
+   3600000,
+   3600000,
+   3600000
+  ],
+  "income": 82000,
+  "paid": 16,
+  "km": 0,
+  "unpaid": 3,
+  "acceptRate": 0.8636363636363636,
+  "rejectRate": 0.13636363636363635,
+  "perHour": 2.375,
+  "offersPerHour": 2.75,
+  "incomePerHour": 10250,
+  "avgFare": 5125,
+  "avgWait": 180349.03326416016
+ },
+ {
+  "day": "2026-12-01",
+  "work": 28800000,
+  "wh": 8,
+  "c": {
+   "OFFER": 22,
+   "ACCEPT": 20,
+   "REJECT": 2,
+   "ARRIVE": 20,
+   "READY": 0,
+   "PICKUP": 20,
+   "DELIVER": 20,
+   "TIMEOUT": 1
+  },
+  "offers": 22,
+  "hours": [
+   {
+    "offer": 3,
+    "acc": 3,
+    "del": 2
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 2
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 5,
+    "acc": 4,
+    "del": 3
+   },
+   {
+    "offer": 3,
+    "acc": 3,
+    "del": 2
+   },
+   {
+    "offer": 2,
+    "acc": 2,
+    "del": 3
+   },
+   {
+    "offer": 2,
+    "acc": 2,
+    "del": 3
+   },
+   {
+    "offer": 3,
+    "acc": 3,
+    "del": 2
+   },
+   {
+    "offer": 4,
+    "acc": 3,
+    "del": 3
+   }
+  ],
+  "hourWork": [
+   3600000,
+   3600000,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   3600000,
+   3600000,
+   3600000,
+   3600000,
+   3600000,
+   3600000
+  ],
+  "income": 98500,
+  "paid": 20,
+  "km": 0,
+  "unpaid": 0,
+  "acceptRate": 0.9090909090909091,
+  "rejectRate": 0.09090909090909091,
+  "perHour": 2.5,
+  "offersPerHour": 2.75,
+  "incomePerHour": 12312.5,
+  "avgFare": 4925,
+  "avgWait": 171635.19492885045
+ },
+ {
+  "day": "2026-12-02",
+  "work": 28800000,
+  "wh": 8,
+  "c": {
+   "OFFER": 28,
+   "ACCEPT": 22,
+   "REJECT": 6,
+   "ARRIVE": 22,
+   "READY": 0,
+   "PICKUP": 22,
+   "DELIVER": 22,
+   "TIMEOUT": 1
+  },
+  "offers": 28,
+  "hours": [
+   {
+    "offer": 3,
+    "acc": 2,
+    "del": 3
+   },
+   {
+    "offer": 2,
+    "acc": 2,
+    "del": 3
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 0,
+    "acc": 0,
+    "del": 0
+   },
+   {
+    "offer": 3,
+    "acc": 3,
+    "del": 2
+   },
+   {
+    "offer": 5,
+    "acc": 3,
+    "del": 3
+   },
+   {
+    "offer": 4,
+    "acc": 3,
+    "del": 2
+   },
+   {
+    "offer": 4,
+    "acc": 3,
+    "del": 4
+   },
+   {
+    "offer": 3,
+    "acc": 2,
+    "del": 3
+   },
+   {
+    "offer": 4,
+    "acc": 4,
+    "del": 2
+   }
+  ],
+  "hourWork": [
+   3600000,
+   3600000,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   3600000,
+   3600000,
+   3600000,
+   3600000,
+   3600000,
+   3600000
+  ],
+  "income": 110500,
+  "paid": 21,
+  "km": 0,
+  "unpaid": 1,
+  "acceptRate": 0.7857142857142857,
+  "rejectRate": 0.21428571428571427,
+  "perHour": 2.75,
+  "offersPerHour": 3.5,
+  "incomePerHour": 13812.5,
+  "avgFare": 5261.9047619047615,
+  "avgWait": 176945.81053059894
+ }
+]

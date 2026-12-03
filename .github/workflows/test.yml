@@ -1,0 +1,71 @@
+name: 시험 (PR 검증)
+
+# Pull Request 에서만 돈다. 정식 APK·릴리스는 만들지 않는다 (정식 빌드는 build.yml, main 에서만).
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  js:
+    name: 화면·계산 시험 (Node)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: node --test
+        env:
+          TZ: Asia/Seoul
+        run: node --test "tools/test/*.test.mjs"
+
+  android:
+    name: 앱 시험·빌드·P 불변 확인
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      # 서명 키 없이 빌드한다(디버그 기본 키). 이 APK 는 배포하지 않고 검사에만 쓴다.
+      - name: Kotlin 단위 시험 + APK 빌드 (P·S)
+        run: gradle testPersonalDebugUnitTest testShareDebugUnitTest assemblePersonalDebug assembleShareDebug --no-daemon
+
+      - name: P 지문 만들기 (매니페스트·클래스·파일 목록)
+        run: bash tools/ci/p-fingerprint.sh app/build/outputs/apk/personal/debug/app-personal-debug.apk out/pr
+
+      - name: 기준 커밋(main) P 빌드
+        if: github.event_name == 'pull_request'
+        run: |
+          git fetch --depth=1 origin ${{ github.event.pull_request.base.sha }}
+          git worktree add ../base ${{ github.event.pull_request.base.sha }}
+          (cd ../base && gradle assemblePersonalDebug --no-daemon)
+          bash tools/ci/p-fingerprint.sh ../base/app/build/outputs/apk/personal/debug/app-personal-debug.apk out/base
+
+      - name: P 지문 비교 (참고)
+        run: bash tools/ci/p-compare.sh out/pr out/base
+
+      - name: 결과 보관
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: p-fingerprint-and-test-reports
+          path: |
+            out/
+            app/build/reports/tests/
+          if-no-files-found: ignore
