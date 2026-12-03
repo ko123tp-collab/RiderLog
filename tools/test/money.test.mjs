@@ -75,3 +75,34 @@ test('휴무일에는 보스가 0', () => {
   assert.equal(r.work, false);
   assert.equal(r.boss, 0);
 });
+
+test('목표 직접 입력: 화면 보스만 바뀌고 나눠 담기·저축 계획은 그대로 (PR 7)', () => {
+  const now = DATES[0][1];
+  const auto = run('plain', now);
+  const base = makePage({ now }).json('window._mm');
+  base.settings.goal = { type: 'money', money: { mode: 'manual', amount: 123400 } };
+  const r = makePage({ now, mm: base }).json(PICK);
+  assert.equal(r.boss, 124000);
+  assert.deepEqual(r.parts, [['직접 정한 목표', 124000]]);
+  assert.deepEqual(r.inMoves, auto.inMoves);
+  assert.deepEqual(r.P, auto.P);
+});
+
+test('주간 프로모션: 건수·남은 건수·예상 금액, 미확인 분리, 수입에 안 더함 (PR 11)', () => {
+  const now = seoul(2026, 12, 4, 21, 30);
+  const base = makePage({ now }).json('window._mm');
+  base.settings.goal = { type: 'money', promo: { platform: 'all', weekTarget: 250, payFrom: 101, perCall: 1500 } };
+  const p = makePage({ now, mm: base });
+  const s = p.json('promoState(JSON.parse(A.moneyState()), Date.now())');
+  assert.equal(s.wk, '2026-12-02');
+  assert.equal(s.count, 0);            // 가짜 기록은 모두 업데이트 전(앱 미확인)
+  assert.ok(s.unknown > 0);
+  assert.equal(s.R, 250);
+  assert.equal(s.est, 0);
+  assert.equal(s.status, 'pending');
+  const s2 = p.json('(() => { const M = JSON.parse(A.moneyState()); M.settings.goal.promo.adjust = { week: "2026-12-02", count: 172, ts: Date.now() }; return promoState(M, Date.now()); })()');
+  assert.equal(s2.count, 172);
+  assert.equal(s2.R, 78);
+  assert.equal(s2.est, 72 * 1500);
+  assert.equal(p.json('moneyCtx().boss'), run('plain', now).boss);
+});

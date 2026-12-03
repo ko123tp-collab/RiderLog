@@ -131,6 +131,16 @@ object Secretary {
         val nextM = (gross / 20000 + 1) * 20000
         v["next"] = kw(nextM)
         val bj = try { JSONObject(Money.prefsBoss(ctx) ?: "{}") } catch (e: Exception) { JSONObject() }
+        Money.countGoal(bj, day)?.let { ct ->
+            // 건수 모드: 건수 변수만 (금액 보스 변수 {left}{boss} 는 넣지 않음 → 그 대사는 안 고름)
+            val n = Money.deliverCount(ctx, day)
+            v["ccount"] = "$n"; v["ctarget"] = "$ct"
+            if (n < ct) {
+                v["cleft"] = "${ct - n}"
+                if (hoursMs > 30 * 60_000L && n > 0) v["ceta"] = mins(Math.round((ct - n) / (n * 3600_000.0 / hoursMs) * 60))
+            }
+            return v
+        }
         if (bj.optString("day") == day && bj.optInt("bossG") > 0) {
             val weak = bj.optBoolean("weak")
             val boss = (if (weak) bj.optInt("essG") else bj.optInt("bossG")).toLong()

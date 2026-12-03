@@ -69,19 +69,24 @@ object Adventure {
 
     // ---------------- 탑 ----------------
 
-    class Tower(val boss: Long, val goal: Long, val gross: Long) {
-        val floors = if (boss > 0) ((boss + FLOOR - 1) / FLOOR).toInt() else 0
-        val cur = if (boss > 0) minOf(floors.toLong(), gross / FLOOR).toInt() else 0
+    /** 금액 탑(한 층 1만 원). 건수 모드면 Tower.count(목표 건수, 오늘 건수): 한 층 5건 */
+    class Tower(val boss: Long, val goal: Long, val gross: Long, val unit: Long = FLOOR, val isCount: Boolean = false) {
+        companion object {
+            fun count(target: Long, n: Long) = Tower(target, target, n, 5L, true)
+        }
+        val floors = if (boss > 0) ((boss + unit - 1) / unit).toInt() else 0
+        val cur = if (boss > 0) minOf(floors.toLong(), gross / unit).toInt() else 0
         val cp1 = Math.round(floors / 3.0).toInt()
         val cp2 = Math.round(floors * 2 / 3.0).toInt()
-        val sky = if (boss in 1..gross) ((gross - boss) / FLOOR).toInt() else 0
-        val toNext = if (boss <= 0) 0L else if (gross < boss) minOf(boss, (gross / FLOOR + 1) * FLOOR) - gross else FLOOR - (gross - boss) % FLOOR
+        val sky = if (boss in 1..gross) ((gross - boss) / unit).toInt() else 0
+        val toNext = if (boss <= 0) 0L else if (gross < boss) minOf(boss, (gross / unit + 1) * unit) - gross else unit - (gross - boss) % unit
     }
 
     fun tower(ctx: Context): Tower {
         val day = Money.dayKey(System.currentTimeMillis())
         val gross = Money.dayGross(ctx, day)
         val bj = try { JSONObject(Money.prefsBoss(ctx) ?: "{}") } catch (e: Exception) { JSONObject() }
+        Money.countGoal(bj, day)?.let { return Tower.count(it, Money.deliverCount(ctx, day)) }
         if (bj.optString("day") != day || bj.optInt("bossG") <= 0) return Tower(0, 0, gross)
         val weak = bj.optBoolean("weak")
         val boss = (if (weak) bj.optInt("essG") else bj.optInt("bossG")).toLong()
@@ -203,26 +208,28 @@ object Adventure {
             val said = d.optInt("floorSaid", -1)
             if (said < 0) d.put("floorSaid", t.cur) // 오늘 처음 보면 지금까지 오른 층은 조용히
             else if (t.cur > said) {
-                inc(l, "floors", t.cur - said)
+                if (!t.isCount) inc(l, "floors", t.cur - said) // 평생 칭호 '계단'은 금액 층만 센다
                 d.put("floorSaid", t.cur)
                 val v = HashMap<String, String>()
                 v["floor"] = "${t.cur}"; v["floors"] = "${t.floors}"
-                v["left"] = Secretary.kw(t.boss - t.gross); v["next"] = Secretary.kw(t.toNext)
                 val left = t.boss - t.gross
+                if (t.isCount) { v["cleft"] = "$left"; v["ccount"] = "${t.gross}"; v["ctarget"] = "${t.boss}" }
+                else { v["left"] = Secretary.kw(left); v["next"] = Secretary.kw(t.toNext) }
+                val pre = if (t.isCount) "c_" else ""
                 when {
                     t.cur >= t.floors -> {} // 꼭대기(보스 처치)는 Money.bossCheck 가 말함
-                    left in 1..15_000 && !d.optBoolean("nearSaid") -> { d.put("nearSaid", true); Secretary.say(ctx, "near_boss", 3, v) }
-                    (t.cur == t.cp1 || t.cur == t.cp2) && t.cur in 1 until t.floors -> Secretary.say(ctx, "checkpoint", 3, v)
-                    else -> Secretary.say(ctx, "floor", 3, v)
+                    left in 1..(if (t.isCount) 3L else 15_000L) && !d.optBoolean("nearSaid") -> { d.put("nearSaid", true); Secretary.say(ctx, if (t.isCount) "c_left" else "near_boss", 3, v) }
+                    (t.cur == t.cp1 || t.cur == t.cp2) && t.cur in 1 until t.floors -> Secretary.say(ctx, pre + "checkpoint", 3, v)
+                    else -> Secretary.say(ctx, pre + "floor", 3, v)
                 }
             }
             // 하늘층 (보스 넘고 저축 목표까지)
             val skySaid = d.optInt("skySaid", -1)
             if (skySaid < 0) d.put("skySaid", t.sky)
             else if (t.sky > skySaid) {
-                inc(l, "sky", t.sky - skySaid)
+                if (!t.isCount) inc(l, "sky", t.sky - skySaid)
                 d.put("skySaid", t.sky)
-                if (t.gross < t.goal) Secretary.say(ctx, "sky", 3, mapOf("sky" to "${t.sky}", "next" to Secretary.kw(t.toNext)))
+                if (!t.isCount && t.gross < t.goal) Secretary.say(ctx, "sky", 3, mapOf("sky" to "${t.sky}", "next" to Secretary.kw(t.toNext)))
             }
             // 오늘 탑 완주 (처음 한 번)
             if (t.gross >= t.boss && !d.optBoolean("towerDone")) { d.put("towerDone", true); inc(l, "towers") }
@@ -426,7 +433,7 @@ object Adventure {
         val t = tower(ctx)
         val o = JSONObject()
         o.put("tower", JSONObject().put("boss", t.boss).put("goal", t.goal).put("gross", t.gross).put("floors", t.floors).put("cur", t.cur)
-            .put("cp1", t.cp1).put("cp2", t.cp2).put("sky", t.sky).put("toNext", t.toNext))
+            .put("cp1", t.cp1).put("cp2", t.cp2).put("sky", t.sky).put("toNext", t.toNext).put("count", t.isCount))
         val g = JSONArray()
         val grades = d.optJSONObject("grades") ?: JSONObject()
         val ks = grades.keys().asSequence().toList().sorted()
