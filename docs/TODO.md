@@ -3,17 +3,18 @@
 ## 진행 중 / 인수인계 (매 작업 끝에 새로 씀, 5줄 이내)
 - 한 일: 1단계 문서화(CLAUDE.md, docs/ 7개, README). 예약 작업 2개에서 날짜 고정 문구를 없애고 승인된 라이더만 분석하게 수정(원문은 riderlog-data/prompts/legacy/).
 - 확인한 것: 문서 내용을 코드와 대조, 공개 저장소에 비밀값 없음.
-- 못 한 것: 분석 스크립트, 보안 수정(계획은 riderlog-data/docs/SECURITY.md).
-- 다음: 마스터 승인 후 2단계 `tools/analyze.py` + 정산 CSV·JS 대조 테스트.
+- 못 한 것: 보안 적용, 분석 스크립트.
+- 다음: 보안 설계안(riderlog-data/docs/SECURITY.md) 승인 → 적용. 그 뒤 `tools/analyze.py`.
 - 주의: 이 저장소는 공개. 문서만 바꾸는 커밋은 `[skip ci]`.
 
 ## 구조 개선 로드맵 (이 순서, 단계마다 마스터 승인)
 1. [x] 문서화 + 작업 규칙
-2. [ ] `tools/analyze.py` + 기존 계산(정산 CSV, `stats()`, `buildTrips()`)과 대조
-3. [ ] 마스터 브리핑 전환(프롬프트를 `riderlog-data/prompts/`로, 비상 모드 유지)
-4. [ ] 지인 리포트 템플릿화 + 기존 페이지와 대조
-5. [ ] 화면 모듈화(`web/` 분리 → 빌드 때 index.html 한 장, 결과 동일 확인)
-6. [ ] 보안 개선 및 안정화 — **단, 지인 리포트 공개와 수신함 무인증은 긴급이라 계획을 먼저 세움** (`riderlog-data/docs/SECURITY.md`)
+2. [ ] **보안 먼저(2026-12-03 마스터 결정):** 지인 리포트 접근 통제 + 수신함 Worker 보호. 설계 승인 → 단계별 적용 → 두 지인 실제 앱 확인 → 공개 리포트 정리 (`riderlog-data/docs/SECURITY.md`)
+3. [ ] `tools/analyze.py` + 기존 계산(정산 CSV, `stats()`, `buildTrips()`)과 대조
+4. [ ] 마스터 브리핑 전환(프롬프트를 `riderlog-data/prompts/`로, 비상 모드 유지)
+5. [ ] 지인 리포트 템플릿화 + 기존 페이지와 대조
+6. [ ] 화면 모듈화(`web/` 분리 → 빌드 때 index.html 한 장, 결과 동일 확인)
+7. [ ] 안정화
 
 ## 앱 기능 백로그 (구조 개선이 끝난 뒤, 각각 별도 명세로)
 마스터가 정한 순서:
