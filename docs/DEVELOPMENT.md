@@ -1,7 +1,9 @@
 # Rider Log — 개발과 배포
 
 ## 빌드
-- `.github/workflows/build.yml`: **모든 push마다** 실행. Java 17, Gradle 8.9로 `assemblePersonalDebug assembleShareDebug`.
+- `.github/workflows/build.yml`: **main push 에만** 실행(정식 릴리스). Java 17, Gradle 8.9로 `assemblePersonalDebug assembleShareDebug`.
+- `.github/workflows/test.yml`: Pull Request 에서 실행. `node --test "tools/test/*.test.mjs"`(TZ=Asia/Seoul), Kotlin 단위 시험(`app/src/test`, Robolectric), P·S 빌드, P 지문(매니페스트·클래스·파일 목록)을 main 빌드와 비교(참고).
+- 로컬 화면·계산 시험: `TZ=Asia/Seoul node --test "tools/test/*.test.mjs"` (기준선 갱신은 `UPDATE_BASELINE=1`).
 - 서명 키는 저장소에 없다. Secrets `KEYSTORE_B64`, `KEYSTORE_PASSWORD`에서 빌드 때만 꺼낸다. 지우면 다음 업데이트 때 재설치가 필요하다.
 - 버전: `versionCode = GITHUB_RUN_NUMBER`, `versionName = 1.0.<run>`.
 - 결과: 이 저장소 Releases에 `build-N`(개인용 `RiderLog-N.apk`)과 `share-N`(배포용, prerelease).
