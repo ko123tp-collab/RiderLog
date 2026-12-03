@@ -967,6 +967,21 @@ function setupCard() {
   const S = mSettings(); if (S.setupDone) return '';
   return '<div class="card update"><b>👋 반가워요, 마스터!</b><div class="muted" style="font-size:12px;margin:6px 0 10px;line-height:1.6">처음 한 번만 기본 설정을 해 주세요. 집 위치, 정산 들어오는 통장 이름, 금고 이름(돈을 나눠 둘 곳), 저축 방식을 정하면 돼요. 쉬는 요일은 돈 → 달력에서 정할 수 있어요.</div><button class="btn pri" style="width:100%" onclick="setTab(\'settings\')">기본 설정 하러 가기</button></div>';
 }
+/* 기록 저장소(rider.db) 버전·업데이트 전 백업 (진단용) */
+function dbInfo() { try { return JSON.parse(A.dbInfo ? A.dbInfo() : '{}'); } catch (e) { return {}; } }
+function dbInfoText() {
+  const d = dbInfo();
+  if (!d.version) return '정보 없음';
+  const b = (d.backups || []).map(x => esc(x.name) + ' (' + (x.size / 1048576).toFixed(1) + 'MB)').join(', ');
+  return 'v' + d.version + (b ? ' · 업데이트 전 백업: ' + b : '') + (d.blocked ? ' · <span class="warn">업데이트 미룸</span>' : '');
+}
+function dbBlockedCard() {
+  const d = dbInfo();
+  if (!d.blocked) return '';
+  return '<div class="card update"><b>기록 저장소를 업데이트하지 못했어요</b><div class="muted" style="margin-top:4px">' +
+    (d.blocked === 'no_space' ? '휴대폰 저장 공간이 부족해서 업데이트 전 백업을 만들 수 없었어요. 공간을 조금 비우고 앱을 다시 열어 주세요.' : '앱을 다시 열어 주세요. 다시 시도해요.') +
+    ' 그동안 기록은 지금처럼 계속 저장돼요.</div></div>';
+}
 function renderSettings() {
   const mode = A.getTheme ? A.getTheme() : 'system';
   const ov = A.getOverlay ? A.getOverlay() : false;
@@ -987,6 +1002,7 @@ function renderSettings() {
   h += '<div class="sec">데이터</div><div class="card list" style="padding-top:4px;padding-bottom:4px">';
   h += item('전체 데이터 내보내기', '운행·배달 기록 전체를 파일로 저장해요. 백업이나 분석에 쓰세요.', '<button class="btn" onclick="A.exportAll()">저장</button>');
   h += item('근무일 기준', '새벽 6시 전 기록은 전날 근무로 계산해요.', '');
+  h += item('기록 저장소', dbInfoText(), '');
   h += '</div>';
   h += '<div class="sec">앱 정보</div><div class="card list" style="padding-top:4px;padding-bottom:4px">';
   const u = st.update;
@@ -1475,7 +1491,7 @@ function renderHome() {
   const today = workDate(Date.now()), f = dayFrom(today);
   const data = load(f, f + DAY);
   const s = stats(data, f, f + DAY);
-  let h = '';
+  let h = dbBlockedCard();
   h = setupCard() + reportTopCard() + h;
   const u = st.update;
   if (u && u.available) {
@@ -3186,7 +3202,7 @@ function makeMock() {
     getAtlas: () => window._atlasStr || '{"dongs":[],"grid":[],"rows":0,"cols":0}', getMap: () => mockAtlas().map, getRegions: () => mockAtlas().regions, getStoreDex: () => mockAtlas().stores, getRecords: () => mockAtlas().records, getProfile: () => mockAtlas().profile, mergeStores: () => {}, vaultSpend: (a, n) => { window._vlog = window._vlog || []; window._vlog.unshift({ ts: Date.now(), amount: -Number(a), note: n }); },
     rpgLoad: () => localStorage.getItem('mockRpg') || '', rpgSave: j => localStorage.setItem('mockRpg', j), rpgAssets: () => JSON.stringify({ ok: true, sync: true }), rpgDownload: () => {},
     rpgInputs: since => { const t = Date.now(); const ds = events.filter(e => e.type === 'DELIVER' && e.amount); const xp = ds.reduce((a, e) => a + e.amount, 0); return JSON.stringify({ shifts: shifts.filter(x => !x.end || x.end > +since).map(x => [x.start, x.end]), xpBefore: ds.filter(e => e.ts < +since).reduce((a, e) => a + e.amount, 0), xpEvents: ds.filter(e => e.ts >= +since).map(e => [e.ts, e.amount]), bp: Math.floor(xp / 100), xp: xp, running: !shifts[shifts.length - 1].end, now: t }); },
-    version: () => '3', getGame: () => JSON.stringify({ xp: 512340, level: 10, cur: 44340, need: 92000, title: '골목대장', quests: [{ title: '처음 가 보는 가게 3곳 방문', progress: 1, target: 3, done: false, kind: 'NEW_STORES' }, { title: '저녁 피크(18~21시)에 6건 완료', progress: 6, target: 6, done: true, kind: 'PEAK' }, { title: '오늘의 탐방: 방배동 들르기', progress: 0, target: 1, done: false, kind: 'AREA' }], vault: { total: 15000, paid: 6000, pending: 9000 }, questsDone: 5, monthDone: 5, tickets: [{ id: 1, ts: Date.now(), source: '레벨 10 달성', used: null }], explore: { visited: 214, total: 1428, today: 6 }, dex: 37, stats: JSON.parse(mockAtlas().profile).stats, vaultLog: (window._vlog || []).concat([{ ts: Date.now() - 864e5, amount: 3000, note: '저녁 피크(18~21시)에 6건 완료' }]) }), getCells: () => JSON.stringify({ lat0: 37.445, lng0: 126.975, dlat: 0.002695, dlng: 0.003396, rows: 34, cols: 42, cells: [[10, 12, 0], [10, 13, 1]] }), getDex: () => JSON.stringify([{ id: 1, name: '양재동김밥', visits: 12, first: Date.now() - 9e8, last: Date.now() }, { id: 2, name: '교촌치킨 역삼점', visits: 4, first: Date.now() - 5e8, last: Date.now() }, { id: 3, name: '본죽 도곡점', visits: 1, first: Date.now(), last: Date.now() }]), vaultWithdraw: () => {}, useTicket: () => {}, getSync: () => JSON.stringify({ repo: 'ko123tp-collab/riderlog-data', hasToken: true, last: Date.now(), status: '3개 파일 업로드', ok: true }), setSync: () => {}, syncNow: () => {}, getCameras: () => JSON.stringify(window._cams || (window._cams = [{ id: 1, name: '강남대로 양재역 남쪽', lat: 37.48, lng: 127.0357, speed: 50, confirmed: true, passes: 5, dir: 182, both: true }, { id: 2, name: '반포역', lat: 37.508, lng: 127.0104, speed: 50, confirmed: true, passes: 3, center: true, both: true }, { id: 3, name: '서이초등학교 서쪽', lat: 37.4915, lng: 127.0247, speed: 30, confirmed: true, passes: 2, both: false }, { id: 4, name: '써밋옆', lat: 37.5024, lng: 127.0236, speed: 30, confirmed: true }])), getCamAlert: () => true, setCamAlert: () => {}, getGameChime: () => window._gc !== false, setGameChime: v => { window._gc = v; }, testVoice: () => {}, testChime: () => {}, lastLocation: () => '', updateCamera: (id, j) => { const c = window._cams.find(x => x.id === +id); Object.assign(c, JSON.parse(j)); }, addCamera: () => '3', deleteCamera: () => {}, getTheme: () => (window._mt || 'system'), setTheme: m => { window._mt = m; }, systemDark: () => false, getOverlay: () => false, setOverlay: () => {}, checkUpdate: () => setTimeout(() => window.onUpdateInfo({ current: 3, latest: 4, available: true }), 50), installUpdate: () => {},
+    version: () => '3', getGame: () => JSON.stringify({ xp: 512340, level: 10, cur: 44340, need: 92000, title: '골목대장', quests: [{ title: '처음 가 보는 가게 3곳 방문', progress: 1, target: 3, done: false, kind: 'NEW_STORES' }, { title: '저녁 피크(18~21시)에 6건 완료', progress: 6, target: 6, done: true, kind: 'PEAK' }, { title: '오늘의 탐방: 방배동 들르기', progress: 0, target: 1, done: false, kind: 'AREA' }], vault: { total: 15000, paid: 6000, pending: 9000 }, questsDone: 5, monthDone: 5, tickets: [{ id: 1, ts: Date.now(), source: '레벨 10 달성', used: null }], explore: { visited: 214, total: 1428, today: 6 }, dex: 37, stats: JSON.parse(mockAtlas().profile).stats, vaultLog: (window._vlog || []).concat([{ ts: Date.now() - 864e5, amount: 3000, note: '저녁 피크(18~21시)에 6건 완료' }]) }), getCells: () => JSON.stringify({ lat0: 37.445, lng0: 126.975, dlat: 0.002695, dlng: 0.003396, rows: 34, cols: 42, cells: [[10, 12, 0], [10, 13, 1]] }), getDex: () => JSON.stringify([{ id: 1, name: '양재동김밥', visits: 12, first: Date.now() - 9e8, last: Date.now() }, { id: 2, name: '교촌치킨 역삼점', visits: 4, first: Date.now() - 5e8, last: Date.now() }, { id: 3, name: '본죽 도곡점', visits: 1, first: Date.now(), last: Date.now() }]), vaultWithdraw: () => {}, useTicket: () => {}, getSync: () => JSON.stringify({ repo: 'ko123tp-collab/riderlog-data', hasToken: true, last: Date.now(), status: '3개 파일 업로드', ok: true }), setSync: () => {}, syncNow: () => {}, getCameras: () => JSON.stringify(window._cams || (window._cams = [{ id: 1, name: '강남대로 양재역 남쪽', lat: 37.48, lng: 127.0357, speed: 50, confirmed: true, passes: 5, dir: 182, both: true }, { id: 2, name: '반포역', lat: 37.508, lng: 127.0104, speed: 50, confirmed: true, passes: 3, center: true, both: true }, { id: 3, name: '서이초등학교 서쪽', lat: 37.4915, lng: 127.0247, speed: 30, confirmed: true, passes: 2, both: false }, { id: 4, name: '써밋옆', lat: 37.5024, lng: 127.0236, speed: 30, confirmed: true }])), getCamAlert: () => true, setCamAlert: () => {}, dbInfo: () => JSON.stringify({ version: 5, blocked: window._dbBlocked || null, backups: [{ name: 'rider.db.v4.202612040610.bak', size: 3145728 }] }), getGameChime: () => window._gc !== false, setGameChime: v => { window._gc = v; }, testVoice: () => {}, testChime: () => {}, lastLocation: () => '', updateCamera: (id, j) => { const c = window._cams.find(x => x.id === +id); Object.assign(c, JSON.parse(j)); }, addCamera: () => '3', deleteCamera: () => {}, getTheme: () => (window._mt || 'system'), setTheme: m => { window._mt = m; }, systemDark: () => false, getOverlay: () => false, setOverlay: () => {}, checkUpdate: () => setTimeout(() => window.onUpdateInfo({ current: 3, latest: 4, available: true }), 50), installUpdate: () => {},
     setCaptureOn: () => {}, setCaptureApp: () => {}, openAccessibilitySettings: () => {}, openAppInfo: () => {}, exportCapture: () => {}, clearCapture: () => {}
   });
 }

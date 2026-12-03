@@ -375,7 +375,17 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
 
     // ---------------- 배달 앱(배민·쿠팡이츠) 화면 자동 인식 결과 기록 ----------------
 
-    override fun autoEvent(type: String, ts: Long, store: String?, amount: Int?, note: String?, addr: String?) {
+    override fun autoEvent(type: String, ts: Long, store: String?, amount: Int?, note: String?, addr: String?) =
+        autoEvent(type, ts, store, amount, note, addr, null)
+
+    /** 인식기마다 배달 앱 이름을 붙여 기록하는 통로 ('baemin' / 'coupang') */
+    fun sinkFor(app: String): Recognizer.Sink = object : Recognizer.Sink {
+        override fun autoEvent(type: String, ts: Long, store: String?, amount: Int?, note: String?, addr: String?) =
+            this@TrackingService.autoEvent(type, ts, store, amount, note, addr, app)
+        override fun autoEndShift() = this@TrackingService.autoEndShift()
+    }
+
+    fun autoEvent(type: String, ts: Long, store: String?, amount: Int?, note: String?, addr: String?, app: String?) {
         main.post {
             if (!running) return@post
             // 오버레이 버튼으로 이미 누른 기록이 있으면 중복 저장 안 함
@@ -397,7 +407,7 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
                 }
             }
             val n = if (type == "OFFER" || type == "ACCEPT" || type == "REJECT") listOfNotNull(store, note).joinToString(" · ").ifEmpty { null } else note
-            db.addAutoEvent(shiftId, ts, type, loc?.latitude, loc?.longitude, storeId, amount, n, addr)
+            db.addAutoEvent(shiftId, ts, type, loc?.latitude, loc?.longitude, storeId, amount, n, addr, app)
             updateHandle()
             if (type != "OFFER") gameCheck()
         }
@@ -738,7 +748,7 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
             return
         }
         val loc = lastLoc
-        val id = db.addEvent(shiftId, System.currentTimeMillis(), type, loc?.latitude, loc?.longitude)
+        val id = db.addEvent(shiftId, System.currentTimeMillis(), type, loc?.latitude, loc?.longitude, ScreenReaderService.buttonApp(this))
         when (type) {
             "ARRIVE", "PICKUP" -> assignStore(id, type, loc)
             "DELIVER" -> {

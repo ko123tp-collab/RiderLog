@@ -6,20 +6,150 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.security.MessageDigest
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-/** 모든 기록은 폰 안의 SQLite 파일 하나에 저장된다. */
-class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "rider.db", null, 4) {
+/**
+ * 모든 기록은 폰 안의 SQLite 파일 하나에 저장된다.
+ * 버전 5: events.app ('baemin' | 'coupang' | NULL=미확인). 버전 4 이하에서 올릴 때는 먼저 파일 백업.
+ * version 이 5보다 작게 열린 경우(백업 실패로 업그레이드를 미룬 경우) app 칸이 없으므로 쓰지 않는다.
+ */
+class Db private constructor(ctx: Context, private val ver: Int) : SQLiteOpenHelper(ctx, "rider.db", null, ver) {
+
+    /** app 칸이 있는지 (업그레이드를 미룬 경우 false) */
+    private val hasApp get() = ver >= 5
 
     companion object {
+        const val VERSION = 5
+
         @Volatile
         private var inst: Db? = null
 
+        /** 업그레이드를 미룬 이유 (null 이면 정상). 화면에 안내용 */
+        @Volatile
+        var blocked: String? = null
+            private set
+
+        /**
+         * 처음 열 때(이 프로세스에서 한 번) 백업 → 업그레이드 순서로 연다.
+         * 모든 DB 접근은 Db.get 을 거치고 앱은 한 프로세스라서, 이 synchronized 안에서는
+         * 다른 연결이 없다(동시 접근 통제). 다른 호출은 백업이 끝날 때까지 기다린다.
+         */
         fun get(ctx: Context): Db =
-            inst ?: synchronized(this) { inst ?: Db(ctx.applicationContext).also { inst = it } }
+            inst ?: synchronized(this) { inst ?: open(ctx.applicationContext).also { inst = it } }
+
+        private fun open(app: Context): Db {
+            val r = backupBeforeUpgrade(app)
+            if (r != null) {
+                blocked = r
+                return Db(app, maxOf(4, fileVersion(app)))
+            }
+            val db = Db(app, VERSION)
+            try {
+                db.writableDatabase // 여기서 업그레이드 (실패하면 SQLite 트랜잭션이 되돌림)
+            } catch (e: Exception) {
+                try { db.close() } catch (x: Exception) {}
+                blocked = "update_failed"
+                return Db(app, maxOf(4, fileVersion(app)))
+            }
+            blocked = null
+            cleanOldBackups(app)
+            return db
+        }
+
+        /** 지금 파일의 user_version (파일 없으면 0). 쓰기 가능한 연결로 열어 읽고 바로 닫는다 */
+        private fun fileVersion(app: Context): Int {
+            val f = app.getDatabasePath("rider.db")
+            if (!f.exists()) return 0
+            return try {
+                SQLiteDatabase.openDatabase(f.path, null, SQLiteDatabase.OPEN_READWRITE).use { it.version }
+            } catch (e: Exception) { 0 }
+        }
+
+        fun backupDir(app: Context) = File(app.filesDir, "backup")
+
+        private fun sha256(f: File): String {
+            val md = MessageDigest.getInstance("SHA-256")
+            f.inputStream().use { ins ->
+                val buf = ByteArray(64 * 1024)
+                while (true) { val n = ins.read(buf); if (n <= 0) break; md.update(buf, 0, n) }
+            }
+            return md.digest().joinToString("") { "%02x".format(it) }
+        }
+
+        /**
+         * 버전 5보다 낮은 rider.db 가 있으면 업그레이드 전에 복사해 둔다.
+         * 1) 쓰기 가능한 연결로 열어 버전 확인 2) 같은 연결에서 WAL 체크포인트(TRUNCATE) 3) 연결을 닫은 뒤
+         * 4) 임시 파일로 복사 → 크기·SHA-256 비교 → 이름 바꾸기. 같은 버전 백업이 이미 있으면 건너뛴다.
+         * @return null = 업그레이드해도 됨, "no_space" / "backup_failed" = 업그레이드하지 말 것
+         */
+        fun backupBeforeUpgrade(app: Context): String? {
+            val f = app.getDatabasePath("rider.db")
+            if (!f.exists()) return null
+            val dir = backupDir(app)
+            try {
+                var old = 0
+                var busy = 0
+                SQLiteDatabase.openDatabase(f.path, null, SQLiteDatabase.OPEN_READWRITE).use { d ->
+                    old = d.version
+                    if (old in 1 until VERSION) {
+                        d.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { c -> if (c.moveToFirst()) busy = c.getInt(0) }
+                    }
+                }
+                if (old >= VERSION || old <= 0) return null
+                if (busy != 0) return "backup_failed"
+                val wal = File(f.path + "-wal")
+                if (wal.exists() && wal.length() > 0) return "backup_failed" // 체크포인트가 다 안 됨
+                if (dir.listFiles()?.any { it.name.startsWith("rider.db.v$old.") && it.name.endsWith(".bak") } == true) return null
+                if (!dir.exists() && !dir.mkdirs()) return "backup_failed"
+                if (dir.usableSpace < (f.length() * 1.2).toLong()) return "no_space"
+                val stamp = SimpleDateFormat("yyyyMMddHHmm", Locale.US).format(Date())
+                val tmp = File(dir, "rider.db.v$old.$stamp.tmp")
+                val out = File(dir, "rider.db.v$old.$stamp.bak")
+                f.inputStream().use { i -> tmp.outputStream().use { o -> i.copyTo(o) } }
+                if (tmp.length() != f.length() || sha256(tmp) != sha256(f) || !tmp.renameTo(out)) {
+                    tmp.delete()
+                    return "backup_failed"
+                }
+                return null
+            } catch (e: Exception) {
+                return if (e.message?.contains("ENOSPC") == true || e.message?.contains("No space") == true) "no_space" else "backup_failed"
+            }
+        }
+
+        /** 업그레이드에 성공한 뒤 14일 지난 백업은 지운다 */
+        private fun cleanOldBackups(app: Context) {
+            val limit = System.currentTimeMillis() - 14L * 86400_000L
+            backupDir(app).listFiles()?.forEach { if (it.name.endsWith(".bak") && it.lastModified() < limit) it.delete() }
+        }
+
+        /** 백업 목록 (진단 화면용) */
+        fun backups(app: Context): List<File> = backupDir(app).listFiles()?.filter { it.name.endsWith(".bak") }?.sortedBy { it.name } ?: emptyList()
+
+        /**
+         * 백업 파일을 rider.db 로 되돌린다(내부용, 시험과 안내된 복구 절차에서만).
+         * 열려 있는 연결을 닫고, -wal/-shm 을 지운 뒤 복사한다. 다음 Db.get 때 다시 업그레이드된다.
+         */
+        fun restoreBackup(ctx: Context, bak: File): Boolean = synchronized(this) {
+            val app = ctx.applicationContext
+            inst?.close()
+            inst = null
+            val f = app.getDatabasePath("rider.db")
+            File(f.path + "-wal").delete()
+            File(f.path + "-shm").delete()
+            val tmp = File(f.path + ".restore")
+            bak.inputStream().use { i -> tmp.outputStream().use { o -> i.copyTo(o) } }
+            if (tmp.length() != bak.length()) { tmp.delete(); return false }
+            f.delete()
+            tmp.renameTo(f)
+        }
 
         /** 이 거리 안이면 같은 가게로 인식 (미터) */
         const val STORE_RADIUS_M = 60.0
@@ -37,7 +167,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "rider.db", n
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE shifts(id INTEGER PRIMARY KEY AUTOINCREMENT, start_ts INTEGER NOT NULL, end_ts INTEGER)")
         db.execSQL("CREATE TABLE stores(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, lat REAL NOT NULL, lng REAL NOT NULL)")
-        db.execSQL("CREATE TABLE events(id INTEGER PRIMARY KEY AUTOINCREMENT, shift_id INTEGER NOT NULL, ts INTEGER NOT NULL, type TEXT NOT NULL, lat REAL, lng REAL, store_id INTEGER, amount INTEGER, note TEXT, source TEXT, addr TEXT)")
+        db.execSQL("CREATE TABLE events(id INTEGER PRIMARY KEY AUTOINCREMENT, shift_id INTEGER NOT NULL, ts INTEGER NOT NULL, type TEXT NOT NULL, lat REAL, lng REAL, store_id INTEGER, amount INTEGER, note TEXT, source TEXT, addr TEXT" + (if (hasApp) ", app TEXT" else "") + ")")
         db.execSQL("CREATE TABLE points(id INTEGER PRIMARY KEY AUTOINCREMENT, shift_id INTEGER NOT NULL, ts INTEGER NOT NULL, lat REAL NOT NULL, lng REAL NOT NULL, speed REAL, acc REAL)")
         db.execSQL("CREATE INDEX idx_events_ts ON events(ts)")
         db.execSQL("CREATE INDEX idx_points_ts ON points(ts)")
@@ -55,6 +185,10 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "rider.db", n
         }
         if (oldVersion < 4) {
             db.execSQL("ALTER TABLE events ADD COLUMN addr TEXT")
+        }
+        if (oldVersion < 5 && newVersion >= 5) {
+            // 기존 행은 채우지 않는다 (NULL = 업데이트 전 기록, 플랫폼 미확인)
+            db.execSQL("ALTER TABLE events ADD COLUMN app TEXT")
         }
     }
 
@@ -299,9 +433,10 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "rider.db", n
         )
     }
 
-    fun addAutoEvent(shift: Long, ts: Long, type: String, lat: Double?, lng: Double?, storeId: Long?, amount: Int?, note: String?, addr: String? = null): Long {
+    fun addAutoEvent(shift: Long, ts: Long, type: String, lat: Double?, lng: Double?, storeId: Long?, amount: Int?, note: String?, addr: String? = null, app: String? = null): Long {
         val cv = ContentValues()
         if (addr != null) cv.put("addr", addr)
+        if (app != null && hasApp) cv.put("app", app)
         cv.put("shift_id", shift)
         cv.put("ts", ts)
         cv.put("type", type)
@@ -314,8 +449,9 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "rider.db", n
         return writableDatabase.insert("events", null, cv)
     }
 
-    fun addEvent(shift: Long, ts: Long, type: String, lat: Double?, lng: Double?): Long {
+    fun addEvent(shift: Long, ts: Long, type: String, lat: Double?, lng: Double?, app: String? = null): Long {
         val cv = ContentValues()
+        if (app != null && hasApp) cv.put("app", app)
         cv.put("shift_id", shift)
         cv.put("ts", ts)
         cv.put("type", type)
@@ -443,7 +579,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "rider.db", n
     private fun eventsJson(from: Long, to: Long): JSONArray {
         val arr = JSONArray()
         readableDatabase.rawQuery(
-            "SELECT id, shift_id, ts, type, lat, lng, store_id, amount, note, source, addr FROM events WHERE ts >= ? AND ts < ? ORDER BY ts, id",
+            "SELECT id, shift_id, ts, type, lat, lng, store_id, amount, note, source, addr" + (if (hasApp) ", app" else "") + " FROM events WHERE ts >= ? AND ts < ? ORDER BY ts, id",
             arrayOf(from.toString(), to.toString())
         ).use { c ->
             while (c.moveToNext()) {
@@ -459,6 +595,8 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "rider.db", n
                 j.put("note", if (c.isNull(8)) JSONObject.NULL else c.getString(8))
                 j.put("src", if (c.isNull(9)) "button" else c.getString(9))
                 j.put("addr", if (c.isNull(10)) JSONObject.NULL else c.getString(10))
+                // app 은 값이 있을 때만 넣는다 → 업데이트 전 날짜의 JSON 은 한 바이트도 바뀌지 않음
+                if (hasApp && !c.isNull(11)) j.put("app", c.getString(11))
                 arr.put(j)
             }
         }

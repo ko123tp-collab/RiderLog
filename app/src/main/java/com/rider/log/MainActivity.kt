@@ -414,6 +414,17 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
+        fun dbInfo(): String {
+            val j = JSONObject()
+            j.put("version", try { db.readableDatabase.version } catch (e: Exception) { 0 })
+            j.put("blocked", Db.blocked ?: JSONObject.NULL)
+            val arr = JSONArray()
+            Db.backups(this@MainActivity).forEach { arr.put(JSONObject().put("name", it.name).put("size", it.length())) }
+            j.put("backups", arr)
+            return j.toString()
+        }
+
+        @JavascriptInterface
         fun exportAll() {
             runOnUiThread {
                 val name = "배달기록_" + SimpleDateFormat("yyyyMMdd_HHmm", Locale.KOREA).format(Date()) + ".json"

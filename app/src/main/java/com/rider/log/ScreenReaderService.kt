@@ -33,6 +33,20 @@ class ScreenReaderService : AccessibilityService() {
         /** 자동 인식이 되는 앱 */
         fun isAuto(pkg: String) = pkg == BAEMIN || pkg == COUPANG
 
+        /** 기록에 남기는 배달 앱 이름 */
+        fun appOf(pkg: String): String? = when (pkg) { BAEMIN -> "baemin"; COUPANG -> "coupang"; else -> null }
+
+        /**
+         * 오버레이 버튼 기록의 배달 앱: 자동 인식이 켜져 있고, 인식 대상 앱(배민·쿠팡) 중 정확히 하나만
+         * 골라져 있을 때만 그 앱. 그 밖에는 null(미확인)
+         */
+        fun buttonApp(ctx: Context): String? {
+            val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            if (!p.getBoolean("on", false) || !isEnabled(ctx)) return null
+            val sel = (p.getStringSet("apps", emptySet()) ?: emptySet()).filter { isAuto(it) }
+            return if (sel.size == 1) appOf(sel[0]) else null
+        }
+
         /** 계속 번갈아 바뀌는 안내 문구 — 같은 화면으로 취급 */
         private val ROTATING = setOf("새로운 대기배달을 0 배지로 알려드려요!", "현재 위치와 가까운 배차를 찾고 있어요")
         private const val MAX_NODES = 700
@@ -187,8 +201,8 @@ class ScreenReaderService : AccessibilityService() {
         val raw = ArrayList<Recognizer.N>()
         walk(root, 0, nodes, sig, raw)
         try {
-            if (pkg == BAEMIN) TrackingService.instance?.let { recognizer.onScreen(raw, now, it) }
-            else if (pkg == COUPANG) TrackingService.instance?.let { coupang.onScreen(raw, now, it) }
+            if (pkg == BAEMIN) TrackingService.instance?.let { recognizer.onScreen(raw, now, it.sinkFor("baemin")) }
+            else if (pkg == COUPANG) TrackingService.instance?.let { coupang.onScreen(raw, now, it.sinkFor("coupang")) }
         } catch (e: Exception) {
         }
         val exact = sig.toString().hashCode()

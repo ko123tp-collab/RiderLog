@@ -39,3 +39,10 @@ test('보스 식 bossOf: 1,000원 단위 올림', () => {
   assert.equal(page.run('bossOf(' + M + ', { T: 100001, extra: 0, immediate: { fixed: 0 } })'), 121000);
   assert.equal(page.run('bossOf(' + M + ', { T: 100000, extra: 5000, immediate: { fixed: 1000 } })'), 126000);
 });
+
+test('기록 저장소 업데이트를 미루면 홈에 안내 카드 (PR 2)', () => {
+  const p = makePage({ now: seoul(2026, 12, 4, 21, 30), before: c => { c._dbBlocked = 'no_space'; } });
+  assert.match(p.run('renderHome()'), /기록 저장소를 업데이트하지 못했어요/);
+  assert.match(p.run('renderHome()'), /저장 공간이 부족/);
+  assert.doesNotMatch(page.run('renderHome()'), /기록 저장소를 업데이트하지 못했어요/);
+});
