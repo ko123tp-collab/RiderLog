@@ -926,7 +926,7 @@ function openLatestReport() {
 }
 function reportView() {
   const r = st.repOpen; if (!r) return '';
-  return '<div class="rview"><div class="rvbar" style="display:flex;flex-direction:row;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line)"><button class="btn" onclick="st.repOpen=null;render()">← 닫기</button><b style="flex:1;font-size:15px">' + repMD(r.date) + ' 운행 리포트</b><button class="btn" onclick="A.openExternal&&A.openExternal(\'' + esc(r.url) + '\')">브라우저</button></div><iframe src="' + esc(r.url) + '" title="운행 리포트"></iframe></div>';
+  return '<div class="rview"><div class="rvbar" style="display:flex;flex-direction:row;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line)"><button class="btn" onclick="st.repOpen=null;render()">← 닫기</button><b style="flex:1;font-size:15px">' + repMD(r.date) + ' 운행 리포트</b><button class="btn" onclick="' + (r.url.indexOf('/__report/') > 0 ? 'A.openReportLink&&A.openReportLink(\'' + esc(r.date) + '\')' : 'A.openExternal&&A.openExternal(\'' + esc(r.url) + '\')') + '">브라우저</button></div><iframe src="' + esc(r.url) + '" title="운행 리포트"></iframe></div>';
 }
 /** 배포용: 기록 공유 (동의해야 켜짐) */
 function shareCard() {
@@ -939,6 +939,7 @@ function shareCard() {
   } else {
     const t = S.last ? new Date(S.last).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '-';
     h += item('📤 공유 중 · ' + esc(S.name || '-'), '마지막: ' + t + (S.status ? ' · ' + esc(S.status) : ''), '<button class="btn" onclick="A.shareNow();setTimeout(render,4000)">지금 보내기</button>');
+    if (S.keyCode) h += item('🔐 기기 확인 코드 ' + esc(S.keyCode), S.keyState === 'approved' ? '승인 완료 · 리포트를 안전한 주소로 받아요' : '승인 대기 중 · 따로 하실 일은 없어요', '');
     h += item('📍 이동 경로(GPS)', S.gps ? '보내는 중 (언제든 끌 수 있어요)' : '안 보내요', '<label class="sw"><input type="checkbox" ' + (S.gps ? 'checked' : '') + ' onchange="shareGps(this.checked)"><span></span></label>');
     { const R = repInfo(); if (R) h += item('🔔 리포트 알림', '매일 아침 8시, 어제 운행 리포트가 오면 알려 드려요', '<label class="sw"><input type="checkbox" ' + (R.notify ? 'checked' : '') + ' onchange="A.setReportNotify(this.checked)"><span></span></label>'); }
     h += item('보내는 것', '운행 시간, 배달 건별 시각·단가·가게, 시간대별 주행 거리', '');
