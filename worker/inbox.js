@@ -340,7 +340,7 @@ export default {
       return res(404, 'not found');
     } catch (e) {
       // 로그에는 경로와 오류 종류만 (본문·서명·토큰은 남기지 않음)
-      console.log('error', p, String((e && e.message) || e).slice(0, 80));
+      console.log('error', p.startsWith('/v/') ? '/v/*' : p, String((e && e.message) || e).slice(0, 80)); // 링크 토큰은 경로에 있어도 지움
       return res(502, 'upstream error');
     }
   },
