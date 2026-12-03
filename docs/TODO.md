@@ -1,11 +1,11 @@
 # Rider Log — 할 일
 
 ## 진행 중 / 인수인계 (매 작업 끝에 새로 씀, 5줄 이내)
-- 한 일: 1단계 문서화(CLAUDE.md, docs/ 7개, README). 예약 작업 2개에서 날짜 고정 문구를 없애고 승인된 라이더만 분석하게 수정(원문은 riderlog-data/prompts/legacy/).
-- 확인한 것: 문서 내용을 코드와 대조, 공개 저장소에 비밀값 없음.
-- 못 한 것: 보안 적용, 분석 스크립트.
-- 다음: 보안 설계안(riderlog-data/docs/SECURITY.md) 승인 → 적용. 그 뒤 `tools/analyze.py`.
-- 주의: 이 저장소는 공개. 문서만 바꾸는 커밋은 `[skip ci]`.
+- 한 일: 보안 S0 백업 완료. S1 Worker v2 코드·자동 시험 57개(`worker/`) 병합. 배포 준비 체크리스트는 riderlog-data/docs/DEPLOY-S1-CHECKLIST.md.
+- 확인한 것: 시험 전부 통과(가짜 GitHub·KV), 공개 저장소에 비밀값·지인 id 없음.
+- 못 한 것: **기존 Worker v1 코드·설정 미확인**(변수 이름이 GH_TOKEN/REPO가 아니면 배포 전 코드 수정). Cloudflare 배포, keys.json, S3 앱.
+- 다음: 마스터가 체크리스트 A1~A4 확인 → 배포 일정 결정(새벽) → B 단계.
+- 주의: PR 병합 커밋에도 `[skip ci]`를 넣는다(PR #2 병합 때 빠져서 빌드 86이 RiderLog 릴리스에만 생김, 사용자 배포 아님).
 
 ## 구조 개선 로드맵 (이 순서, 단계마다 마스터 승인)
 1. [x] 문서화 + 작업 규칙
