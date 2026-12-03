@@ -413,10 +413,10 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
                 if (msgs.isNotEmpty()) {
                     if (Secretary.level(this) > 0) {
                         // 비서가 켜져 있으면 멈췄을 때 말하도록 줄에 넣음
-                        main.post { alerter?.chime() }
+                        if (Alerter.gameChimeOn(this)) main.post { alerter?.chime() }
                         Secretary.enqueueRaw(msgs.joinToString(" "))
                     } else main.post {
-                        alerter?.chime()
+                        if (Alerter.gameChimeOn(this)) alerter?.chime()
                         main.postDelayed({ alerter?.speak(msgs.joinToString(" ")) }, 700)
                     }
                 }
@@ -563,7 +563,7 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
                 if (now - lastSpeakTs > 8000) {
                     lastSpeakTs = now
                     val kmh = if (loc.hasSpeed()) loc.speed * 3.6 else 0.0
-                    alerter?.speak(camMessage(c.speed, kmh))
+                    alerter?.speakAlert(camMessage(c.speed, kmh))
                 }
             } else {
                 if (d < st.minDist) {

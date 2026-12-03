@@ -24,6 +24,9 @@ class Alerter(ctx: Context) {
         /** 음성 비서 전체 켜기/끄기 (배포용은 처음에 꺼져 있음) */
         fun speakOn(ctx: Context): Boolean = ctx.getSharedPreferences("voice_master", Context.MODE_PRIVATE).getBoolean("on", !BuildConfig.SHARE)
         fun setSpeakOn(ctx: Context, on: Boolean) = ctx.getSharedPreferences("voice_master", Context.MODE_PRIVATE).edit().putBoolean("on", on).apply()
+        /** 게임 효과음(퀘스트·레벨·보스 띠링) 켜기/끄기. 음성 안내와 따로 */
+        fun gameChimeOn(ctx: Context): Boolean = ctx.getSharedPreferences("app", Context.MODE_PRIVATE).getBoolean("gameChime", true)
+        fun setGameChimeOn(ctx: Context, on: Boolean) = ctx.getSharedPreferences("app", Context.MODE_PRIVATE).edit().putBoolean("gameChime", on).apply()
     }
 
     private val app = ctx.applicationContext
@@ -78,6 +81,15 @@ class Alerter(ctx: Context) {
     /** AI 음성(구글 클라우드)이 켜져 있으면 그걸로, 안 되면 폰 기본 음성으로 */
     fun speak(text: String) {
         if (!speakOn(app)) return
+        say(text)
+    }
+
+    /** 단속카메라 경고 전용: 음성 안내 스위치와 상관없이 말함 (카메라 경고 스위치는 부르는 쪽에서 확인) */
+    fun speakAlert(text: String) {
+        say(text)
+    }
+
+    private fun say(text: String) {
         if (!CloudVoice.enabled(app)) { localSpeak(text); return }
         val my = ++seq
         val hit = CloudVoice.cached(app, text)
