@@ -320,8 +320,9 @@ def quality(data, work_ms, now, missing_status=None):
         status = '정상'
     c = lambda t: sum(1 for e in data['events'] if e['type'] == t)
     accept_low = c('DELIVER') > 0 and c('ACCEPT') < c('DELIVER') / 2
+    # 유효 근무일(기준선에 넣는 날): 정상 + 2시간 이상 + 수락 기록이 완료의 절반 이상
     return {'status': status, 'gaps': gaps, 'accept_low': accept_low,
-            'valid': status == '정상' and work_ms >= 2 * H}
+            'valid': status == '정상' and work_ms >= 2 * H and not accept_low}
 
 
 # ---------- 30분 칸 ----------
