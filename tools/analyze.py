@@ -1,0 +1,601 @@
+#!/usr/bin/env python3
+"""Rider Log 하루 분석 → JSON.
+
+예약 작업(브리핑·지인 리포트)이 매번 새로 짜던 반복 계산을 한곳에 모은다.
+계산 기준은 docs/ARCHITECTURE.md "계산 기준"과 앱 원본 함수를 그대로 따른다:
+  summary  = index.html stats()  (정산 CSV = Sync.dayRow 와 같은 값)
+  trips    = index.html buildTrips()
+  동네      = assets/atlas/atlas.json 격자 (Atlas.kt 와 같은 방식)
+
+사용:
+  마스터: analyze.py --date 2026-12-03 --data <riderlog-data>
+  지인:   analyze.py --date 2026-12-02 --share <riderlog-share> --rider <id>
+  [--out 파일]  (없으면 stdout)  [--platform baemin|coupang]  [--atlas 경로]
+"""
+import argparse, json, math, os, re, sys, time
+from datetime import date as Date, datetime, timedelta, timezone
+
+KST = timezone(timedelta(hours=9))
+H = 3600_000
+DAY = 24 * H
+CUT_HOUR = 6
+COUNTED = ('OFFER', 'ACCEPT', 'REJECT', 'ARRIVE', 'READY', 'PICKUP', 'DELIVER')
+CODE_RE = re.compile(r'^([A-Z0-9]{4}|(?=[0-9A-Z]*\d)[0-9A-Z]{6})(?: · 추정)?$')
+GAP_MS = 30 * 60_000      # 인식 구멍: 이벤트 없이 30분 넘게
+GAP_MOVE_KM = 1.0         # 그동안 GPS가 이만큼 움직였으면 "움직이는데 기록 없음"
+IDLE_MS = 15 * 60_000     # 빈 시간
+STOP_MS = 6 * 60_000      # 이만큼 멈춰 있으면 휴식일 수 있음
+STOP_M = 50
+
+
+# ---------- 시간 ----------
+def kst(ts):
+    return datetime.fromtimestamp(ts / 1000, KST)
+
+def clock(ts):
+    return None if ts is None else kst(ts).strftime('%H:%M:%S')
+
+def day_from(d):
+    return int(datetime(d.year, d.month, d.day, CUT_HOUR, tzinfo=KST).timestamp() * 1000)
+
+def mins(ms):
+    return None if ms is None else round(ms / 60000, 1)
+
+
+# ---------- 동네 (Atlas.kt Grid) ----------
+class Atlas:
+    def __init__(self, path):
+        a = json.load(open(path, encoding='utf-8'))
+        self.lat0, self.lng0, self.dlat, self.dlng = a['lat0'], a['lng0'], a['dlat'], a['dlng']
+        self.rows, self.cols, self.grid = a['rows'], a['cols'], a['grid']
+        self.names = [d['name'] for d in a['dongs']]
+
+    def dong(self, lat, lng):
+        if lat is None or lng is None:
+            return None
+        r = math.floor((lat - self.lat0) / self.dlat)
+        c = math.floor((lng - self.lng0) / self.dlng)
+        if r < 0 or r >= self.rows or c < 0 or c >= self.cols:
+            return None
+        ch = self.grid[r][c]
+        return None if ch == '.' else self.names[ord(ch) - 48]
+
+
+def hav(a, b, c, d):
+    R, r = 6371000, math.pi / 180
+    x, y = math.sin((c - a) * r / 2), math.sin((d - b) * r / 2)
+    return 2 * R * math.asin(math.sqrt(x * x + math.cos(a * r) * math.cos(c * r) * y * y))
+
+def path_km(points, frm, to):
+    """index.html pathKm(): 20m~2km 사이 점프만 더함"""
+    m, last = 0.0, None
+    for p in points:
+        if p[0] < frm or p[0] > to:
+            continue
+        if last is None:
+            last = p; continue
+        d = hav(last[1], last[2], p[1], p[2])
+        if 20 <= d < 2000:
+            m += d; last = p
+    return m / 1000
+
+
+# ---------- stats() ----------
+def stats(data, frm, to, now):
+    work = 0
+    for s in data['shifts']:
+        a = max(s['start'], frm)
+        b = min(now if s.get('end') is None else s['end'], to)
+        if b > a:
+            work += b - a
+    c = {k: 0 for k in COUNTED}
+    timeout = 0
+    income = paid = 0
+    pend = None
+    waits = []
+    for e in data['events']:
+        t = e['type']
+        if t not in c:
+            continue
+        c[t] += 1
+        if t == 'REJECT' and e.get('note') and '시간초과' in str(e['note']):
+            timeout += 1
+        if t == 'DELIVER' and e.get('amount') is not None:
+            income += e['amount']; paid += 1
+        if t == 'ARRIVE':
+            pend = e
+        if t == 'PICKUP':
+            if pend and e['ts'] - pend['ts'] < H:
+                st = e['store'] if e.get('store') is not None else pend.get('store')
+                waits.append({'store': store_name(data, st), 'ms': e['ts'] - pend['ts'], 'ts': e['ts']})
+            pend = None
+    km = sum(v for k, v in (data.get('km') or {}).items() if frm <= int(k) < to) / 1000
+    calls = c['ACCEPT'] + c['REJECT']
+    wh = work / H
+    ok = wh >= 0.1
+    return {
+        'work_min': mins(work), 'work_h': round(wh, 3),
+        'deliver': c['DELIVER'], 'income': income, 'paid': paid, 'unpaid': c['DELIVER'] - paid,
+        'offers_screen': c['OFFER'],          # OFFER(콜 제안 화면) 수
+        'calls': calls,                       # 콜 수 = 수락 + 거절 (정산 CSV 콜수)
+        'accept': c['ACCEPT'], 'reject': c['REJECT'], 'timeout_reject': timeout,
+        'arrive': c['ARRIVE'], 'ready': c['READY'], 'pickup': c['PICKUP'],
+        'km': round(km, 2),
+        'accept_rate': round(c['ACCEPT'] / calls, 3) if calls else None,
+        'deliver_per_h': round(c['DELIVER'] / wh, 2) if ok else None,
+        'calls_per_h': round(calls / wh, 2) if ok else None,
+        'offers_screen_per_h': round(c['OFFER'] / wh, 2) if ok else None,
+        'income_per_h': round(income / wh) if ok and paid else None,
+        'avg_fare': round(income / paid) if paid else None,
+        'income_per_km': round(income / km) if km else None,
+        # 조리 대기(요약): 앱 stats() 기준 = 가게 도착 → 바로 다음 픽업, 1시간 미만
+        'avg_wait_min': mins(sum(w['ms'] for w in waits) / len(waits)) if waits else None,
+        'wait_n': len(waits),
+    }
+
+
+def store_name(data, sid):
+    if sid is None:
+        return None
+    s = data['store_map'].get(sid)
+    return s['name'] if s else None
+
+
+# ---------- buildTrips() ----------
+class Trip:
+    __slots__ = ('accept', 'offer', 'arrive', 'ready', 'pickup', 'deliver', 'store', 'code',
+                 'no', 'start', 'end', 'fare', 'estimated', 'go', 'prev', 'via')
+
+    def __init__(self, store=None, code=None):
+        for k in self.__slots__:
+            setattr(self, k, None)
+        self.store, self.code = store, code
+
+    def get(self, k):
+        return getattr(self, k)
+
+
+def code_of(e):
+    n = e.get('note')
+    if not n or not isinstance(n, str):
+        return None
+    m = CODE_RE.match(n)
+    return m.group(1) if m else None
+
+
+def build_trips(data):
+    trips, opn, bundles = [], [], []
+    evs = data['events']
+
+    def name_of(e):
+        nm = store_name(data, e.get('store'))
+        if nm:
+            return nm
+        if e['type'] in ('ACCEPT', 'OFFER') and e.get('note'):
+            return str(e['note']).split(' · ')[0]
+        return None
+
+    def later_deliver(i, c):
+        return any(evs[j]['type'] == 'DELIVER' and code_of(evs[j]) == c for j in range(i + 1, len(evs)))
+
+    def remove(t):
+        for i, x in enumerate(opn):
+            if x is t:
+                del opn[i]; return
+
+    last_offer = None
+    for ei, e in enumerate(evs):
+        t_ = e['type']
+        if t_ == 'OFFER':
+            last_offer = e; continue
+        if t_ == 'REJECT':
+            last_offer = None; continue
+        if t_ == 'ACCEPT':
+            off = last_offer if last_offer and e['ts'] - last_offer['ts'] < 90000 else None
+            t = Trip(name_of(e) or (name_of(off) if off else None))
+            t.accept, t.offer = e, off
+            bm = re.search(r' · 묶음:(.+)$', e['note']) if e.get('note') else None
+            if bm:
+                bundles.append({'accept': e, 'stores': bm.group(1).split('|'), 'used': [t.store]})
+            trips.append(t); opn.append(t); last_offer = None
+            continue
+        if t_ not in ('ARRIVE', 'READY', 'PICKUP', 'DELIVER'):
+            continue
+        k, c, nm = t_.lower(), code_of(e), name_of(e)
+        for oi in range(len(opn) - 1, -1, -1):
+            x = opn[oi]
+            lt = max((x.get(q)['ts'] if x.get(q) else 0) for q in ('accept', 'arrive', 'ready', 'pickup'))
+            if lt and e['ts'] - lt > 3 * H:
+                del opn[oi]
+        same = [x for x in opn if not x.get(k) and x.store == nm] if nm else []
+        if c and len(c) == 6:
+            t = next((x for x in opn if x.code == c), None) or next((x for x in same if not x.code), None)
+            if not t:
+                t = Trip(nm); trips.append(t); opn.append(t)
+                b = next((b for b in bundles if nm and nm in b['stores'] and nm not in b['used']
+                          and e['ts'] - b['accept']['ts'] < 3 * H), None) if nm else None
+                if b:
+                    t.accept = b['accept']; b['used'].append(nm)
+            setattr(t, k, e)
+            if not t.code: t.code = c
+            if not t.store and nm: t.store = nm
+            if t_ == 'DELIVER': remove(t)
+            continue
+        t = ((next((x for x in opn if x.code == c), None) if c else None)
+             or (next((x for x in same if x.pickup), None) if k == 'deliver' else None)
+             or next((x for x in same if not x.code or not c), None)
+             or next((x for x in opn if not x.get(k) and (not x.code or not c)), None))
+        if not t and t_ == 'DELIVER':
+            held = [x for x in opn if x.pickup and not x.deliver and not (x.code and later_deliver(ei, x.code))]
+            held.sort(key=lambda x: x.pickup['ts'])
+            t = held[0] if held else None
+        if not t:
+            t = Trip(nm); trips.append(t); opn.append(t)
+        setattr(t, k, e)
+        if c and not t.code: t.code = c
+        if not t.store and nm: t.store = nm
+        if t_ == 'DELIVER': remove(t)
+
+    for i, t in enumerate(trips):
+        t.no = i + 1
+        t.start = (t.accept or t.arrive or t.pickup or t.deliver)['ts']
+        t.end = (t.deliver or t.pickup or t.arrive or t.accept)['ts']
+        if t.deliver and t.deliver.get('amount') is not None:
+            t.fare = t.deliver['amount']
+        else:
+            t.fare = t.offer.get('amount') if t.offer else None
+        t.estimated = bool(t.deliver and t.deliver.get('note') and re.search(r' · 추정$', str(t.deliver['note'])))
+    for t in trips:
+        t.go, t.prev, t.via = t.start, None, []
+        reach = (t.arrive or t.pickup or t.deliver or t.accept)['ts']
+        for x in trips:
+            if x is t or not x.deliver:
+                continue
+            dt = x.deliver['ts']
+            if t.start < dt <= reach and dt >= t.go:
+                t.go, t.prev = dt, x
+            if t.pickup and t.deliver and t.pickup['ts'] < dt < t.deliver['ts']:
+                t.via.append(x)
+    return trips
+
+
+# ---------- 데이터 읽기 ----------
+def read_json(p):
+    try:
+        with open(p, encoding='utf-8-sig') as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return None
+
+
+def load_day(src, d):
+    """근무일 하나. 없으면 None. 앱 load()+sliceEvents()와 같게 이벤트는 근무일 안만."""
+    key = d.isoformat()
+    if src['kind'] == 'master':
+        raw = read_json(os.path.join(src['dir'], 'days', key + '.json'))
+        stores = src['stores']
+    else:
+        raw = read_json(os.path.join(src['dir'], 'riders', src['rider'], 'days', key + '.json'))
+        stores = (raw or {}).get('stores') or []
+    if raw is None:
+        return None
+    frm = day_from(d)
+    to = frm + DAY
+    evs = [e for e in raw.get('events', []) if frm <= e['ts'] < to]
+    evs.sort(key=lambda e: (e['ts'], e.get('id', 0)))
+    return {'shifts': raw.get('shifts', []), 'events': evs, 'km': raw.get('km') or {},
+            'points': sorted(raw.get('points') or [], key=lambda p: p[0]),
+            'store_map': {s['id']: s for s in stores}, 'from': frm, 'to': to}
+
+
+def platform_of(data, hint):
+    offers = [e for e in data['events'] if e['type'] == 'OFFER']
+    if offers:
+        empty = sum(1 for e in offers if e.get('amount') is None)
+        return 'coupang' if empty > len(offers) / 2 else 'baemin'
+    return hint or 'unknown'
+
+
+# ---------- 데이터 품질 ----------
+def quality(data, work_ms, now, missing_status=None):
+    if data is None:
+        return {'status': missing_status or '없음', 'gaps': [], 'valid': False}
+    ends = [(s['start'], now if s.get('end') is None else s['end']) for s in data['shifts']]
+    anchors = sorted(e['ts'] for e in data['events'] if e['type'] in COUNTED)
+    gaps = []
+    for a, b in ends:
+        marks = [a] + [t for t in anchors if a <= t <= b] + [b]
+        for p, q in zip(marks, marks[1:]):
+            if q - p > GAP_MS:
+                km = path_km(data['points'], p, q)
+                if km >= GAP_MOVE_KM:
+                    gaps.append({'from': clock(p), 'to': clock(q), 'min': mins(q - p), 'km': round(km, 2)})
+    if not data['shifts']:
+        status = '운행 없음'
+    elif not anchors:
+        status = '인식 안 됨' if data['points'] else '이벤트 없음'
+    elif gaps:
+        status = '부분 기록'
+    else:
+        status = '정상'
+    c = lambda t: sum(1 for e in data['events'] if e['type'] == t)
+    accept_low = c('DELIVER') > 0 and c('ACCEPT') < c('DELIVER') / 2
+    return {'status': status, 'gaps': gaps, 'accept_low': accept_low,
+            'valid': status == '정상' and work_ms >= 2 * H}
+
+
+# ---------- 30분 칸 ----------
+def slots30(data, atlas, now):
+    frm = data['from']
+    rows = {}
+
+    def row(ts):
+        i = int((ts - frm) // (30 * 60_000))
+        if i not in rows:
+            rows[i] = {'slot': kst(frm + i * 30 * 60_000).strftime('%H:%M'), 'work_min': 0.0,
+                       'offers_screen': 0, 'calls': 0, 'accept': 0, 'reject': 0,
+                       'deliver': 0, 'income': 0, '_dong': {}}
+        return rows[i]
+
+    for s in data['shifts']:
+        a, b = max(s['start'], frm), min(now if s.get('end') is None else s['end'], data['to'])
+        t = a
+        while t < b:
+            nxt = min(b, frm + (int((t - frm) // 1800000) + 1) * 1800000)
+            row(t)['work_min'] += (nxt - t) / 60000
+            t = nxt
+    for e in data['events']:
+        t = e['type']
+        if t not in COUNTED:
+            continue
+        r = row(e['ts'])
+        if t == 'OFFER': r['offers_screen'] += 1
+        if t in ('ACCEPT', 'REJECT'): r['calls'] += 1; r['accept' if t == 'ACCEPT' else 'reject'] += 1
+        if t == 'DELIVER':
+            r['deliver'] += 1
+            if e.get('amount') is not None: r['income'] += e['amount']
+    for p in data['points']:
+        if data['from'] <= p[0] < data['to']:
+            dn = atlas.dong(p[1], p[2])
+            if dn:
+                d = row(p[0])['_dong']; d[dn] = d.get(dn, 0) + 1
+    out = []
+    for i in sorted(rows):
+        r = rows[i]
+        dg = r.pop('_dong')
+        r['dong'] = max(dg, key=dg.get) if dg else None
+        r['work_min'] = round(r['work_min'], 1)
+        if r['work_min'] or r['calls'] or r['deliver'] or r['offers_screen']:
+            out.append(r)
+    return out
+
+
+def km_by_hour(data):
+    return [{'hour': kst(int(k)).strftime('%H:00'), 'km': round(v / 1000, 2)}
+            for k, v in sorted(data['km'].items(), key=lambda kv: int(kv[0]))
+            if data['from'] <= int(k) < data['to']]
+
+
+# ---------- 건별 / 빈 시간 / 동네 ----------
+def loc(data, e):
+    if e is None:
+        return None, None
+    if e.get('lat') is not None:
+        return e['lat'], e['lng']
+    s = data['store_map'].get(e.get('store'))
+    return (s.get('lat'), s.get('lng')) if s else (None, None)
+
+
+def trip_rows(data, trips, atlas):
+    out = []
+    for t in trips:
+        pe = t.arrive or t.pickup
+        wait = None
+        if t.arrive and t.pickup:
+            wait = t.pickup['ts'] - t.arrive['ts']
+        out.append({
+            'no': t.no, 'store': t.store,
+            'pickup_dong': atlas.dong(*loc(data, pe)) if pe else None,
+            'drop_dong': atlas.dong(*loc(data, t.deliver)) if t.deliver else None,
+            'accept': clock(t.accept and t.accept['ts']), 'go': clock(t.go),
+            'arrive': clock(t.arrive and t.arrive['ts']), 'pickup': clock(t.pickup and t.pickup['ts']),
+            'deliver': clock(t.deliver and t.deliver['ts']),
+            'to_store_min': mins(t.arrive['ts'] - t.go) if t.arrive and t.accept else None,
+            # 조리 대기(건별): 그 주문의 가게 도착 → 그 주문의 픽업. 0초·1시간 이상은 정상 값에서 뺌
+            'wait_min': mins(wait) if wait is not None and 0 < wait < H else None,
+            'wait_odd': wait is not None and not (0 < wait < H),
+            'deliver_min': mins(t.deliver['ts'] - t.pickup['ts']) if t.pickup and t.deliver else None,
+            'fare': t.fare, 'estimated': t.estimated,
+            'bundle_with': [x.no for x in t.via], 'after': t.prev.no if t.prev else None,
+            'done': t.deliver is not None,
+        })
+    return out
+
+
+def stopped_max(points, frm, to):
+    best, anc = 0, None
+    for p in points:
+        if p[0] < frm or p[0] > to:
+            continue
+        if anc is None or hav(anc[1], anc[2], p[1], p[2]) > STOP_M:
+            anc = p
+        best = max(best, p[0] - anc[0])
+    return best
+
+
+def idle_gaps(data, trips, atlas, now):
+    """완료 시점에 들고 있는 주문이 없으면 → 다음 수락까지 (근무 중일 때만)"""
+    accepts = sorted(e['ts'] for e in data['events'] if e['type'] == 'ACCEPT')
+    shifts = [(s['start'], now if s.get('end') is None else s['end']) for s in data['shifts']]
+    out = []
+    for t in trips:
+        if not t.deliver:
+            continue
+        T = t.deliver['ts']
+        if any(x is not t and x.start < T and (x.deliver is None or x.deliver['ts'] > T) and x.end > T for x in trips):
+            continue
+        sh = next(((a, b) for a, b in shifts if a <= T <= b), None)
+        if not sh:
+            continue
+        # 다음 수락까지. 수락 인식이 빠져 다음 건이 먼저 시작되면 그 건 시작(가게 도착 등)까지만
+        nxt = next((a for a in accepts if a > T), None)
+        nxt_trip = min((x.start for x in trips if x.start > T), default=None)
+        end, until = sh[1], 'shift_end'
+        if nxt_trip is not None and nxt_trip <= end:
+            end, until = nxt_trip, 'next_trip'
+        if nxt is not None and nxt <= end:
+            end, until = nxt, 'accept'
+        acc = next((e for e in data['events'] if e['type'] == 'ACCEPT' and e['ts'] == end), None)
+        out.append({'from': clock(T), 'to': clock(end), 'min': mins(end - T), 'until': until,
+                    'dong': atlas.dong(*loc(data, t.deliver)),
+                    'next_dong': atlas.dong(*loc(data, acc)) if acc else None,
+                    'moved_km': round(path_km(data['points'], T, end), 2),
+                    'stop_max_min': mins(stopped_max(data['points'], T, end))})
+    return out
+
+
+def group_waits(trows):
+    g = {}
+    for r in trows:
+        if r['store'] and r['wait_min'] is not None:
+            g.setdefault(r['store'], []).append(r['wait_min'])
+    return sorted(({'store': k, 'n': len(v), 'avg_min': round(sum(v) / len(v), 1), 'max_min': max(v)}
+                   for k, v in g.items()), key=lambda x: -x['avg_min'])
+
+
+def dong_table(trows, idles):
+    g = {}
+    for r in trows:
+        if r['pickup_dong']:
+            g.setdefault(r['pickup_dong'], {'dong': r['pickup_dong'], 'pickups': 0, 'drops': 0, '_next': []})['pickups'] += 1
+        if r['drop_dong']:
+            g.setdefault(r['drop_dong'], {'dong': r['drop_dong'], 'pickups': 0, 'drops': 0, '_next': []})['drops'] += 1
+    for i in idles:
+        if i['dong'] and i['until'] == 'accept':
+            g.setdefault(i['dong'], {'dong': i['dong'], 'pickups': 0, 'drops': 0, '_next': []})['_next'].append(i['min'])
+    out = []
+    for v in g.values():
+        n = v.pop('_next')
+        v['next_call_n'] = len(n)
+        v['next_call_avg_min'] = round(sum(n) / len(n), 1) if n else None
+        out.append(v)
+    return sorted(out, key=lambda x: -(x['pickups'] + x['drops']))
+
+
+# ---------- 하루 ----------
+def analyze_day(src, d, atlas, now, hint, deep=True):
+    data = load_day(src, d)
+    if data is None:
+        miss = '없음'
+        if src['kind'] == 'share' and src.get('last') is not None and src['last'] < day_from(d) + DAY:
+            miss = '미수집'
+        return {'date': d.isoformat(), 'quality': quality(None, 0, now, miss)}, None
+    s = stats(data, data['from'], data['to'], now)
+    q = quality(data, s['work_min'] * 60000, now)
+    out = {'date': d.isoformat(), 'weekday': '월화수목금토일'[d.weekday()],
+           'platform': platform_of(data, hint), 'quality': q, 'summary': s}
+    if deep:
+        trips = build_trips(data)
+        trows = trip_rows(data, trips, atlas)
+        idles = idle_gaps(data, trips, atlas, now)
+        out['shifts'] = [{'start': clock(x['start']), 'end': clock(x.get('end'))} for x in data['shifts']]
+        out['slots30'] = slots30(data, atlas, now)
+        out['km_by_hour'] = km_by_hour(data)
+        out['trips'] = trows
+        out['bundle_n'] = sum(1 for r in trows if r['bundle_with'])
+        out['idle'] = [i for i in idles if i['min'] >= IDLE_MS / 60000]
+        out['waits_by_store'] = group_waits(trows)
+        out['dongs'] = dong_table(trows, idles)
+    return out, data
+
+
+def baseline(src, d, atlas, now, hint):
+    days, agg, slots = [], {}, {}
+    for i in range(1, 15):
+        dd = d - timedelta(days=i)
+        r, data = analyze_day(src, dd, atlas, now, hint, deep=False)
+        if data is None:
+            continue
+        s = r['summary']
+        days.append({'date': r['date'], 'weekday': r['weekday'], 'status': r['quality']['status'],
+                     'valid': r['quality']['valid'], 'work_min': s['work_min'], 'deliver': s['deliver'],
+                     'income': s['income'], 'income_per_h': s['income_per_h'], 'deliver_per_h': s['deliver_per_h'],
+                     'calls_per_h': s['calls_per_h'], 'offers_screen_per_h': s['offers_screen_per_h'],
+                     'avg_fare': s['avg_fare'], 'km': s['km']})
+        if not r['quality']['valid']:
+            continue
+        for k in ('work_min', 'deliver', 'income', 'calls', 'offers_screen', 'km', 'paid'):
+            agg[k] = agg.get(k, 0) + s[k]
+        for sl in slots30(data, atlas, now):
+            a = slots.setdefault(sl['slot'], {'days': 0, 'work_min': 0, 'offers_screen': 0, 'calls': 0, 'deliver': 0, 'income': 0})
+            a['days'] += 1
+            for k in ('work_min', 'offers_screen', 'calls', 'deliver', 'income'):
+                a[k] += sl[k]
+    valid = [x for x in days if x['valid']]
+    avg = None
+    if valid:
+        wh = agg['work_min'] / 60
+        avg = {'days': len(valid),
+               'deliver_per_h': round(agg['deliver'] / wh, 2), 'calls_per_h': round(agg['calls'] / wh, 2),
+               'offers_screen_per_h': round(agg['offers_screen'] / wh, 2), 'income_per_h': round(agg['income'] / wh),
+               'avg_fare': round(agg['income'] / agg['paid']) if agg['paid'] else None,
+               'income_per_km': round(agg['income'] / agg['km']) if agg['km'] else None}
+    per_slot = []
+    for k in sorted(slots, key=lambda k: (int(k[:2]) - CUT_HOUR) % 24 * 60 + int(k[3:])):
+        a = slots[k]
+        h = a['work_min'] / 60
+        per_slot.append({'slot': k, 'days': a['days'], 'work_min': round(a['work_min'], 1),
+                         'offers_screen_per_h': round(a['offers_screen'] / h, 2) if h >= 0.1 else None,
+                         'calls_per_h': round(a['calls'] / h, 2) if h >= 0.1 else None,
+                         'deliver_per_h': round(a['deliver'] / h, 2) if h >= 0.1 else None,
+                         'income_per_h': round(a['income'] / h) if h >= 0.1 else None})
+    same = (d - timedelta(days=7)).isoformat()
+    return {'range': [(d - timedelta(days=14)).isoformat(), (d - timedelta(days=1)).isoformat()],
+            'valid_days': len(valid), 'avg': avg, 'same_weekday': next((x for x in days if x['date'] == same), None),
+            'days': days, 'slots30': per_slot}
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--date', required=True)
+    ap.add_argument('--data', help='riderlog-data 폴더 (마스터)')
+    ap.add_argument('--share', help='riderlog-share 폴더 (지인)')
+    ap.add_argument('--rider')
+    ap.add_argument('--platform', choices=['baemin', 'coupang'], help='OFFER가 없을 때 쓸 플랫폼')
+    ap.add_argument('--atlas', default=os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                                    '..', 'app', 'src', 'main', 'assets', 'atlas', 'atlas.json'))
+    ap.add_argument('--now', type=int, help='끝 안 난 운행의 기준 시각(ms). 기본은 지금')
+    ap.add_argument('--out')
+    a = ap.parse_args()
+    d = Date.fromisoformat(a.date)
+    now = a.now or int(time.time() * 1000)
+    atlas = Atlas(a.atlas)
+    if a.data:
+        src = {'kind': 'master', 'dir': a.data, 'stores': read_json(os.path.join(a.data, 'stores.json')) or []}
+        who = 'master'
+        hint = a.platform or 'baemin'
+    elif a.share and a.rider:
+        prof = read_json(os.path.join(a.share, 'riders', a.rider, 'profile.json')) or {}
+        last = None
+        if prof.get('last'):
+            last = int(datetime.fromisoformat(prof['last'].replace('Z', '+00:00')).timestamp() * 1000)
+        src = {'kind': 'share', 'dir': a.share, 'rider': a.rider, 'last': last}
+        who = a.rider
+        hint = a.platform
+    else:
+        ap.error('--data 또는 --share/--rider 가 필요해요')
+    day, _ = analyze_day(src, d, atlas, now, hint)
+    out = {'version': 1, 'who': who, 'generated': datetime.now(KST).isoformat(timespec='seconds'),
+           **day, 'baseline': baseline(src, d, atlas, now, hint)}
+    if src['kind'] == 'share':
+        out['app_version'] = prof.get('app')
+    txt = json.dumps(out, ensure_ascii=False, indent=1)
+    if a.out:
+        with open(a.out, 'w', encoding='utf-8') as f:
+            f.write(txt)
+    else:
+        sys.stdout.write(txt + '\n')
+
+
+if __name__ == '__main__':
+    main()
