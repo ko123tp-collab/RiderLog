@@ -986,7 +986,6 @@ function setupCard() {
       h += item(x[1] + ' <small class="muted">필수</small>', p[x[0]] ? '<span style="color:var(--ok)">허용됨</span>' : x[2], p[x[0]] ? '' : '<button class="btn pri" onclick="' + x[3] + '">허용하러 가기</button>');
       if (x[0] === 'a11y' && !p.a11y && p.restrictedLikely) h += '<div class="muted" style="font-size:12px;margin:-2px 0 8px">회색으로 막혀 있으면: 앱 정보 → 오른쪽 위 ⋮ → 제한된 설정 허용 <button class="btn" style="padding:4px 8px" onclick="A.openAppInfo()">앱 정보</button></div>';
     }
-    h += item('🪟 다른 앱 위에 표시 <small class="muted">선택</small>', p.overlay ? '허용됨' : '오버레이 버튼을 쓸 때만 필요해요', p.overlay ? '' : '<button class="btn" onclick="A.openOverlaySettings&&A.openOverlaySettings()">열기</button>');
     h += item('🔋 배터리 최적화 제외 <small class="muted">선택</small>', p.battery ? '허용됨' : '운행 중 기록이 끊기지 않게 해 줘요', p.battery ? '' : '<button class="btn" onclick="A.openBatterySettings()">열기</button>');
   }
   h += '<div class="row" style="margin-top:10px"><button class="btn" style="flex:1" onclick="setTab(\'settings\')">집 위치·소리 설정</button><button class="btn pri" style="flex:1" onclick="setupLater()">나중에 하기</button></div></div>';
@@ -1022,7 +1021,6 @@ function dbBlockedCard() {
 }
 function renderSettings() {
   const mode = A.getTheme ? A.getTheme() : 'system';
-  const ov = A.getOverlay ? A.getOverlay() : false;
   let h = basicCard() + '<div class="sec">화면</div><div class="card list" style="padding-top:6px;padding-bottom:6px">';
   h += '<div style="padding:10px 0"><div class="tt" style="font-weight:700;margin-bottom:8px">테마</div><div class="seg" style="margin:0">' +
     [['system', '시스템'], ['light', '라이트'], ['dark', '다크']].map(m => '<button class="' + (mode === m[0] ? 'on' : '') + '" onclick="setThemeMode(\'' + m[0] + '\')">' + m[1] + '</button>').join('') + '</div></div>';
@@ -1032,13 +1030,10 @@ function renderSettings() {
     '</div><div class="muted" style="font-size:12px;margin-top:6px">지금처럼: 홈은 실수령, 기록은 배달 앱 금액(세전)</div></div>';
   h += '</div>';
   h += '<div class="sec">운행</div><div class="card list" style="padding-top:4px;padding-bottom:4px">';
-  h += item('오버레이 버튼', '배달 앱 위에 수락·도착·픽업·완료 버튼을 띄워요. 자동 인식을 쓰면 꺼 둬도 돼요.',
-    '<label class="sw"><input type="checkbox" ' + (ov ? 'checked' : '') + ' onchange="A.setOverlay(this.checked)"><span></span></label>');
   h += item('후면 단속 카메라', camSummary(), '<button class="btn" onclick="setTab(\'cams\')">열기</button>');
   h += item('배터리 최적화 제외', '삼성 폰은 이걸 해야 운행 중 기록이 끊기지 않아요.', '<button class="btn" onclick="A.openBatterySettings()">열기</button>');
   h += '</div>';
-  h += voiceCard();
-  h += secCard();
+  if (!appInfo().share) h += voiceCard() + secCard(); // 배포용(S): AI 음성·운행 비서 없음
   h += '<div class="sec">배달 화면 자동 인식 · 화면 기록</div>' + captureCard(true);
   h += appInfo().share ? shareCard() : syncCard();
   h += '<div class="sec">데이터</div><div class="card list" style="padding-top:4px;padding-bottom:4px">';
@@ -2593,7 +2588,7 @@ function moneyGoal(C) {
   if (cur === 'auto') h += '<div class="muted" style="font-size:12px;margin-top:8px">고정비·생활비로 하루 보스를 자동으로 정해요 (지금까지 방식).</div>';
   if (cur === 'manual') h += item('하루 목표 (실수령 기준)', G.money.amount ? num(G.money.amount) + '원' : '아직 안 정했어요', '<button class="btn" onclick="const n=askNum(\'하루 목표 금액 (실수령 기준, 원)\',' + (+G.money.amount || 0) + ',1000,2000000);if(n!=null)setGoal({money:{amount:n}})">바꾸기</button>') +
     '<div class="muted" style="font-size:12px">정산 나눠 담기·저축 계획은 지금처럼 고정비 기준으로 계산해요.</div>';
-  if (cur === 'count') h += item('하루 목표 건수', G.count.daily ? G.count.daily + '건' : '아직 안 정했어요', '<button class="btn" onclick="const n=askNum(\'하루 목표 건수 (1~200)\',' + (G.count.daily || '') + ',1,200);if(n!=null)setGoal({count:{daily:n}})">바꾸기</button>');
+  if (cur === 'count') h += item('하루 목표 건수', G.count.daily ? G.count.daily + '건' : '아직 안 정했어요', '<button class="btn" onclick="const n=askNum(\'하루 목표 건수 (1~200)\',' + (G.count.daily || 'null') + ',1,200);if(n!=null)setGoal({count:{daily:n}})">바꾸기</button>');
   h += '</div>';
   // 오늘 진행
   h += '<div class="card"><h2>오늘 진행</h2>';
@@ -2610,8 +2605,20 @@ function moneyGoal(C) {
   return h + promoCard(C);
 }
 /* 주간 프로모션: 주 = 수요일 06:00 ~ 다음 수요일 06:00 직전 */
+/* 플랫폼별 값(by[플랫폼])과 공통 값(platform, workDays). 예전(한 벌) 설정은 선택돼 있던 플랫폼 몫으로 옮김 */
+const PROMO_OWN = ['weekTarget', 'payFrom', 'perCall', 'adjust', 'paid'];
+function promoNorm(raw) {
+  if (!raw) return null;
+  const pl = raw.platform || 'baemin', by = Object.assign({}, raw.by);
+  if (!raw.by) { const o = {}; for (const k of PROMO_OWN) if (raw[k] !== undefined) o[k] = raw[k]; by[pl] = o; }
+  return { platform: pl, workDays: raw.workDays || {}, by };
+}
+function promoView(raw) {
+  const n = promoNorm(raw);
+  return n && Object.assign({ weekTarget: null, payFrom: 1, perCall: 0 }, n.by[n.platform] || {}, { platform: n.platform, workDays: n.workDays });
+}
 function promoState(M, now) {
-  const p = goalCfg(M).promo;
+  const p = promoView(goalCfg(M).promo);
   if (!p) return null;
   const wf = dayFrom(wkStart(workDate(now))), wk = key(wkStart(workDate(now)));
   const evs = load(wf, wf + 7 * DAY).events.filter(e => e.type === 'DELIVER');
@@ -2637,7 +2644,14 @@ function promoState(M, now) {
   return { p, wk, count, unknown, adjusted, target, R, D, manualD: manualD != null, daily: R != null && D > 0 ? Math.ceil(R / D) : null, est,
     status: paid != null ? 'paid' : target && count < target ? 'pending' : 'est', paid };
 }
-function setPromo(patch) { const G = goalCfg({ settings: mSettings() }); setGoal({ promo: Object.assign({ platform: 'baemin', weekTarget: null, payFrom: 1, perCall: 0 }, G.promo || {}, patch) }); }
+function setPromo(patch) {
+  const n = promoNorm(goalCfg({ settings: mSettings() }).promo) || { platform: 'baemin', workDays: {}, by: {} };
+  if (patch.platform) n.platform = patch.platform;
+  if (patch.workDays) n.workDays = patch.workDays;
+  const own = {}; for (const k of PROMO_OWN) if (k in patch) own[k] = patch[k];
+  n.by = Object.assign({}, n.by, { [n.platform]: Object.assign({}, n.by[n.platform], own) });
+  setGoal({ promo: n });
+}
 function promoCard(C) {
   const s = promoState(C.M, Date.now());
   let h = '<div class="card"><div class="row between"><h2 style="margin:0">주간 프로모션</h2>' + (s ? '<button class="btn" onclick="if(confirm(\'프로모션 설정을 지울까요?\'))setGoal({promo:null})">끄기</button>' : '') + '</div>';
@@ -2654,7 +2668,7 @@ function promoCard(C) {
   h += '<div class="row" style="gap:6px;margin-top:10px;flex-wrap:wrap">' +
     '<button class="btn" onclick="const n=askNum(\'배달 앱에 보이는 이번 주 건수\',' + s.count + ',0,10000);if(n!=null)setPromo({adjust:{week:\'' + s.wk + '\',count:n,ts:Date.now()}})">건수 맞추기</button>' +
     '<button class="btn" onclick="const n=askNum(\'이번 주 남은 근무일 (직접 지정)\',' + s.D + ',0,7);if(n!=null){const w=Object.assign({},(goalCfg({settings:mSettings()}).promo||{}).workDays);w[\'' + s.wk + '\']=n;setPromo({workDays:w})}">근무일 지정</button>' +
-    '<button class="btn" onclick="const n=askNum(\'실제 지급액(원)\',' + (s.paid || '') + ',0,10000000);if(n!=null){const w=Object.assign({},(goalCfg({settings:mSettings()}).promo||{}).paid);w[\'' + s.wk + '\']=n;setPromo({paid:w})}">지급액 입력</button></div>';
+    '<button class="btn" onclick="const n=askNum(\'실제 지급액(원)\',' + (s.paid || 'null') + ',0,10000000);if(n!=null){const w=Object.assign({},(promoView(goalCfg({settings:mSettings()}).promo)||{}).paid);w[\'' + s.wk + '\']=n;setPromo({paid:w})}">지급액 입력</button></div>';
   return h + '</div>';
 }
 function moneyToday(C) {
