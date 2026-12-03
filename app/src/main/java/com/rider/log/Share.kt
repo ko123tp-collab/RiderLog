@@ -3,8 +3,6 @@ package com.rider.log
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.text.SimpleDateFormat
@@ -22,7 +20,6 @@ import java.util.Locale
 object Share {
 
     private const val PREFS = "share"
-    private const val INBOX = "https://riderlog-inbox.ko123tp.workers.dev/upload"
 
     fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -48,6 +45,7 @@ object Share {
             .put("last", p.getLong("last", 0L))
             .put("status", p.getString("status", ""))
             .put("ok", p.getBoolean("ok", false))
+            .let { if (it.getBoolean("on")) Auth.statusJson(ctx, it) else it }
             .toString()
     }
 
@@ -91,6 +89,7 @@ object Share {
 
     /** 최근 3근무일(새벽 6시 기준) 중 바뀐 날만 보낸다. 실패한 날은 다음 기회에 다시 */
     private fun run(ctx: Context): Pair<Boolean, String> {
+        Auth.pairIfNeeded(ctx)
         val p = prefs(ctx)
         val gps = p.getBoolean("gps", false)
         val name = p.getString("name", "") ?: ""
@@ -121,7 +120,7 @@ object Share {
                 .toString().toByteArray()
             val h = sha(data.toString().toByteArray() + name.toByteArray())
             if (hashes.optString(day) == h) continue
-            post(body)
+            post(ctx, body)
             hashes.put(day, h)
             p.edit().putString("hashes", hashes.toString()).apply()
             sent++
@@ -165,21 +164,9 @@ object Share {
         return out
     }
 
-    private fun post(body: ByteArray) {
-        val c = (URL(INBOX).openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            doOutput = true
-            setRequestProperty("Content-Type", "application/json")
-            connectTimeout = 15000
-            readTimeout = 60000
-        }
-        c.outputStream.use { it.write(body) }
-        val code = c.responseCode
-        val msg = try {
-            (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() }?.take(120) ?: ""
-        } catch (e: Exception) { "" }
-        c.disconnect()
-        if (code !in 200..299) throw Exception("수신함 응답 $code ${msg.trim()}")
+    private fun post(ctx: Context, body: ByteArray) {
+        val r = Auth.post(ctx, "/upload", body, 60000)
+        if (r.code !in 200..299) throw Exception("수신함 응답 ${r.code} ${r.text.trim()}")
     }
 }
 
@@ -190,7 +177,6 @@ object Share {
  * 운행 중이면 오늘 파일은 아직 쓰는 중이라 건너뛴다.
  */
 object CaptureUpload {
-    private const val URL_CAP = "https://riderlog-inbox.ko123tp.workers.dev/capture"
     private const val PART = 1_500_000
 
     @Volatile var busy = false
@@ -233,7 +219,7 @@ object CaptureUpload {
                             .put("file", f.name + ".gz").put("part", p + 1).put("parts", parts)
                             .put("data", android.util.Base64.encodeToString(chunk, android.util.Base64.NO_WRAP))
                             .toString().toByteArray()
-                        post(body)
+                        post(app, body)
                     }
                     f.delete()
                     sentFiles++
@@ -249,16 +235,8 @@ object CaptureUpload {
         }.start()
     }
 
-    private fun post(body: ByteArray) {
-        val c = (URL(URL_CAP).openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"; doOutput = true
-            setRequestProperty("Content-Type", "application/json")
-            connectTimeout = 15000; readTimeout = 90000
-        }
-        c.outputStream.use { it.write(body) }
-        val code = c.responseCode
-        val msg = try { (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() }?.take(120) ?: "" } catch (e: Exception) { "" }
-        c.disconnect()
-        if (code !in 200..299) throw Exception("수신함 응답 $code ${msg.trim()}")
+    private fun post(ctx: Context, body: ByteArray) {
+        val r = Auth.post(ctx, "/capture", body, 90000)
+        if (r.code !in 200..299) throw Exception("수신함 응답 ${r.code} ${r.text.trim()}")
     }
 }

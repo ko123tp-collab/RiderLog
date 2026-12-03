@@ -57,9 +57,43 @@ object Report {
         try { ctx.getSystemService(NotificationManager::class.java)?.cancel(7801) } catch (e: Exception) {}
     }
 
+    /** 앱 안에서 여는 비공개 리포트 주소(MainActivity가 가로채서 보안 수신함에서 받아 옴) */
+    const val LOCAL = "https://ko123tp-collab.github.io/__report/"
+
+    /** 기기 키가 승인됐으면 보안 수신함에서 목록을 받는다. 실패하면 null(공개 주소로 넘어감). */
+    private fun fetchSecure(ctx: Context): Boolean? {
+        if (!Auth.approved(ctx)) return null
+        val r = try { Auth.signed(ctx, "GET", "/report/list") } catch (e: Exception) { return null }
+        if (r.code !in 200..299) return null
+        val arr = try { JSONObject(String(r.bytes)).optJSONArray("reports") ?: JSONArray() } catch (e: Exception) { return null }
+        val out = JSONArray()
+        (0 until arr.length()).map { arr.getJSONObject(it) }.filter { it.optString("date").length == 10 }
+            .sortedByDescending { it.optString("date") }
+            .forEach { out.put(JSONObject().put("date", it.optString("date")).put("title", it.optString("title")).put("url", LOCAL + it.optString("date"))) }
+        prefs(ctx).edit().putString("list", out.toString()).putLong("fetched", System.currentTimeMillis()).apply()
+        return true
+    }
+
+    /** 리포트 원본 HTML (앱 안 보기용). 없거나 실패하면 null */
+    fun secureHtml(ctx: Context, date: String): ByteArray? {
+        if (!Regex("\\d{4}-\\d{2}-\\d{2}").matches(date) || !Auth.approved(ctx)) return null
+        val r = try { Auth.signed(ctx, "GET", "/report/$date") } catch (e: Exception) { return null }
+        return if (r.code in 200..299) r.bytes else null
+    }
+
+    /** 외부 브라우저용 10분 링크 */
+    fun secureLink(ctx: Context, date: String): String? {
+        if (!Regex("\\d{4}-\\d{2}-\\d{2}").matches(date) || !Auth.approved(ctx)) return null
+        val r = try { Auth.signed(ctx, "POST", "/report/link", JSONObject().put("date", date).toString().toByteArray()) } catch (e: Exception) { return null }
+        if (r.code !in 200..299) return null
+        val u = try { JSONObject(String(r.bytes)).optString("url") } catch (e: Exception) { "" }
+        return if (u.startsWith(Auth.ORIGIN + "/v/")) u else null
+    }
+
     /** list.json 받아서 저장 (날짜 내림차순). 실패하면 이전 목록 유지 */
     fun fetch(ctx: Context): Boolean {
         if (!available(ctx)) return false
+        fetchSecure(ctx)?.let { return it }
         return try {
             val c = (URL(base(ctx) + "list.json?t=" + System.currentTimeMillis()).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 15000; readTimeout = 20000; useCaches = false
