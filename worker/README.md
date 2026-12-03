@@ -25,6 +25,9 @@ Worker는 `auth/keys.json`(승인 목록)을 **절대 쓰지 않습니다.** 승
 | `TRANSITION_UNTIL` | 변수 | 옛 앱 업로드 허용 마지막 날(YYYY-MM-DD). **그날 한국 시간 23:59까지 포함.** 형식이 틀리면 '끝남'으로 처리 → 배포 후 `GET /`로 확인 |
 | `NONCES` | KV 바인딩 | 열람 요청 재사용 방지 (120초 보관) |
 
+## 배포할 파일
+Cloudflare 편집기에는 **`worker/dist/worker.js`** 내용을 붙여 넣는다(`node worker/build.mjs`로 만든 것, 시험용 export를 뺀 같은 코드). `inbox.js`를 고치면 다시 만든다.
+
 ## 배포 전 확인 (순서대로)
 0. 대시보드 **Deployments**에 지금 버전(v1)이 보이는지 확인하고, v1 코드를 따로 복사해 보관합니다(되돌리기 이중 대비).
 1. riderlog-share에 `auth/keys.json`이 있어야 합니다. 승인된 지인 id를 키 없이 넣어 둡니다: `{"riders": {"<id>": {"keys": {}}}}`
