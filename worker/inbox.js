@@ -7,7 +7,7 @@
 //   Secret  LINK_SECRET     10분 링크 서명용 무작위 문자열
 //   Text    REPO            ko123tp-collab/riderlog-share — 기존 값 그대로
 //   Text    REPORTS_REPO    ko123tp-collab/riderlog-reports
-//   Text    TRANSITION_UNTIL  예: 2026-12-20 — 이 날 전까지만 서명 없는 옛 앱 업로드 허용
+//   Text    TRANSITION_UNTIL  예: 2026-12-20 — 이 날 한국 시간 밤 23:59까지(그날 포함) 서명 없는 옛 앱 업로드 허용
 //   KV      NONCES          읽기 요청 재전송 방지
 //
 // riderlog-share 안의 보안 파일 (Worker는 auth/keys.json을 절대 쓰지 않는다)
@@ -122,6 +122,16 @@ async function readReport(env, path) {
   if (r.status === 404) return null;
   if (r.status !== 200) throw new Error('github ' + r.status);
   return new Uint8Array(await r.arrayBuffer());
+}
+
+// ---------- 전환 기간 ----------
+// TRANSITION_UNTIL=YYYY-MM-DD → 그날 한국 시간 23:59:59까지 옛 앱 업로드 허용(그날 포함).
+// 형식이 틀리거나 비어 있으면 '끝남'으로 본다(안전한 쪽). GET / 에서 상태를 확인할 수 있다.
+export function transitionEnd(env) {
+  const d = String(env.TRANSITION_UNTIL || '');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return null;
+  const t = Date.parse(d + 'T00:00:00+09:00');
+  return Number.isNaN(t) ? null : t + 86400000;
 }
 
 // ---------- 승인 목록 ----------
@@ -252,7 +262,10 @@ export default {
     const url = new URL(req.url);
     const p = url.pathname;
     try {
-      if (req.method === 'GET' && p === '/') return res(200, 'Rider Log inbox');
+      if (req.method === 'GET' && p === '/') { // 배포 후 설정 확인용(비밀값·id 없음)
+        const end = transitionEnd(env);
+        return res(200, 'Rider Log inbox v2\n' + (end === null ? 'transition: ended or invalid (' + String(env.TRANSITION_UNTIL || 'unset').slice(0, 20) + ')' : 'transition: open until ' + env.TRANSITION_UNTIL + ' 23:59 KST'));
+      }
 
       // 10분 링크 (서명 헤더 없음, 토큰으로 확인)
       if (req.method === 'GET' && p.startsWith('/v/')) {
@@ -303,10 +316,10 @@ export default {
         if (signed && j.id !== id) return res(400, 'id mismatch');
         if (!signed) {
           // 서명 없는 옛 앱: 승인된 라이더이고, 아직 키가 없고, 전환 기간 안일 때만
-          const until = Date.parse((env.TRANSITION_UNTIL || '1970-01-01') + 'T00:00:00+09:00');
           if (!riders[j.id]) { await recordPending(env, j.id, { name: j.name, app: j.app }); return res(403, '승인 대기 중이에요'); }
           if (hasActiveKey(riders, j.id)) return res(401, 'signature required');
-          if (!(Date.now() < until)) return res(401, 'update required');
+          const end = transitionEnd(env);
+          if (end === null || !(Date.now() < end)) return res(401, 'update required');
         }
         return p === '/upload' ? storeUpload(env, j) : storeCapture(env, j);
       }

@@ -97,6 +97,18 @@ ok('미승인 id는 대기 기록만', !!getText(SHARE, `auth/pending/${X}.json`
 r = await call(plain('/capture', { id: A, name: 'n', stamp: '20261204-010203', file: '20261204.jsonl.gz', part: 1, parts: 1, data: 'AAAA' }));
 ok('승인된 지인의 옛 앱 화면 기록 보내기 → 200', r.status === 200);
 
+console.log('1-1. 전환 기간 경계(한국 시간)');
+{ const realNow = Date.now; const at = iso => () => Date.parse(iso);
+  const e = { ...env, TRANSITION_UNTIL: '2026-12-18' };
+  Date.now = at('2026-12-18T23:59:00+09:00'); r = await call(plain('/upload', upload(B)), e); ok('마지막 날 밤 23:59 KST → 허용', r.status === 200);
+  Date.now = at('2026-12-19T00:00:01+09:00'); r = await call(plain('/upload', upload(B)), e); ok('다음 날 00:00 KST 직후 → 거절', r.status === 401);
+  Date.now = at('2026-12-18T15:30:00Z'); r = await call(plain('/upload', upload(B)), e); ok('UTC로는 18일 15:30(=KST 19일 00:30) → 거절', r.status === 401);
+  Date.now = realNow;
+  for (const bad of ['2026/12/18', '12-18', '', '2026-13-45']) { r = await call(plain('/upload', upload(B)), { ...env, TRANSITION_UNTIL: bad }); ok(`형식 오류 "${bad}" → 끝난 것으로 처리`, r.status === 401); }
+  r = await call(new Request(HOST + '/'), e); ok('GET / 에서 전환 상태 확인 가능', (await r.text()).includes('open until 2026-12-18 23:59 KST'));
+  r = await call(new Request(HOST + '/'), { ...env, TRANSITION_UNTIL: '2026/12/18' }); ok('GET / 에서 형식 오류도 보임', (await r.text()).includes('invalid'));
+}
+
 console.log('2. 페어링(기기 등록)');
 const dA = await device(A), dX = await device(X), dEvil = await device(A);
 r = await call(await signed(dA, 'POST', '/pair', { id: A, name: 'nick', app: '1.0.90', pub: dA.pub }));
