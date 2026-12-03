@@ -180,7 +180,7 @@ object Secretary {
 
     /** 다른 곳(모험 기록)에서 상황 대사를 줄에 넣음. 비서가 꺼져 있으면 무시 */
     fun say(ctx: Context, sit: String, prio: Int, extra: Map<String, String>) {
-        if (level(ctx) == 0) return
+        if (BuildConfig.SHARE || level(ctx) == 0) return // 배포용(S): 운행 비서 대사 없음 (퀘스트·보스 알림은 enqueueRaw 로 그대로)
         enqueue(sit, prio, extra)
     }
 
@@ -245,7 +245,7 @@ object Secretary {
 
     fun poll(ctx: Context) {
         val lv = level(ctx)
-        if (lv == 0) return
+        if (BuildConfig.SHARE || lv == 0) return
         val now = System.currentTimeMillis()
         val from = Game.dayStart(now)
         val db = Db.get(ctx).readableDatabase
@@ -376,7 +376,7 @@ object Secretary {
     fun onStart(ctx: Context): String? {
         clear()
         try { fetchDaily(ctx) } catch (e: Exception) {}
-        if (level(ctx) == 0) return null
+        if (BuildConfig.SHARE || level(ctx) == 0) return null
         val p = prefs(ctx)
         val pausedAt = p.getLong("pauseAt", 0L)
         p.edit().remove("pauseAt").apply()
@@ -398,7 +398,7 @@ object Secretary {
     }
 
     fun endLine(ctx: Context): String? {
-        if (level(ctx) == 0) return null
+        if (BuildConfig.SHARE || level(ctx) == 0) return null
         if (System.currentTimeMillis() - prefs(ctx).getLong("pauseAt", 0L) < 60_000L) return PAUSE_LINES.random()
         val base = try { line(ctx, "end", vars(ctx)) } catch (e: Exception) { null }
         return listOfNotNull(base, saveTomorrow(ctx)).joinToString(" ").ifBlank { null }

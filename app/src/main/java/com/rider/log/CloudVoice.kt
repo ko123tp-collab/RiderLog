@@ -33,7 +33,8 @@ object CloudVoice {
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    fun key(ctx: Context): String = prefs(ctx).getString("key", "") ?: ""
+    /** 배포용(S)은 AI 음성을 쓰지 않음: 키가 없는 것으로 보고 폰 기본 음성만 씀 */
+    fun key(ctx: Context): String = if (BuildConfig.SHARE) "" else prefs(ctx).getString("key", "") ?: ""
     fun voice(ctx: Context): String = prefs(ctx).getString("name", DEFAULT_VOICE) ?: DEFAULT_VOICE
     fun rate(ctx: Context): Float = prefs(ctx).getFloat("rate", 1.05f)
     fun enabled(ctx: Context): Boolean = prefs(ctx).getBoolean("on", true) && key(ctx).isNotBlank()
