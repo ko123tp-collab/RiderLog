@@ -139,10 +139,16 @@ object Atlas {
             val shifts = ArrayList<Long>()
             val q = if (lastEv == 0L) "SELECT id FROM shifts" else "SELECT DISTINCT shift_id FROM events WHERE id > ?"
             d.rawQuery(q, if (lastEv == 0L) null else arrayOf(lastEv.toString())).use { c -> while (c.moveToNext()) shifts.add(c.getLong(0)) }
+            // 새 매칭(V2)은 이 버전 첫 실행 뒤 시작한 운행부터. 그 전 운행은 기존 규칙 그대로(다시 만들어도 같음)
+            var v2From = p.getLong("matchV2From", -1L)
+            if (v2From < 0) {
+                v2From = scalar(d, "SELECT IFNULL(MAX(id),0) FROM shifts") + 1
+                p.edit().putLong("matchV2From", v2From).apply()
+            }
             d.beginTransaction()
             try {
                 if (lastEv == 0L) d.delete("trips", null, null)
-                for (s in shifts) rebuildShift(d, g, s)
+                for (s in shifts) rebuildShift(d, g, s, s >= v2From)
                 d.setTransactionSuccessful()
             } finally { d.endTransaction() }
             p.edit().putLong("ev", maxEv).apply()
@@ -151,9 +157,10 @@ object Atlas {
         p.edit().putLong("bonus", computeBonus(ctx, d).getLong("total")).apply()
     }
 
-    private class T(var accept: Long? = null, var arrive: Long? = null, var pickup: Long? = null, var store: Long? = null, var lat: Double? = null, var lng: Double? = null)
+    private class T(var accept: Long? = null, var arrive: Long? = null, var pickup: Long? = null, var store: Long? = null, var lat: Double? = null, var lng: Double? = null, var code: String? = null)
 
-    private fun rebuildShift(d: SQLiteDatabase, g: Grid, shift: Long) {
+    /** v2=false: 기존 규칙(matchLegacy, 바꾸지 않음). v2=true: 주문번호 먼저 연결, 거리는 앞 배달 완료 뒤부터 */
+    private fun rebuildShift(d: SQLiteDatabase, g: Grid, shift: Long, v2: Boolean = false) {
         d.delete("trips", "shift_id=?", arrayOf(shift.toString()))
         var start = 0L
         var end = Long.MAX_VALUE
@@ -164,8 +171,9 @@ object Atlas {
         d.rawQuery("SELECT id, lat, lng FROM stores", null).use { c -> while (c.moveToNext()) storeLoc[c.getLong(0)] = doubleArrayOf(c.getDouble(1), c.getDouble(2)) }
         val open = ArrayList<T>()
         val rows = ArrayList<ContentValues>()
+        val distFrom = ArrayList<Long?>() // V2: 거리 계산 시작 = max(픽업 또는 수락, 앞 배달 완료)
         var prevDeliver = start
-        d.rawQuery("SELECT id, ts, type, store_id, amount, lat, lng FROM events WHERE shift_id=? ORDER BY ts, id", arrayOf(shift.toString())).use { c ->
+        d.rawQuery("SELECT id, ts, type, store_id, amount, lat, lng, note FROM events WHERE shift_id=? ORDER BY ts, id", arrayOf(shift.toString())).use { c ->
             while (c.moveToNext()) {
                 val ts = c.getLong(1)
                 val type = c.getString(2)
@@ -173,16 +181,22 @@ object Atlas {
                 val lat = if (c.isNull(5)) null else c.getDouble(5)
                 val lng = if (c.isNull(6)) null else c.getDouble(6)
                 val match = { t: T -> store == null || t.store == null || t.store == store }
+                val code = if (v2) Db.orderCode(if (c.isNull(7)) null else c.getString(7)) else null
                 when (type) {
                     "ACCEPT" -> open.add(T(accept = ts))
                     "ARRIVE", "PICKUP" -> {
-                        val t = open.firstOrNull { (if (type == "ARRIVE") it.arrive == null else it.pickup == null) && match(it) } ?: T().also { open.add(it) }
+                        val empty = { t: T -> if (type == "ARRIVE") t.arrive == null else t.pickup == null }
+                        val t = (if (code != null) open.firstOrNull { it.code == code } ?: open.firstOrNull { it.code == null && empty(it) && match(it) }
+                                 else open.firstOrNull { empty(it) && match(it) }) ?: T().also { open.add(it) }
+                        if (code != null) t.code = code
                         if (type == "ARRIVE") t.arrive = ts else t.pickup = ts
                         if (store != null) t.store = store
                         if (t.lat == null && lat != null) { t.lat = lat; t.lng = lng }
                     }
                     "DELIVER" -> {
-                        val t = open.firstOrNull { it.pickup != null } ?: open.firstOrNull() ?: T()
+                        val t = if (!v2) open.firstOrNull { it.pickup != null } ?: open.firstOrNull() ?: T()
+                                else if (code != null) open.firstOrNull { it.code == code } ?: T()
+                                else open.filter { it.pickup != null }.let { ps -> ps.firstOrNull { store != null && it.store == store } ?: ps.minByOrNull { it.pickup!! } } ?: open.firstOrNull() ?: T()
                         open.remove(t)
                         val sl = t.store?.let { storeLoc[it] }
                         val plat = sl?.get(0) ?: t.lat
@@ -195,6 +209,7 @@ object Atlas {
                         t.arrive?.let { cv.put("arrive_ts", it) }
                         t.pickup?.let { cv.put("pickup_ts", it) }
                         cv.put("cycle_ms", (ts - prevDeliver).coerceIn(0L, CYCLE_CAP))
+                        distFrom.add(if (v2) (t.pickup ?: t.accept)?.let { maxOf(it, prevDeliver) } else null)
                         prevDeliver = ts
                         if (plat != null && plng != null) g.cell(plat, plng)?.let { cv.put("pick_cell", it) }
                         if (lat != null && lng != null) g.cell(lat, lng)?.let { cv.put("drop_cell", it) }
@@ -219,7 +234,7 @@ object Atlas {
                     val ln = c.getDouble(2)
                     for (i in rows.indices) {
                         val r = rows[i]
-                        val a = r.getAsLong("pickup_ts") ?: r.getAsLong("accept_ts") ?: continue
+                        val a = distFrom[i] ?: r.getAsLong("pickup_ts") ?: r.getAsLong("accept_ts") ?: continue
                         if (ts < a || ts > r.getAsLong("ts")) continue
                         val l = last[i]
                         if (l == null) { last[i] = doubleArrayOf(la, ln); continue }

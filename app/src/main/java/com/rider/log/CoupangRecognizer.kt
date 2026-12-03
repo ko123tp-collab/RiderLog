@@ -18,15 +18,15 @@ class CoupangRecognizer {
 
     private class Offer(val key: String, val stores: List<String>, val note: String)
     private class Pending(val offer: Offer, val ts: Long)
-    private class Done(val store: String, val amount: Int, val ts: Long)
+    private class Done(val store: String?, val amount: Int?, val ts: Long, val code: String?)
     private class Unpaid(val code: String, val store: String?, val ts: Long)
 
     private var offer: Offer? = null
     private val pending = ArrayList<Pending>()
 
-    private val phase = HashMap<String, String>()     // 주문번호 → GO(매장 가는 중) / AT(매장 도착) / DROP(배달 중)
+    private val phase = LinkedHashMap<String, String>()     // 주문번호 → GO(매장 가는 중) / AT(매장 도착) / DROP(배달 중)
     private val storeOf = HashMap<String, String>()   // 주문번호 → 가게
-    private val codeOf = HashMap<String, String>()    // 가게 → 마지막 주문번호
+    private val codesOf = HashMap<String, MutableList<String>>() // 가게 → 진행 중 주문번호들 (같은 가게 여러 건)
     private val fired = HashSet<String>()             // "주문번호|종류" 한 번만
     private val delivered = ArrayList<Done>()
 
@@ -50,8 +50,28 @@ class CoupangRecognizer {
 
     private fun num(s: String) = s.replace(",", "").toIntOrNull()
 
+    private fun link(store: String, code: String) {
+        val l = codesOf.getOrPut(store) { ArrayList() }
+        if (code !in l) l.add(code)
+    }
+
+    /** 완료 안내에 번호가 없을 때: 그 가게로 배달 중인 번호가 하나면 그것, 여럿이면 지금 화면의 배달 중 번호, 모르면 null */
+    private fun codeFor(store: String): String? {
+        val dropping = codesOf[store].orEmpty().filter { phase[it] == "DROP" && delivered.none { d -> d.code == it } }
+        if (dropping.size == 1) return dropping[0]
+        val cd = curDrop
+        if (dropping.size > 1 && cd != null && cd in dropping) return cd
+        return null
+    }
+
+    /** 묶음 콜이면 ACCEPT 메모에 가게 목록을 남김 (콜 1번 = ACCEPT 1건) */
+    private fun acceptNote(o: Offer): String? =
+        if (o.stores.size > 1) o.note + " · 묶음:" + o.stores.joinToString("|") else null
+
     private fun deliver(sink: Recognizer.Sink, ts: Long, store: String?, amount: Int?, note: String?) {
-        if (store != null && amount != null) delivered.add(Done(store, amount, ts))
+        val code = Db.orderCode(note)
+        delivered.add(Done(store, amount, ts, code))
+        if (code != null) store?.let { codesOf[it]?.remove(code) }
         if (amount != null) recorded += amount
         if (store != null) unpaid.removeAll { it.store == store && kotlin.math.abs(it.ts - ts) < 3 * 60_000L }
         sink.autoEvent("DELIVER", ts, store, amount, note, null)
@@ -77,7 +97,7 @@ class CoupangRecognizer {
             offer = null
             when {
                 // 수락하면 같은 콜 화면에서 '주문 수락' 버튼만 사라짐
-                "즉시배정" in tx && "상세" in tx -> sink.autoEvent("ACCEPT", now, o.stores.first(), null, null, null)
+                "즉시배정" in tx && "상세" in tx -> sink.autoEvent("ACCEPT", now, o.stores.first(), null, acceptNote(o), null)
                 rejectedMsg -> sink.autoEvent("REJECT", now, o.stores.first(), null, "거절", null)
                 else -> pending.add(Pending(o, now))
             }
@@ -100,7 +120,7 @@ class CoupangRecognizer {
                     val s = tx.getOrNull(ci + 1)
                     if (s != null && s !in skipAfterCode && !codeRe.matches(s)) {
                         storeOf[code] = s
-                        codeOf[s] = code
+                        link(s, code)
                     }
                     val store = storeOf[code]
                     // 콜 가게가 픽업 화면에 나타나면 그 콜은 수락한 것
@@ -109,7 +129,7 @@ class CoupangRecognizer {
                         while (iter.hasNext()) {
                             val p = iter.next()
                             if (store in p.offer.stores) {
-                                sink.autoEvent("ACCEPT", p.ts, p.offer.stores.first(), null, null, null)
+                                sink.autoEvent("ACCEPT", p.ts, p.offer.stores.first(), null, acceptNote(p.offer), null)
                                 iter.remove()
                             }
                         }
@@ -128,8 +148,9 @@ class CoupangRecognizer {
                 } else {
                     if (storeOf[code] == null) {
                         val oi = tx.indexOf("주문 내역")
-                        tx.getOrNull(oi + 1)?.takeIf { oi >= 0 }?.let { storeOf[code] = it; codeOf[it] = code }
+                        tx.getOrNull(oi + 1)?.takeIf { oi >= 0 }?.let { storeOf[code] = it }
                     }
+                    storeOf[code]?.let { link(it, code) }
                     curDrop = code
                     val prev = phase[code]
                     if ((prev == "GO" || prev == "AT") && fired.add("$code|PICKUP")) {
@@ -149,7 +170,7 @@ class CoupangRecognizer {
                 "온라인 상태입니다" in tx || "가까운 주문을 찾는 중" in tx
             if (gone && now - photoTs > 1500) {
                 val st = storeOf[pc]
-                if (delivered.none { it.store == st && it.ts >= photoTs - 60_000L } && unpaid.none { it.code == pc }) unpaid.add(Unpaid(pc, st, photoTs))
+                if (delivered.none { it.code == pc || (it.code == null && it.store == st && it.ts >= photoTs - 60_000L) } && unpaid.none { it.code == pc }) unpaid.add(Unpaid(pc, st, photoTs))
                 photoCode = null
                 if (curDrop == pc) curDrop = null
             } else if (now - photoTs > 10 * 60_000L) photoCode = null
@@ -172,8 +193,11 @@ class CoupangRecognizer {
             val amount = m.groupValues[2].takeIf { it.isNotEmpty() }?.let { num(it) }
                 ?: tx.getOrNull(i + 1)?.let { wonRe.find(it) }?.let { num(it.groupValues[1]) }
                 ?: continue
-            if (delivered.any { it.store == store && it.amount == amount && now - it.ts < 5 * 60_000L }) continue
-            deliver(sink, now, store, amount, codeOf[store])
+            val code = codeFor(store)
+            // 같은 번호는 한 번만. 번호를 모르면 같은 가게·금액이 90초 안에 다시 읽힌 것만 중복
+            if (code != null && delivered.any { it.code == code }) continue
+            if (code == null && delivered.any { it.code == null && it.store == store && it.amount == amount && now - it.ts < 90_000L }) continue
+            deliver(sink, now, store, amount, code)
         }
 
         // 내 수입 내역: 완료 안내를 놓친 배달 보충
@@ -206,7 +230,7 @@ class CoupangRecognizer {
                 val each = gap / list.size
                 list.forEachIndexed { k, u ->
                     val a = if (k == list.size - 1) gap - each * (list.size - 1) else each
-                    deliver(sink, u.ts, u.store, a.toInt(), u.code)
+                    deliver(sink, u.ts, u.store, a.toInt(), u.code + " · 추정") // 내수입 차액을 나눈 금액
                 }
             }
             offset = total - recorded
@@ -219,7 +243,13 @@ class CoupangRecognizer {
         }
 
         if (delivered.size > 300) delivered.subList(0, 100).clear()
-        if (phase.size > 300) { phase.clear(); storeOf.clear(); codeOf.clear(); fired.clear() }
+        if (phase.size > 300) {
+            // 오래된 주문부터 100개 정리 (진행 중인 주문 상태는 남김)
+            val gone = phase.keys.take(100).toSet()
+            gone.forEach { phase.remove(it); storeOf.remove(it) }
+            codesOf.values.forEach { it.removeAll(gone) }
+            fired.removeAll { f -> f.substringBefore("|") in gone }
+        }
     }
 
     private fun parseOffer(tx: List<String>): Offer {

@@ -390,7 +390,7 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
             if (!running) return@post
             // 오버레이 버튼으로 이미 누른 기록이 있으면 중복 저장 안 함
             val window = if (type == "OFFER" || type == "ACCEPT" || type == "REJECT") 8_000L else 60_000L
-            if (type != "OFFER" && type != "READY" && db.hasNear(shiftId, type, ts, window)) return@post
+            if (type != "OFFER" && type != "READY" && db.hasNear(shiftId, type, ts, window, Db.orderCode(note))) return@post
             if (type == "DELIVER" && db.isDupDeliver(shiftId, ts, amount, note)) return@post
             if (type == "DELIVER" && note == CoupangRecognizer.HISTORY) {
                 // 쿠팡 내 수입 내역으로 보충한 완료: 이번 운행 것만, 같은 가게·금액 완료가 3분 안에 이미 있으면 건너뜀

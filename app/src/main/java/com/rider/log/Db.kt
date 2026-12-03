@@ -154,6 +154,11 @@ class Db private constructor(ctx: Context, private val ver: Int) : SQLiteOpenHel
         /** 이 거리 안이면 같은 가게로 인식 (미터) */
         const val STORE_RADIUS_M = 60.0
 
+        private val codeRe = Regex("^([A-Z0-9]{4}|(?=[0-9A-Z]*\\d)[0-9A-Z]{6})(?: · 추정)?$")
+
+        /** 메모에서 주문번호(배민 4자리, 쿠팡 6자리)를 꺼냄. 없으면 null */
+        fun orderCode(note: String?): String? = note?.let { codeRe.find(it)?.groupValues?.get(1) }
+
         fun dist(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {
             val r = 6371000.0
             val dLat = Math.toRadians(lat2 - lat1)
@@ -362,7 +367,7 @@ class Db private constructor(ctx: Context, private val ver: Int) : SQLiteOpenHel
         ).use { c ->
             while (c.moveToNext()) {
                 val n = if (c.isNull(0)) null else c.getString(0)
-                if (note == null || n == null || n == note) return true
+                if (note == null || n == null || (orderCode(n) ?: n) == (orderCode(note) ?: note)) return true
             }
         }
         return false
@@ -410,6 +415,18 @@ class Db private constructor(ctx: Context, private val ver: Int) : SQLiteOpenHel
     // ---------- 버튼 기록 ----------
 
     /** 같은 종류 기록이 ±window 안에 이미 있으면 true (오버레이 버튼과 자동 인식 중복 방지) */
+    /**
+     * 주문번호가 있으면 같은 번호(또는 번호 없는 버튼 기록)만 중복으로 본다.
+     * 묶음 배달에서 다른 주문의 같은 단계가 60초 안에 연달아 와도 버리지 않기 위해서.
+     */
+    fun hasNear(shift: Long, type: String, ts: Long, window: Long, code: String?): Boolean {
+        if (code == null) return hasNear(shift, type, ts, window)
+        readableDatabase.rawQuery(
+            "SELECT 1 FROM events WHERE shift_id=? AND type=? AND ts BETWEEN ? AND ? AND (source IS NULL OR note=? OR note=?) LIMIT 1",
+            arrayOf(shift.toString(), type, (ts - window).toString(), (ts + window).toString(), code, "$code · 추정")
+        ).use { c -> return c.moveToFirst() }
+    }
+
     fun hasNear(shift: Long, type: String, ts: Long, window: Long): Boolean {
         readableDatabase.rawQuery(
             "SELECT 1 FROM events WHERE shift_id=? AND type=? AND ts BETWEEN ? AND ? LIMIT 1",

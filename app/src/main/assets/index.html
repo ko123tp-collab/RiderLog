@@ -1132,7 +1132,9 @@ function endShift() {
 /* ================= 배달 건별 묶기 ================= */
 function buildTrips(data) {
   const trips = [], open = [];
-  const code = e => (e.note && /^[A-Z0-9]{4}$/.test(e.note)) ? e.note : null;
+  // 주문번호: 배민 4자리, 쿠팡 6자리(숫자 포함), "<번호> · 추정"(쿠팡 내수입 차액을 나눈 금액)
+  const code = e => { const m = e.note && /^([A-Z0-9]{4}|(?=[0-9A-Z]*\d)[0-9A-Z]{6})(?: · 추정)?$/.exec(e.note); return m ? m[1] : null; };
+  const bundles = []; // 쿠팡 묶음 콜: 같은 묶음 가게로 생기는 건의 이동 시작(accept)을 채우는 데만 씀
   const nameOf = e => storeName(data, e.store) || ((e.type === 'ACCEPT' || e.type === 'OFFER') && e.note ? String(e.note).split(' · ')[0] : null);
   let lastOffer = null;
   const evs = data.events;
@@ -1145,6 +1147,8 @@ function buildTrips(data) {
     if (e.type === 'ACCEPT') {
       const off = lastOffer && e.ts - lastOffer.ts < 90000 ? lastOffer : null;
       const t = { accept: e, offer: off, store: nameOf(e) || (off ? nameOf(off) : null), code: null };
+      const bm = e.note && / · 묶음:(.+)$/.exec(e.note);
+      if (bm) bundles.push({ accept: e, stores: bm[1].split('|'), used: [t.store] });
       trips.push(t); open.push(t); lastOffer = null; continue;
     }
     if (['ARRIVE', 'READY', 'PICKUP', 'DELIVER'].indexOf(e.type) < 0) continue;
@@ -1153,6 +1157,18 @@ function buildTrips(data) {
     for (let oi = open.length - 1; oi >= 0; oi--) { const x = open[oi], lt = Math.max(...['accept', 'arrive', 'ready', 'pickup'].map(q => x[q] ? x[q].ts : 0)); if (lt && e.ts - lt > 3 * H) open.splice(oi, 1); }
     // 같은 가게 이름이면 코드가 달라도(완료 화면 코드 오인식) 그 가게 건으로: 픽업해서 들고 있던 건이 우선
     const sameStore = nm ? open.filter(x => !x[k] && x.store === nm) : [];
+    if (c && c.length === 6) {
+      // 쿠팡 6자리: 같은 번호 → 같은 가게의 번호 없는 건(수락) → 새 건. 다른 번호의 건에는 붙이지 않는다(연쇄 밀림 방지)
+      let t = open.find(x => x.code === c) || sameStore.find(x => !x.code);
+      if (!t) {
+        t = { store: nm, code: null }; trips.push(t); open.push(t);
+        const b = nm && bundles.find(x => x.stores.indexOf(nm) >= 0 && x.used.indexOf(nm) < 0 && e.ts - x.accept.ts < 3 * H);
+        if (b) { t.accept = b.accept; b.used.push(nm); }
+      }
+      t[k] = e; if (!t.code) t.code = c; if (!t.store && nm) t.store = nm;
+      if (e.type === 'DELIVER') open.splice(open.indexOf(t), 1);
+      continue;
+    }
     let t = (c && open.find(x => x.code === c)) ||
       (k === 'deliver' && sameStore.find(x => x.pickup)) ||
       sameStore.find(x => !x.code || !c) ||
@@ -1168,6 +1184,7 @@ function buildTrips(data) {
     t.start = (t.accept || t.arrive || t.pickup || t.deliver).ts;
     t.end = (t.deliver || t.pickup || t.arrive || t.accept).ts;
     t.fare = t.deliver && t.deliver.amount != null ? t.deliver.amount : (t.offer ? t.offer.amount : null);
+    t.estimated = !!(t.deliver && t.deliver.note && / · 추정$/.test(t.deliver.note));
     t.pickAddr = (t.arrive && t.arrive.addr) || (t.pickup && t.pickup.addr) || null;
     t.dropAddr = (t.deliver && t.deliver.addr) || (t.accept && t.accept.addr) || (t.offer && t.offer.addr) || null;
   });
@@ -1183,6 +1200,11 @@ function buildTrips(data) {
     }
   });
   return trips;
+}
+/* 건의 배달 앱 표시 (업데이트 후 기록만, 미확인이면 표시 없음) */
+function tripApp(t) {
+  const e = [t.deliver, t.pickup, t.arrive, t.accept].find(x => x && x.app);
+  return e ? ' <span class="muted" style="font-size:11px;font-weight:400">' + (e.app === 'coupang' ? '쿠팡' : '배민') + '</span>' : '';
 }
 function hav(a, b, c, d) { const R = 6371000, r = Math.PI / 180, x = Math.sin((c - a) * r / 2), y = Math.sin((d - b) * r / 2); return 2 * R * Math.asin(Math.sqrt(x * x + Math.cos(a * r) * Math.cos(c * r) * y * y)); }
 function pathKm(track, from, to) {
@@ -1221,7 +1243,7 @@ function renderDay() {
     if (!trips.length) h += '<div class="empty">배달 기록이 없어요</div>';
     trips.forEach((tr, i) => {
       const km = pathKm(track, tr.go, tr.end);
-      h += '<div class="store" onclick="openTrip(' + i + ')"><div style="flex:1;min-width:0"><div class="row between"><b>#' + tr.no + ' · ' + clock(tr.start) + ' ' + esc(tr.store || '가게 미확인') + '</b><b>' + (tr.fare != null ? won(tr.fare) : '') + '</b></div>' +
+      h += '<div class="store" onclick="openTrip(' + i + ')"><div style="flex:1;min-width:0"><div class="row between"><b>#' + tr.no + ' · ' + clock(tr.start) + ' ' + esc(tr.store || '가게 미확인') + tripApp(tr) + '</b><b>' + (tr.fare != null ? won(tr.fare) + (tr.estimated ? ' <span class="muted" style="font-size:11px;font-weight:400">나눠 추정</span>' : '') : '') + '</b></div>' +
         '<div class="muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">→ ' + esc(tr.dropAddr || '전달지 주소 없음') + '</div>' +
         '<div class="muted" style="font-size:12px">' + (tr.deliver ? mins(tr.end - tr.go) : '진행 중') + (km > 0 ? ' · ' + km.toFixed(1) + 'km' : '') + (tr.arrive && tr.pickup ? ' · 가게 대기 ' + mins(tr.pickup.ts - tr.arrive.ts) : '') + '</div></div>' +
         '<svg class="i" viewBox="0 0 24 24" style="width:18px;height:18px;color:var(--faint);flex:none"><path d="m9 6 6 6-6 6"/></svg></div>';
