@@ -21,7 +21,7 @@ import java.util.Calendar
  * 리포트 내용이 바뀌어도 앱 업데이트는 필요 없음.
  */
 object Report {
-    private const val SITE = "https://ko123tp-collab.github.io/riderlog-download/r/"
+    private const val SITE = "https://ko123tp-collab.github.io/riderlog-app/r/"
     private const val CHANNEL = "report"
     private const val PREFS = "report"
 

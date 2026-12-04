@@ -1,6 +1,6 @@
 # Rider Log — 변경 기록 (최신순)
 
-사용자용 상세 패치노트는 `riderlog-download/notes.json`. 여기는 개발자용 한 줄 기록.
+사용자용 상세 패치노트는 `riderlog-app/notes.json`(12/4 S6 전엔 `riderlog-download`). 여기는 개발자용 한 줄 기록.
 
 | 날짜 | 버전 | 내용 |
 | --- | --- | --- |

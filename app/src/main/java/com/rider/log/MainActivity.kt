@@ -44,7 +44,7 @@ class MainActivity : Activity() {
         private const val REQ_EXPORT = 20
         private const val REQ_EXPORT_CAPTURE = 30
         // 업데이트는 공개 다운로드 저장소에서 (코드 저장소는 비공개). 앱마다 자기 APK 이름만 고름
-        private const val REPO = "ko123tp-collab/riderlog-download"
+        private const val REPO = "ko123tp-collab/riderlog-app"
         private const val ACTION_INSTALL_STATUS = "com.rider.log.INSTALL_STATUS"
     }
 

@@ -276,7 +276,7 @@ function capUpload(files, lines) {
   A.captureUpload(); setTimeout(render, 500);
 }
 /* ----- 패치노트 ----- */
-const NOTES_URL = 'https://ko123tp-collab.github.io/riderlog-download/notes.json';
+const NOTES_URL = 'https://ko123tp-collab.github.io/riderlog-app/notes.json';
 function loadNotes() {
   if (st.notesLoading) return; st.notesLoading = 1;
   fetch(NOTES_URL + '?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(j => { st.notes = j.versions || []; checkNotesPopup(); if (st.tab === 'home' || st.tab === 'settings') render(); }).catch(() => { st.notesLoading = 0; });
