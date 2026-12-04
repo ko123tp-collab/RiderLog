@@ -297,7 +297,8 @@ object Adventure {
             comfort(ctx, lastDel.ts)?.let { Secretary.say(ctx, "drought_data", 2, it) }
         }
         // 콜사가 길어지면 숫자 대신 '어디로 가 볼지' (지난 4주 같은 시간대에 콜을 많이 잡은 동)
-        if (idleMin >= 18 && lastDel != null && !d.optBoolean("move_${lastDel.id}")) {
+        // 시점은 13~18분 사이 무작위(마스터 결정: 고정이면 "벌써 ○분째"로 느껴짐). 같은 콜사 안에선 같은 값
+        if (lastDel != null && idleMin >= 13 + java.util.Random(lastDel.id).nextInt(6) && !d.optBoolean("move_${lastDel.id}")) {
             d.put("move_${lastDel.id}", true)
             hotDong(ctx, now, lastDel.id)?.let { (sit, dong) -> Secretary.say(ctx, sit, 2, mapOf("dong" to dong)) }
         }
