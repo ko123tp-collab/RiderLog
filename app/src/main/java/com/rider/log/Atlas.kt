@@ -140,6 +140,7 @@ object Atlas {
             val q = if (lastEv == 0L) "SELECT id FROM shifts" else "SELECT DISTINCT shift_id FROM events WHERE id > ?"
             d.rawQuery(q, if (lastEv == 0L) null else arrayOf(lastEv.toString())).use { c -> while (c.moveToNext()) shifts.add(c.getLong(0)) }
             // 새 매칭(V2)은 이 버전 첫 실행 뒤 시작한 운행부터. 그 전 운행은 기존 규칙 그대로(다시 만들어도 같음)
+            // ⚠️ 동결: matchV2From 값과 이 판정 방식을 바꾸면 과거 운행이 다른 규칙으로 다시 계산돼 경험치·레벨이 바뀐다.
             var v2From = p.getLong("matchV2From", -1L)
             if (v2From < 0) {
                 v2From = scalar(d, "SELECT IFNULL(MAX(id),0) FROM shifts") + 1
@@ -159,7 +160,19 @@ object Atlas {
 
     private class T(var accept: Long? = null, var arrive: Long? = null, var pickup: Long? = null, var store: Long? = null, var lat: Double? = null, var lng: Double? = null, var code: String? = null)
 
-    /** v2=false: 기존 규칙(matchLegacy, 바꾸지 않음). v2=true: 주문번호 먼저 연결, 거리는 앞 배달 완료 뒤부터 */
+    /**
+     * 도감·경험치용 주문 짝 맞추기. v2=false: 기존 규칙(matchLegacy). v2=true: 주문번호 먼저 연결, 거리는 앞 배달 완료 뒤부터.
+     *
+     * ⚠️ 동결 (2026-12-04 마스터 결정) — 다른 AI·개발자도 반드시 지킬 것
+     * - v2=false(옛 규칙) 줄은 한 글자도 바꾸지 않는다. 기록 수정·가게 합치기 때 invalidate()로 과거 운행 전체를
+     *   다시 계산하므로, 옛 규칙을 바꾸면 과거 장거리 경험치·업적·모험가 능력치·레벨이 즉시 달라진다.
+     * - v2=true 규칙을 바꾸는 것도 경험치가 바뀌는 일이라 마스터 승인이 먼저다. 바꿀 때는 새 버전 표시(matchV2From 같은)를 두고
+     *   "그 뒤 운행부터"만 적용한다.
+     * - 이 함수는 index.html buildTrips()와 목적이 다르다(화면 분석 vs 완료 1건 = 1행 채점표). 합치거나 서로 맞추지 않는다.
+     *   차이표: docs/ARCHITECTURE.md "주문 짝 맞추기는 세 곳".
+     * - 장거리(4km) 기준 거리는 픽업 뒤(옛 규칙)·max(픽업/수락, 앞 완료)(V2)부터다. 가게까지 가는 길은 넣지 않는다(마스터 결정, 유지).
+     * - 주문번호 읽기는 Db.orderCode()를 쓴다. 그 규칙은 JS·Python과 같아야 하며 tools/test/parity.test.mjs가 검사한다.
+     */
     private fun rebuildShift(d: SQLiteDatabase, g: Grid, shift: Long, v2: Boolean = false) {
         d.delete("trips", "shift_id=?", arrayOf(shift.toString()))
         var start = 0L
@@ -194,6 +207,7 @@ object Atlas {
                         if (t.lat == null && lat != null) { t.lat = lat; t.lng = lng }
                     }
                     "DELIVER" -> {
+                        // ⚠️ 첫 줄(!v2)이 옛 규칙. 동결 — 위 함수 설명 참고
                         val t = if (!v2) open.firstOrNull { it.pickup != null } ?: open.firstOrNull() ?: T()
                                 else if (code != null) open.firstOrNull { it.code == code } ?: T()
                                 else open.filter { it.pickup != null }.let { ps -> ps.firstOrNull { store != null && it.store == store } ?: ps.minByOrNull { it.pickup!! } } ?: open.firstOrNull() ?: T()
