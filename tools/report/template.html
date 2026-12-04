@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>@@TITLE@@</title>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;900&display=swap" rel="stylesheet">
+<style>
+/* VOICE: 옆에서 같이 달리는 분석가, 짧고 숫자로 말함
+   IDEA: 라이더 계기판 옆에 붙이는 하루 운행 일지 한 장
+   PICTURE: 시간대별 수입 막대가 첫 화면의 그림, 아래로 권역 지도와 건별 타임라인
+   COLOUR and TYPE: 밤 남색 바탕 띠 + 흰 종이, 플랫폼 색 대신 라이더 주황 한 가지 강조, Noto Sans KR
+   LAYOUT: 결론 띠 → 숫자 5개 → 시간대 차트 → 권역 → 건별 → 빈 시간 → 내일 전략 → 기록 참고 */
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#111318);--ink:light-dark(#16181d,#eceef2);--sub:light-dark(#5d626c,#a3a9b4);
+--line:light-dark(#e7e8eb,#2a2d35);--card:light-dark(#f5f6f7,#1a1d23);--or:#F26B1D;--or2:light-dark(#fde9dc,#3a2214);
+--bar:light-dark(#F26B1D,#ff8a45);--bar2:light-dark(#f7b68c,#7a4424);--grid:light-dark(#eceef0,#262931)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.65 "Noto Sans KR",system-ui,sans-serif;overflow-x:clip;word-break:keep-all}
+.band{padding:clamp(24px,4vw,56px) max(5vw,16px)}
+.wrap{max-width:980px;margin:0 auto}
+.hero{background:#141a2b;color:#fff}
+.hero .date{font-size:14px;opacity:.75}
+h1{font-size:clamp(30px,5.5vw,46px);line-height:1.1;font-weight:900;margin:6px 0 14px;letter-spacing:-1px;text-wrap:balance}
+.hero p{font-size:17px;max-width:58ch;margin:0;color:#e6e9f2}
+.hero p b{color:#ffb27a}
+.hero p.key{font-size:clamp(19px,2.6vw,23px);font-weight:800;color:#ffb27a;margin:0 0 10px}
+.kpis{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin-top:24px}
+.kpi{background:rgba(255,255,255,.07);border-radius:14px;padding:12px 14px}
+.kpi .v{font-size:clamp(20px,3vw,26px);font-weight:900;white-space:nowrap}
+.kpi .k{font-size:13px;opacity:.75}
+h2{font-size:clamp(22px,3vw,28px);font-weight:900;margin:0 0 6px;letter-spacing:-.4px;text-wrap:balance}
+.lead{color:var(--sub);margin:0 0 16px;max-width:66ch}
+section{border-bottom:1px solid var(--line)}
+.fig{position:relative;min-height:300px}.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+.map{min-height:380px;background:var(--card);border-radius:16px}
+ul{padding-left:1.2em;margin:10px 0}li{margin:6px 0}
+.note{background:var(--or2);border-radius:14px;padding:14px 16px;margin:14px 0;font-size:15.5px}
+.note b{color:var(--or)}
+.grid2{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:28px;align-items:start}
+.rows{display:grid;gap:8px}
+.r{display:grid;grid-template-columns:7.5em minmax(0,1fr) 5.5em;gap:10px;align-items:center;font-size:14.5px}
+.r .t{height:14px;background:var(--grid);border-radius:4px;overflow:hidden}
+.r .t i{display:block;height:100%;background:var(--bar);border-radius:0 4px 4px 0}
+.r .n{text-align:right;white-space:nowrap;color:var(--sub)}
+.tl{display:grid;gap:3px}
+.seg{display:grid;grid-template-columns:3.2em minmax(0,9em) minmax(0,1fr) 3.4em;gap:8px;align-items:center;font-size:13.5px;padding:3px 4px;border-radius:6px}
+.seg:hover,.seg:focus-visible{background:var(--card);outline:none}
+.seg .tm{color:var(--sub);font-variant-numeric:tabular-nums}
+.seg .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.seg .b{height:12px;position:relative}
+.seg .b span{position:absolute;top:0;height:12px;border-radius:3px}
+.seg .w{background:var(--bar2)}.seg .d{background:var(--bar)}
+.seg .mm{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.legend{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;color:var(--sub);margin:8px 0}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.strat{display:grid;gap:12px;counter-reset:s}
+.strat div{background:var(--card);border-radius:14px;padding:14px 16px 14px 52px;position:relative}
+.strat div::before{counter-increment:s;content:counter(s);position:absolute;left:14px;top:13px;width:26px;height:26px;border-radius:50%;background:var(--or);color:#fff;font-weight:900;display:grid;place-items:center;font-size:14px}
+.tip{position:fixed;pointer-events:none;background:#141a2b;color:#fff;font-size:13px;padding:7px 10px;border-radius:8px;box-shadow:0 6px 18px rgba(0,0,0,.25);opacity:0;transition:opacity .1s;z-index:9;white-space:nowrap}
+.foot{font-size:13px;color:var(--sub)}
+table{width:100%;border-collapse:collapse;font-size:14px;margin-top:10px}
+th,td{padding:7px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}th:first-child,td:first-child{text-align:left}
+th{color:var(--sub);font-weight:500}
+details summary{cursor:pointer;color:var(--sub);font-size:14px;margin-top:10px;min-height:32px}
+@media(max-width:720px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.kpis .kpi:first-child{grid-column:span 2}.grid2{grid-template-columns:minmax(0,1fr)}.seg{grid-template-columns:3em minmax(0,6.5em) minmax(0,1fr) 3em;font-size:12.5px}}
+</style>
+</head>
+<body>
+@@BODY@@
+<div class="tip" id="tip"></div>
+<script>
+{
+const D = @@DATA@@;
+const won = n => Math.round(n).toLocaleString('ko-KR');
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const tip = document.getElementById('tip');
+const showTip = (e, html) => { tip.innerHTML = html; tip.style.opacity = 1; const x = Math.min(e.clientX + 12, innerWidth - tip.offsetWidth - 8); tip.style.left = x + 'px'; tip.style.top = (e.clientY - 44) + 'px'; };
+const hideTip = () => tip.style.opacity = 0;
+const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const draws = [];
+const watch = (el, f) => { if (!el) return; draws.push(f); new ResizeObserver(f).observe(el); };
+
+// 표
+const ht = document.querySelector('#hourTbl tbody');
+if (ht) ht.innerHTML = D.hours.map(h => `<tr><td>${h.h}시</td><td>${h.off ? '–' : h.n + '건'}</td><td>${h.off ? '–' : won(h.won) + '원'}</td><td>${h.off ? '–' : h.offers}</td><td>${h.km}km</td></tr>`).join('');
+
+// 시간대 막대 (수입이 없는 날은 주행 km)
+const hs = document.getElementById('hourSvg');
+watch(hs, () => {
+  const byKm = D.hours.every(h => !h.won);
+  const val = h => byKm ? h.km : h.won;
+  const step = byKm ? 5 : 10000, top0 = Math.max(...D.hours.map(val), step);
+  const max = Math.ceil(top0 * 1.08 / step) * step;
+  const W = hs.clientWidth, H = hs.clientHeight, L = W < 520 ? 34 : 48, R = 8, T = 28, B = 30;
+  const bw = (W - L - R) / D.hours.length, y = v => T + (H - T - B) * (1 - v / max);
+  const best = D.hours.reduce((b, h, i) => val(h) > val(D.hours[b]) ? i : b, 0);
+  let g = '';
+  for (let v = 0; v <= max; v += step) g += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="${css('--grid')}"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="${css('--sub')}">${byKm ? v + 'km' : v / 10000 + '만'}</text>`;
+  const every = Math.ceil(D.hours.length / (W < 520 ? 9 : 16));
+  D.hours.forEach((h, i) => {
+    const x = L + i * bw + bw * 0.18, w = bw * 0.64, tp = y(val(h));
+    g += `<path d="M${x},${y(0)} V${tp + 4} q0,-4 4,-4 h${Math.max(w - 8, 0)} q4,0 4,4 V${y(0)} Z" fill="${i === best ? css('--bar') : css('--bar2')}"/>`;
+    g += `<text x="${x + w / 2}" y="${tp - 8}" text-anchor="middle" font-size="12" font-weight="700" fill="${css('--ink')}">${byKm ? '' : h.off ? '미인식' : h.n + '건'}</text>`;
+    if (i % every === 0) g += `<text x="${x + w / 2}" y="${H - 10}" text-anchor="middle" font-size="12" fill="${css('--sub')}">${h.h}시</text>`;
+    g += `<rect x="${L + i * bw}" y="${T}" width="${bw}" height="${H - T - B}" fill="transparent" data-i="${i}" class="hh"/>`;
+  });
+  hs.innerHTML = g;
+  hs.querySelectorAll('.hh').forEach(r => { const h = D.hours[+r.dataset.i];
+    r.addEventListener('pointermove', e => showTip(e, `<b>${h.h}시</b> · ${won(h.won)}원 · ${h.n}건<br>${h.off ? '배달 인식 안 됨' : D.offerWord + ' ' + h.offers} · 주행 ${h.km}km`)); r.addEventListener('pointerleave', hideTip); });
+});
+
+// 권역 막대
+const zr = document.getElementById('zoneRows');
+if (zr && D.zones.length) { const zmax = Math.max(...D.zones.map(z => z.won), 1);
+  zr.innerHTML = D.zones.map(z => `<div class="r"><span>${esc(z.z)}</span><span class="t"><i style="width:${(z.won / zmax * 100).toFixed(0)}%"></i></span><span class="n">${z.n}건 · ${(z.won / 10000).toFixed(1)}만</span></div>`).join(''); }
+
+// 권역 위치도
+const ms = document.getElementById('mapSvg');
+watch(ms, () => {
+  const W = ms.clientWidth, H = ms.clientHeight, P = 46;
+  const pts = Object.entries(D.zonepos);
+  if (!pts.length) return;
+  const la = pts.map(p => p[1][0]), lo = pts.map(p => p[1][1]);
+  let [a0, a1, o0, o1] = [Math.min(...la), Math.max(...la), Math.min(...lo), Math.max(...lo)];
+  if (a1 - a0 < 0.004) { a0 -= 0.002; a1 += 0.002; } if (o1 - o0 < 0.005) { o0 -= 0.0025; o1 += 0.0025; }
+  const X = v => P + (W - 2 * P) * (v - o0) / (o1 - o0), Y = v => P + (H - 2 * P) * (1 - (v - a0) / (a1 - a0));
+  const cnt = Object.fromEntries(D.zones.map(z => [z.z, z]));
+  let g = '';
+  for (const [name, [lat, lng]] of pts) {
+    const z = cnt[name], n = z ? z.n : 0, r = n ? 8 + Math.sqrt(n) * 9 : 4;
+    g += `<circle cx="${X(lng)}" cy="${Y(lat)}" r="${r}" fill="${n ? css('--bar') : css('--grid')}" fill-opacity="${n ? 0.85 : 1}" stroke="${css('--card')}" stroke-width="2" class="zc" data-n="${esc(name)}"/>`;
+    g += `<text x="${X(lng)}" y="${Y(lat) + r + 14}" text-anchor="middle" font-size="${W < 420 ? 10.5 : 12}" fill="${css(n ? '--ink' : '--sub')}">${esc(name)}</text>`;
+    if (n) g += `<text x="${X(lng)}" y="${Y(lat) + 4}" text-anchor="middle" font-size="12" font-weight="900" fill="#fff">${n}</text>`;
+  }
+  g += `<text x="${W - 12}" y="22" text-anchor="end" font-size="11" fill="${css('--sub')}">↑ 북</text>`;
+  ms.innerHTML = g;
+  ms.querySelectorAll('.zc').forEach(c => { const z = cnt[c.dataset.n];
+    c.addEventListener('pointermove', e => showTip(e, z ? `<b>${esc(z.z)}</b> · 픽업 ${z.n}건 · ${won(z.won)}원` : `<b>${esc(c.dataset.n)}</b> · 픽업 없음`)); c.addEventListener('pointerleave', hideTip); });
+});
+
+// 건별 타임라인
+const tl = document.getElementById('tl');
+if (tl && D.segs.length) { const smax = Math.max(...D.segs.map(s => s.w + s.r), 1);
+  tl.innerHTML = D.segs.map(s => `<div class="seg" tabindex="0" title="${esc(s.s)} · 대기 ${s.w}분 · 이동 ${s.r}분 · ${won(s.won)}원"><span class="tm">${s.t}</span><span class="nm">${esc(s.s)}</span><span class="b"><span class="w" style="left:0;width:${(s.w / smax * 100).toFixed(1)}%"></span><span class="d" style="left:${(s.w / smax * 100 + (s.w ? 0.6 : 0)).toFixed(1)}%;width:${(s.r / smax * 100).toFixed(1)}%"></span></span><span class="mm">${(s.w + s.r).toFixed(1)}분</span></div>`).join(''); }
+
+// 빈손 시간
+const is = document.getElementById('idleSvg');
+watch(is, () => {
+  if (!D.idle.length) return;
+  const W = is.clientWidth, H = is.clientHeight, L = 30, R = 6, T = 14, B = 44;
+  const max = Math.max(15, Math.ceil(Math.max(...D.idle.map(d => d.m)) / 5) * 5);
+  const bw = (W - L - R) / D.idle.length, y = v => T + (H - T - B) * (1 - v / max);
+  const every = Math.ceil(D.idle.length / (W < 520 ? 8 : 16));
+  let g = '';
+  for (let v = 0; v <= max; v += 5) g += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="${css('--grid')}"/><text x="${L - 5}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="${css('--sub')}">${v}분</text>`;
+  D.idle.forEach((d, i) => {
+    const x = L + i * bw + bw * 0.15, w = Math.max(3, bw * 0.7), long = d.m >= 9, tp = y(d.m);
+    g += `<path d="M${x},${y(0)} V${tp + 3} q0,-3 3,-3 h${Math.max(w - 6, 0)} q3,0 3,3 V${y(0)} Z" fill="${long ? css('--bar') : css('--bar2')}"/>`;
+    if (long) g += `<text x="${x + w / 2}" y="${tp - 5}" text-anchor="middle" font-size="11" font-weight="700" fill="${css('--ink')}">${d.m}</text>`;
+    if (i % every === 0) g += `<text x="${x + w / 2}" y="${H - 26}" text-anchor="middle" font-size="10.5" fill="${css('--sub')}">${d.t}</text>`;
+    g += `<rect x="${L + i * bw}" y="${T}" width="${bw}" height="${H - T - B}" fill="transparent" class="ih" data-i="${i}"/>`;
+  });
+  g += `<text x="${L}" y="${H - 6}" font-size="11" fill="${css('--sub')}">배달을 끝낸 시각</text>`;
+  is.innerHTML = g;
+  is.querySelectorAll('.ih').forEach(r => { const d = D.idle[+r.dataset.i];
+    r.addEventListener('pointermove', e => showTip(e, `<b>${d.t}</b> ${esc(d.z)}에서 끝 → 다음 가게까지 ${d.m}분`)); r.addEventListener('pointerleave', hideTip); });
+});
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => draws.forEach(f => f()));
+}
+</script>
+</body>
+</html>
