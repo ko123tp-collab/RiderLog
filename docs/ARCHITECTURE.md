@@ -23,7 +23,7 @@
    - 수신함(Worker, 코드 사본 `riderlog-download/tools/inbox.js.txt`): `riders/<id>/days/<day>.json`, `riders/<id>/profile.json`, `riders/<id>/capture/...`에 저장.
 3. 아침 분석(Claude 예약 작업, 비공개 저장소 `riderlog-data/docs/OPERATIONS.md` 참고)
    - 07:23 지인 리포트 → `riderlog-download/r/<해시>/<날짜>/index.html` + `list.json` (GitHub Pages)
-   - 07:27 마스터 브리핑 → Claude 앱 푸시 + `riderlog-data/lines/<오늘>.json`(맞춤 대사)
+   - 07:27 마스터 브리핑(숫자는 `tools/analyze.py` JSON, 실패하면 원본 직접 계산) → Claude 앱 푸시 + `riderlog-data/lines/<오늘>.json`(맞춤 대사)
 4. 앱이 받는 것: 개인용 `Secretary.fetchDaily()`가 `lines/<오늘>.json`, 배포용 `Report.fetch()`가 `list.json`.
 5. 앱 업데이트: `MainActivity`가 `riderlog-download`의 최신 Release에서 `BuildConfig.APK_NAME` 파일을 찾음.
 
