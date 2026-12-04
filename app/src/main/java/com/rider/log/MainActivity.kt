@@ -256,6 +256,36 @@ class MainActivity : Activity() {
         super.onPause()
     }
 
+    // 뒤로가기: 웹 화면(window.goBack)이 처리하면 끝, 홈에서 갈 곳이 없으면 2초 안에 두 번 눌러야 닫힘
+    private var lastBackAt = 0L
+    private var lastBackGen = ""
+
+    @Deprecated("예측 뒤로가기를 켜지 않아 targetSdk 34에서도 불림")
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        if (!::web.isInitialized) { backAtHome("x"); return }
+        web.evaluateJavascript(
+            "(function(){try{return window.goBack&&window.goBack()===true?'T':'F'+(window.navGen||0)}catch(e){return 'E'}})()"
+        ) { r ->
+            val v = r?.trim('"') ?: ""
+            if (v == "T") lastBackAt = 0L else backAtHome(v)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun backAtHome(gen: String) {
+        val now = System.currentTimeMillis()
+        // 홈에서 한 번 누른 뒤 탭을 옮겼다 오면(navGen 바뀜) 처음부터 다시
+        if (lastBackAt > 0 && now - lastBackAt < 2000 && gen == lastBackGen) {
+            lastBackAt = 0L
+            super.onBackPressed()
+            return
+        }
+        lastBackAt = now
+        lastBackGen = gen
+        Toast.makeText(this, "한 번 더 누르면 닫혀요", Toast.LENGTH_SHORT).show()
+    }
+
     private fun refreshWeb() {
         if (::web.isInitialized) web.evaluateJavascript("window.refresh && window.refresh()", null)
     }
