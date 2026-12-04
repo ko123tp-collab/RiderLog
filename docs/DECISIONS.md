@@ -2,6 +2,12 @@
 
 형식: 결정 / 이유 / 고려한 대안 / 바꿀 때 주의
 
+## 2026-12-04 배포 저장소를 `riderlog-app`으로 옮기고 `riderlog-download`는 비공개 (보안 S6)
+- 결정: 앱 업데이트(`MainActivity.REPO`)·패치노트(`web/js/settings.js` NOTES_URL)·옛 공개 리포트(`Report.kt` SITE) 주소를 새 공개 저장소 `riderlog-app`으로 바꾼 v97을 옛 경로로 배포하고, `riderlog-download`는 비공개로 돌렸다. 지인 기기 업데이트는 기다리지 않음.
+- 이유: 옛 저장소 이력·태그에 공개 리포트가 남아 있어 비공개로 지워야 함. 지인 앱은 업로드·리포트가 수신함 경유라 옛 버전이어도 동작하고, 같은 서명 APK를 새 다운로드 페이지에서 **지우지 않고 덮어 설치**하면 기록·승인 키가 그대로 남는다.
+- 고려한 대안: 저장소 이름 바꿔치기(`SECURITY-PLAN.md` 원안 — 주소는 그대로지만 단계가 많고 되돌리기 복잡), 세 기기 업데이트를 다 기다린 뒤 비공개(지인이 안 타면 무기한 지연).
+- 주의: 배포는 이제 `riderlog-app`에만(`DEVELOPMENT.md`). 처음 저장소를 채울 때처럼 `version.txt`·`personal-version.txt`를 한 푸시에서 같이 바꾸지 않는다. 1.0.97 미만 기기는 07:23 리포트 보고에 나온다.
+
 ## 2026-12-04 화면 모듈화: `web/` 조각 → 빌드 스크립트로 index.html 한 장 (커밋함)
 - 결정: 화면 코드는 `web/`(뼈대 + `css/app.css` + `js/` 10개)에서 고치고, `node tools/web-build.mjs`가 `@@include` 줄을 파일 내용으로 바꿔 `app/src/main/assets/index.html`을 만든다. 결과물도 커밋하고 `web.test.mjs`가 둘이 같은지 감시한다. JS는 원래 한 `<script>`를 순서대로 자른 것이라 전부 전역 — 파일 추가·순서 변경 금지.
 - 이유: 앱이 `loadDataWithBaseURL`(github.io 기준 주소)로 띄워서, `<script src>`로 나누면 Kotlin 가로채기가 필요하고 순서가 꼬이면 화면이 하얗게 됨(맨 위 코드가 맨 아래 `makeMock()`을 부름). 이어 붙이기는 원본과 바이트 동일이라 동작 위험 0, Kotlin·Gradle·시험 하네스 그대로.

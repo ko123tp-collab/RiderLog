@@ -1,15 +1,15 @@
 # Rider Log — 할 일
 
 ## 진행 중 / 인수인계 (일지 요청 때 새로 씀, 5줄 이내)
-- 한 일(12/4 오후): 화면 모듈화(PR #24, `web/` 12조각 + `tools/web-build.mjs`, 원본과 바이트 동일·배포 안 함). `riderlog-data` 12/4 브리핑 원문 보관(#11)·#7 닫음. 그 전: 주문 짝 맞추기 D안(#20), Kotlin V2 조사 → 조치 안 함(#21), v94 개인용·배포용 배포, 브리핑 analyze.py JSON(A안).
-- 확인한 것: node --test 39개(로컬·PR CI), P 지문(매니페스트·클래스·파일 목록) main과 같음, #24 머지 후 main 빌드 성공. 마스터 폰 v94 실기기·지인 앱은 아직.
-- 못 한 것: 12/5 07:27 첫 JSON 브리핑 확인 → B안. S4 벤리붕이 덮어 설치·승인 → S5·S6. 지인용 가계부 삭제(ShareCleanup) 꺼 둠. 머지된 옛 브랜치 25개는 작업 환경이 원격 브랜치 삭제를 막아 남아 있음(영향 없음, 진행 중 여부는 열린 PR + main 비교로 판단).
-- 다음: 마스터 v94 실기기 확인. 12/5 브리핑 결과 보고 B안(짧은 안내문 + 최소 비상 지침, 연속 미수집 한 줄, `stats/` 매일 저장). 잔액 점검 화면 뒤로가기 대상 여부 마스터 답 대기.
-- 주의: **화면 코드는 `web/`에서 고치고 `node tools/web-build.mjs`**(index.html 직접 수정 금지, CLAUDE.md 표). 우선순위는 정확성·안정성, 게임은 뒤. 주문 매칭 고치면 `parity.test.mjs` 실패 가능 — 보고. Kotlin 옛 규칙 동결. 전환 기간 끝 2026-12-18. 개인용만 배포는 `apk/personal-version.txt`(version.txt와 한 커밋 금지). 새 팝업은 `window.goBack()`에도. main 머지는 그 대화에서 마스터가 머지를 말할 때만.
+- 한 일(12/4 저녁): 보안 전환 S4~S6 끝 — 벤리붕이 키 승인, 공개 리포트 중단·`r/` 삭제, 새 배포 저장소 `riderlog-app`(Pages) + 주소 3곳 바꾼 v97(#27)을 옛·새 경로에 배포, `riderlog-download` 비공개. 07:23 지인 리포트 프롬프트: 공개 게시 제거, 1.0.97 미만 기기 보고. 오후: 화면 모듈화(#24, `web/`).
+- 확인한 것: #27 CI·main 빌드 성공, 두 APK 안에 새 주소, `riderlog-app` build-97 릴리스·다운로드 페이지·notes.json 열림, 마스터 폰 1.0.97, `riderlog-download` private, 공개 리포트 5개가 `riderlog-reports`에 같은 내용으로 있음(해시).
+- 못 한 것: 두 지인 v97 미확인(안 탐) — 업데이트 알림을 못 받으니 새 페이지에서 덮어 설치 안내(마스터). 12/5 07:27 첫 JSON 브리핑 확인 → B안. 지인용 가계부 삭제(ShareCleanup) 꺼 둠.
+- 다음: 12/5 브리핑 보고 B안(새 탭). 07:23 보고에 1.0.97 미만 기기가 나오면 마스터가 안내. 잔액 점검 화면 뒤로가기 대상 여부 마스터 답 대기.
+- 주의: **배포는 `riderlog-app`**(`riderlog-download`는 비공개, 쓰지 않음). **화면 코드는 `web/` + `node tools/web-build.mjs`**. 두 version txt 한 커밋 금지. 주문 매칭 고치면 `parity.test.mjs` 확인. Kotlin 옛 규칙 동결. 우선순위는 정확성·안정성. main 머지는 그 대화에서 마스터가 허락할 때만.
 
 ## 구조 개선 로드맵 (이 순서, 단계마다 마스터 승인)
 1. [x] 문서화 + 작업 규칙
-2. [ ] 보안: 지인 리포트 접근 통제 + 수신함 Worker 보호 — S0~S3 완료, S4 진행 중(팬브 완료·벤리붕이 남음), S5·S6 대기 (`riderlog-data/docs/SECURITY.md`)
+2. [x] 보안: 지인 리포트 접근 통제 + 수신함 Worker 보호 — S0~S6 완료 12/4 (`riderlog-data/docs/SECURITY.md`)
 3. [x] (보안과 병행) `tools/analyze.py` + 기존 계산(정산 CSV, `stats()`, `buildTrips()`)과 대조
 4. [ ] 마스터 브리핑 전환 — A안 완료(예약 작업에 analyze.py JSON + 실패 시 기존 방식, 사본 동기화). 12/5 첫 실행 확인 후 B안(프롬프트 본문을 `riderlog-data/prompts/`로, 최소 비상 지침)
 5. [ ] 지인 리포트 템플릿화 + 기존 페이지와 대조
