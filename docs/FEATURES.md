@@ -1,6 +1,6 @@
 # Rider Log — 기능 목록
 
-"어디"의 index.html 구역은 `grep -n "/\* =====" app/src/main/assets/index.html`로 찾는 주석 이름.
+"어디"의 index.html 구역은 `grep -n "/\* =====" web/js/*.js`로 찾는 주석 이름(화면 코드는 `web/`에서 고침, 파일 표는 CLAUDE.md).
 P = 개인용, S = 배포용.
 
 ## 기록
