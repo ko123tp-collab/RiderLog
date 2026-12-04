@@ -3199,8 +3199,10 @@ function saveStats(M) {
   const now = parkSave + (pots.cash || 0) + atmSave;
   const gearNow = (pots.pkgear || 0) + (pots.gear || 0) + (pots.atmgear || 0);
   const W = M.wish || {};
-  const wishBal = Math.round(earned * WISH_RATE) - (W.spent || 0);
-  const emg = Math.max(0, Math.round(earned * (1 - WISH_RATE)) - (M.emgSpent || 0));
+  // 비상금 몫보다 더 꺼내 쓴 돈은 위시 몫에서 빠짐 (남은 돈과 맞게)
+  const emgShare = Math.round(earned * (1 - WISH_RATE)), emgOver = Math.max(0, (M.emgSpent || 0) - emgShare);
+  const wishBal = Math.round(earned * WISH_RATE) - (W.spent || 0) - emgOver;
+  const emg = Math.max(0, emgShare - (M.emgSpent || 0));
   // 최근 7일 하루 평균 위시 적립
   const wk = log.filter(x => x.ok && x.k !== 'spent' && Date.now() - x.ts <= 7 * DAY).reduce((a, x) => a + x.a, 0);
   const next = SAVE_MARKS.find(v => v > earned) || (Math.floor(earned / 1000000) + 1) * 1000000;
@@ -3276,12 +3278,15 @@ function gearSpend() {
 }
 function saveCard(C) {
   const M = C.M, S = saveStats(M), stb = stableState(C);
-  const p = Math.min(100, (S.earned - S.prev) / Math.max(1, S.next - S.prev) * 100);
+  // 게이지는 '지금 모인 돈' 기준(꺼내 쓰면 바로 줄어듦). 누적·연속 기록은 글자로 따로 보여 줌
+  const nNext = SAVE_MARKS.find(v => v > S.now) || (Math.floor(S.now / 1000000) + 1) * 1000000;
+  const nPrev = SAVE_MARKS.filter(v => v <= S.now).pop() || 0;
+  const p = Math.min(100, (S.now - nPrev) / Math.max(1, nNext - nPrev) * 100);
   let h = '<div class="card"><div class="row between"><h2 style="margin:0">💵 저축</h2><span class="reward">🔥 연속 ' + S.streak + '번</span></div>' +
     '<div style="font-size:28px;font-weight:900;margin-top:6px">' + num(S.now) + '원 <small style="font-size:13px;font-weight:600;opacity:.6">지금 모인 돈</small></div>' +
     '<div class="muted" style="font-size:12px">' + (M.settings.saveMode === 'park' ? '🅿️ 파킹통장 ' + num(S.parkSave) + ' · 💵 봉투 ' + num(S.cash) : '💵 ' + esc(POTS.cash.app) + ' ' + num(S.cash)) + (S.atmSave ? ' · 🏧 인출 대기 ' + num(S.atmSave) : '') + '</div>' +
     '<div class="mbar"><i class="goal" style="width:' + p.toFixed(0) + '%"></i></div>' +
-    '<div class="muted" style="font-size:12px;margin-top:6px">지금까지 저축한 돈 ' + num(S.earned) + '원 · 다음 기념 ' + num(S.next) + '원까지 ' + num(Math.max(0, S.next - S.earned)) + '원 · 저축한 날 ' + S.days + '번 · 최고 연속 ' + S.best + '번</div>';
+    '<div class="muted" style="font-size:12px;margin-top:6px">다음 목표 ' + num(nNext) + '원까지 ' + num(Math.max(0, nNext - S.now)) + '원 · 지금까지 저축한 돈(누적) ' + num(S.earned) + '원 · 저축한 날 ' + S.days + '번 · 최고 연속 ' + S.best + '번</div>';
   // 비상금
   const eg = S.emg < EMG_GOAL1 ? EMG_GOAL1 : EMG_GOAL, ep = Math.min(100, S.emg / eg * 100);
   h += '<div style="margin-top:12px"><div class="row between"><b style="font-size:14px">🛡️ 비상금 (80%)</b><b style="font-size:14px">' + num(S.emg) + ' / ' + num(eg) + '원</b></div><div class="mbar"><i class="goal" style="width:' + ep.toFixed(0) + '%"></i></div>' +

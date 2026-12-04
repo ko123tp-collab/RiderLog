@@ -216,9 +216,13 @@ object Adventure {
                 if (t.isCount) { v["cleft"] = "$left"; v["ccount"] = "${t.gross}"; v["ctarget"] = "${t.boss}" }
                 else { v["left"] = Secretary.kw(left); v["next"] = Secretary.kw(t.toNext) }
                 val pre = if (t.isCount) "c_" else ""
+                // 비대칭 안내(2026-12-04 마스터 결정): 평균 시급이 2만 원을 넘을 때만 층·중간 지점을 말한다.
+                // 안 풀리는 날 "아직 ○층"은 의욕만 깎으니 조용히. 보스 직전·하늘층은 늘 말함.
+                val good = goodPace(ctx, day)
                 when {
                     t.cur >= t.floors -> {} // 꼭대기(보스 처치)는 Money.bossCheck 가 말함
                     left in 1..(if (t.isCount) 3L else 15_000L) && !d.optBoolean("nearSaid") -> { d.put("nearSaid", true); Secretary.say(ctx, if (t.isCount) "c_left" else "near_boss", 3, v) }
+                    !good -> {}
                     (t.cur == t.cp1 || t.cur == t.cp2) && t.cur in 1 until t.floors -> Secretary.say(ctx, pre + "checkpoint", 3, v)
                     else -> Secretary.say(ctx, pre + "floor", 3, v)
                 }
@@ -256,7 +260,8 @@ object Adventure {
                 val rec = seasoned && amt > l.optLong("bestHour") && l.optLong("bestHour") > 0
                 maxTo(l, "bestHour", amt)
                 if (rec) Secretary.say(ctx, "record", 3, mapOf("what" to "한 시간 최고 수입", "amt" to Secretary.kw(amt)))
-                else Secretary.say(ctx, "grade_$g", 2, mapOf("hour" to "${hr}시", "amt" to Secretary.kw(amt), "n" to "$n"))
+                else if (g == "S" || g == "A") Secretary.say(ctx, "grade_$g", 2, mapOf("hour" to "${hr}시", "amt" to Secretary.kw(amt), "n" to "$n"))
+                // B·C 등급은 말하지 않음(비대칭 안내). 기록(grades)은 그대로 남김
             } else {
                 grades.put(hk, JSONObject().put("skip", true)); d.put("grades", grades)
             }
@@ -290,6 +295,11 @@ object Adventure {
         if (idleMin >= 12 && lastDel != null && !d.optBoolean("data_${lastDel.id}")) {
             d.put("data_${lastDel.id}", true)
             comfort(ctx, lastDel.ts)?.let { Secretary.say(ctx, "drought_data", 2, it) }
+        }
+        // 콜사가 길어지면 숫자 대신 '어디로 가 볼지' (지난 4주 같은 시간대에 콜을 많이 잡은 동)
+        if (idleMin >= 18 && lastDel != null && !d.optBoolean("move_${lastDel.id}")) {
+            d.put("move_${lastDel.id}", true)
+            hotDong(ctx, now, lastDel.id)?.let { (sit, dong) -> Secretary.say(ctx, sit, 2, mapOf("dong" to dong)) }
         }
         if (idleMin >= 22 && !d.optBoolean("restSaid")) { d.put("restSaid", true); Secretary.say(ctx, "rest", 1, emptyMap()) }
         // 돌파: 콜사(15분+) 뒤 다음 콜을 잡음
@@ -360,6 +370,47 @@ object Adventure {
     }
 
     /** 이 시간대 기록으로 위로: 콜사 뒤 다음 콜까지 평균 몇 분, 그 콜 평균 단가, 30분 평균 수입 */
+    /** 오늘 평균 시급이 2만 원을 넘나 (운행 30분 전에는 모름 → false) */
+    private fun goodPace(ctx: Context, day: String): Boolean {
+        val ms = Money.workMs(ctx, day)
+        if (ms < 30 * 60_000L) return false
+        return Money.dayGross(ctx, day) * 3600_000.0 / ms > 20_000
+    }
+
+    /** 지난 4주, 지금 시각 ±45분에 콜을 수락한 위치를 동별로 셈 → 가장 많은 동.
+     *  지금 있는 동이 그 동이면 drought_stay, 아니면 drought_move. 표본이 적으면 null */
+    private fun hotDong(ctx: Context, now: Long, lastDelId: Long): Pair<String, String>? {
+        val g = try { Atlas.grid(ctx) } catch (e: Exception) { return null }
+        val db = Db.get(ctx).readableDatabase
+        val cal = Calendar.getInstance()
+        cal.timeInMillis = now
+        val nowMin = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+        val cnt = HashMap<Int, Int>()
+        var n = 0
+        db.rawQuery("SELECT ts, lat, lng FROM events WHERE type='ACCEPT' AND lat IS NOT NULL AND lng IS NOT NULL AND ts>=? AND ts<?",
+            arrayOf((now - 28 * 86_400_000L).toString(), Game.dayStart(now).toString())).use { c ->
+            while (c.moveToNext()) {
+                cal.timeInMillis = c.getLong(0)
+                val m = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+                val diff = Math.abs(m - nowMin).let { minOf(it, 1440 - it) }
+                if (diff > 45) continue
+                val dn = g.cell(c.getDouble(1), c.getDouble(2))?.let { g.dong(it) } ?: -1
+                if (dn < 0 || dn >= g.names.size) continue
+                cnt[dn] = (cnt[dn] ?: 0) + 1; n++
+            }
+        }
+        val top = cnt.maxByOrNull { it.value } ?: return null
+        if (n < 6 || top.value < 3 || top.value * 10 < n * 3) return null // 6건 이상, 1위가 3건·30% 이상일 때만
+        var here = -1
+        db.rawQuery("SELECT lat, lng FROM events WHERE id=? AND lat IS NOT NULL", arrayOf(lastDelId.toString())).use { c ->
+            if (c.moveToFirst()) here = g.cell(c.getDouble(0), c.getDouble(1))?.let { g.dong(it) } ?: -1
+        }
+        db.rawQuery("SELECT lat, lng FROM points WHERE ts<=? ORDER BY ts DESC LIMIT 1", arrayOf(now.toString())).use { c ->
+            if (c.moveToFirst()) g.cell(c.getDouble(0), c.getDouble(1))?.let { g.dong(it) }?.takeIf { it >= 0 }?.let { here = it }
+        }
+        return Pair(if (here == top.key) "drought_stay" else "drought_move", g.names[top.key])
+    }
+
     private fun comfort(ctx: Context, sinceTs: Long): Map<String, String>? {
         val db = Db.get(ctx).readableDatabase
         val hourNow = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
