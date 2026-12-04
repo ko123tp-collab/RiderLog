@@ -11,8 +11,8 @@
 1. [x] 문서화 + 작업 규칙
 2. [x] 보안: 지인 리포트 접근 통제 + 수신함 Worker 보호 — S0~S6 완료 12/4 (`riderlog-data/docs/SECURITY.md`)
 3. [x] (보안과 병행) `tools/analyze.py` + 기존 계산(정산 CSV, `stats()`, `buildTrips()`)과 대조
-4. [ ] 마스터 브리핑 전환 — A안 완료(예약 작업에 analyze.py JSON + 실패 시 기존 방식, 사본 동기화). 12/5 첫 실행 확인 후 B안(프롬프트 본문을 `riderlog-data/prompts/`로, 최소 비상 지침)
-5. [ ] 지인 리포트 템플릿화 + 기존 페이지와 대조
+4. [x] 마스터 브리핑 전환 — A안 → B안(12/4 저녁, 마스터 결정으로 12/5 확인 전에 함께): 예약 작업은 짧은 안내문 + 비상 지침, 본문은 `riderlog-data/prompts/briefing.md`
+5. [x] 지인 리포트 템플릿화(`tools/report/`) + 기존 페이지와 대조 — 시간대 표 두 날 모두 같음, 빈손 시간 27/30·5/5 같음(1분 미만은 뺌), 조리 대기·권역은 analyze.py·가게 좌표 기준이라 옛 손계산과 다를 수 있음
 6. [x] 화면 모듈화(`web/` 12조각 → `tools/web-build.mjs`로 index.html 한 장, 원본과 바이트 동일 확인)
 7. [ ] 안정화
 
