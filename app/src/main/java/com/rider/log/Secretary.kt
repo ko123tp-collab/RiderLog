@@ -264,13 +264,13 @@ object Secretary {
             val pace = if (hoursMs > 30 * 60_000L) gross * 3600_000.0 / hoursMs else 0.0
             val left = v["left"]
             val leftN = if (left != null) bossLeft(ctx, gross) else -1L
+            // 비대칭 안내: 시급 2만 원 넘을 때만 금액을 말함(느린 날의 milestone·milestone_slow는 조용히)
             val sit = when {
-                leftN in 1..20000 -> if (!said(ctx, "near")) "near_boss" else "milestone"
-                pace >= 20000 -> "milestone_fast"
-                pace in 1.0..14999.0 && hoursMs > 90 * 60_000L -> "milestone_slow"
-                else -> "milestone"
+                leftN in 1..20000 -> if (!said(ctx, "near")) "near_boss" else if (pace > 20000) "milestone" else null
+                pace > 20000 -> "milestone_fast"
+                else -> null
             }
-            enqueue(sit, 3)
+            if (sit != null) enqueue(sit, 3)
         }
 
         // 조리 대기: 마지막 가게 도착 뒤 픽업이 아직 없으면
