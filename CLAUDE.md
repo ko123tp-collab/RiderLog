@@ -10,7 +10,23 @@
 - 빌드·배포: `docs/DEVELOPMENT.md`.
 - 왜 이렇게 만들었는지: `docs/DECISIONS.md`.
 - 리포트·지인 데이터·예약 작업: `riderlog-data/docs/OPERATIONS.md` (비공개).
-- `app/src/main/assets/index.html`(약 3,200줄)은 통째로 읽지 않는다. `grep -n "/\* =====" `로 구역을 찾고 그 구역만 읽는다.
+- 화면 코드는 `web/`에서 고친다. `app/src/main/assets/index.html`은 `node tools/web-build.mjs`가 만드는 결과물이라 **직접 고치지 않는다**(고치면 `web.test.mjs`가 실패). `web/`을 고친 뒤 스크립트를 돌리고 두 쪽을 같은 커밋에 넣는다.
+- `web/js/`는 원래 한 `<script>`를 순서대로 자른 것이라 모든 함수·변수가 전역으로 서로 보인다. 파일을 새로 만들거나 순서를 바꾸지 말고, 기능을 더할 땐 아래 표의 가장 가까운 파일에 넣는다. 큰 파일은 `grep -n "/\* =====" web/js/파일`로 구역만 읽는다.
+
+  | 파일 | 들어 있는 것 |
+  |---|---|
+  | `web/index.html` | 머리·하단 탭 HTML, 조각 순서(`@@include`) |
+  | `web/css/app.css` | 모든 스타일 |
+  | `js/core.js` | 기본 설정·유틸·핵심 계산(`stats()`) |
+  | `js/game.js` | 게임·사냥·모험 기록 |
+  | `js/settings.js` | 화면 기록 카드·후면 단속 카메라·설정 화면 |
+  | `js/records.js` | 배달 건별 묶기(`buildTrips()`)·일별·네이버 지도·기간·정산·가게 |
+  | `js/home.js` | 캐릭터 카드·홈·기록 탭·보상 금고 |
+  | `js/map-dex.js` | 지도(탐험·수익)·도감 |
+  | `js/money.js` | 가계부 계산(실수령 `FEE_PER`)·화면·지인용 보스 |
+  | `js/goal.js` | 목표·주간 프로모션·고정비 회차·잔액 점검·저축·홈 요약 카드 |
+  | `js/main.js` | 탭 이동·뒤로가기·`render()`·시작 코드 |
+  | `js/mock.js` | 브라우저 미리보기용 가짜 데이터 |
 
 ## 지켜야 할 것
 - 수정 전에 범위를 한 줄로 적는다: 바꿀 파일, 바꾸지 않을 파일.

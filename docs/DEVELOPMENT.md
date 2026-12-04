@@ -19,6 +19,7 @@
 **개인용만 바뀌었을 때:** 이 저장소 `build-N` Release의 `RiderLog-N.apk`(API: `releases/assets/<id>`, `Accept: application/octet-stream`)를 `apk/RiderLog-personal.apk`로 바꾸고 `apk/personal-version.txt`에 N, `notes.json`에 `"for": "personal"`. `release-personal.yml`이 개인용 파일만 붙인 `build-N`을 만든다 → 배포용 앱은 업데이트로 보지 않는다. `apk/version.txt`·`RiderLog.apk`는 건드리지 않고, 두 txt를 한 커밋에서 바꾸지 않는다. 새 지인 다운로드 버튼은 Pages의 `apk/RiderLog.apk`를 직접 가리킨다.
 
 ## 미리보기와 확인
+- 화면은 `web/`에서 고치고 `node tools/web-build.mjs`로 `app/src/main/assets/index.html` 한 장을 다시 만든다(외부 도구 없음, 두 쪽 같이 커밋, `--check`는 확인만). 앱·시험은 지금처럼 이 한 장을 읽는다.
 - `app/src/main/assets/index.html`을 브라우저로 열면 가짜 데이터로 화면을 볼 수 있다(`mockAtlas()`, `mockMoney()`).
 - 실제 기기 확인은 마스터 폰에서 한다. Play 프로텍트가 막으면 검사를 잠깐 끄고 설치.
 - 계산을 바꿨다면 `riderlog-data/정산/*.csv`(앱이 만든 값)와 숫자가 같은지 확인한다.

@@ -13,7 +13,7 @@
 3. [x] (보안과 병행) `tools/analyze.py` + 기존 계산(정산 CSV, `stats()`, `buildTrips()`)과 대조
 4. [ ] 마스터 브리핑 전환 — A안 완료(예약 작업에 analyze.py JSON + 실패 시 기존 방식, 사본 동기화). 12/5 첫 실행 확인 후 B안(프롬프트 본문을 `riderlog-data/prompts/`로, 최소 비상 지침)
 5. [ ] 지인 리포트 템플릿화 + 기존 페이지와 대조
-6. [ ] 화면 모듈화(`web/` 분리 → 빌드 때 index.html 한 장, 결과 동일 확인)
+6. [x] 화면 모듈화(`web/` 12조각 → `tools/web-build.mjs`로 index.html 한 장, 원본과 바이트 동일 확인)
 7. [ ] 안정화
 
 ## 앱 기능 백로그

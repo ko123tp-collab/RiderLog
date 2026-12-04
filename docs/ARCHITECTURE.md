@@ -1,7 +1,7 @@
 # Rider Log — 구조
 
 ## 1. 앱 내부
-- **Android 네이티브(Kotlin) + WebView 한 장.** `MainActivity`가 `assets/index.html`을 `https://ko123tp-collab.github.io/` 기준 주소로 띄운다(네이버 지도 인증 도메인 때문).
+- **Android 네이티브(Kotlin) + WebView 한 장.** `MainActivity`가 `assets/index.html`(`web/` 조각을 `tools/web-build.mjs`로 합친 한 장)을 `https://ko123tp-collab.github.io/` 기준 주소로 띄운다(네이버 지도 인증 도메인 때문).
 - **Bridge:** `MainActivity.Bridge`가 `@JavascriptInterface` 함수 약 117개를 `Android`라는 이름으로 노출. JS에서는 별칭 `A`로 부른다(`A.getData()`, `A.moneyState()` …).
 - **화면(JS):** 전역 함수 + 상태 객체 `st` 하나. `setTab()` → `render()`가 탭별 `renderXxx()`를 부른다. 앱 밖(브라우저)에서 열면 `mockAtlas()`·`mockMoney()` 가짜 데이터로 미리보기.
 - **저장:** 폰 SQLite `rider.db`(버전 4): `shifts`, `stores`, `events`, `points`, `cameras`. 가계부·게임·설정은 SharedPreferences.
@@ -45,7 +45,7 @@
 | 인식 구멍 | GPS는 움직이는데 이벤트가 30분 넘게 없음 → 부분 기록 | 리포트 규칙 |
 | 유효 근무일 | 부분 기록 아님 **그리고** 운행 2시간 이상. 비교 기준선(14일 평균 등)은 유효 근무일만 | 리포트 규칙 |
 | 동네 | `assets/atlas/atlas.json` 격자(150m, 강남·서초 40개 행정동)로 좌표 → 동 | `Atlas.kt` |
-| 실수령 | 3.3%, 고용보험, 건당 77원을 뺀 돈. 보스·목표·게이지·홈 수입 | `index.html` `FEE_PER` 부근 |
+| 실수령 | 3.3%, 고용보험, 건당 77원을 뺀 돈. 보스·목표·게이지·홈 수입 | `web/js/money.js` `FEE_PER` 부근 |
 | 플랫폼 | 그날 OFFER amount가 대부분 비면 쿠팡이츠, 아니면 배민 | 리포트 규칙 |
 | 시급 원인 분해 | 근무시간 = 처리 시간(주문 시작~끝 구간의 합집합, 묶음 겹침 한 번) + 빈손 시간(나머지, 휴식 포함). 완료 1건당 빈손·처리 분과 단가를 기준(14일 유효일 합산 / 지난주 같은 요일)과 비교해 "그 항목만 기준이었다면" 시급과의 차이(원)로 순위. 항목 합 ≠ 전체 차이(나머지는 `residual_won`) | `tools/analyze.py` `diagnosis` |
 
