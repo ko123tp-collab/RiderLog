@@ -11,10 +11,10 @@
 
 ## 사용자에게 배포
 1. 이 저장소 Release에서 APK 두 개를 받는다.
-2. `riderlog-download`의 `apk/RiderLog.apk`(배포용), `apk/RiderLog-personal.apk`(개인용)를 교체하고 `apk/version.txt`에 run 번호를 적는다.
+2. `riderlog-app`(공개 배포 저장소, 2026-12-04 S6로 `riderlog-download`에서 옮김)의 `apk/RiderLog.apk`(배포용), `apk/RiderLog-personal.apk`(개인용)를 교체하고 `apk/version.txt`에 run 번호를 적는다.
 3. 같은 커밋에서 `notes.json`에 패치노트를 추가한다(`for`: all / personal / share).
-4. `riderlog-download`의 `release.yml`이 `version.txt` 변경을 보고 `build-N` Release를 만든다(make_latest).
-5. 두 앱은 `riderlog-download`의 최신 Release에서 자기 `APK_NAME` 파일을 찾아 업데이트한다.
+4. `riderlog-app`의 `release.yml`이 `version.txt` 변경을 보고 `build-N` Release를 만든다(make_latest).
+5. 두 앱은 `riderlog-app`의 최신 Release에서 자기 `APK_NAME` 파일을 찾아 업데이트한다.
 
 **개인용만 바뀌었을 때:** 이 저장소 `build-N` Release의 `RiderLog-N.apk`(API: `releases/assets/<id>`, `Accept: application/octet-stream`)를 `apk/RiderLog-personal.apk`로 바꾸고 `apk/personal-version.txt`에 N, `notes.json`에 `"for": "personal"`. `release-personal.yml`이 개인용 파일만 붙인 `build-N`을 만든다 → 배포용 앱은 업데이트로 보지 않는다. `apk/version.txt`·`RiderLog.apk`는 건드리지 않고, 두 txt를 한 커밋에서 바꾸지 않는다. 새 지인 다운로드 버튼은 Pages의 `apk/RiderLog.apk`를 직접 가리킨다.
 
