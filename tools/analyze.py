@@ -510,8 +510,104 @@ def analyze_day(src, d, atlas, now, hint, deep=True):
     return out, data
 
 
+def budget(data, trips, s, now):
+    """시간 장부: 근무 시간 = 들고 있는 시간(주문 처리, 묶음은 겹친 만큼 한 번만) + 빈손 시간(쉰 시간 포함)"""
+    shifts = [(x['start'], now if x.get('end') is None else x['end']) for x in data['shifts']]
+    iv = []
+    for t in trips:
+        for a, b in shifts:
+            lo, hi = max(t.start, a), min(t.end, b)
+            if hi > lo:
+                iv.append((lo, hi))
+    busy, cur = 0, None
+    for lo, hi in sorted(iv):
+        if cur and lo <= cur[1]:
+            cur[1] = max(cur[1], hi)
+        else:
+            if cur:
+                busy += cur[1] - cur[0]
+            cur = [lo, hi]
+    if cur:
+        busy += cur[1] - cur[0]
+    parts = {'to_store': [], 'wait': [], 'deliver': []}
+    for t in trips:
+        if t.arrive and t.accept:
+            parts['to_store'].append(t.arrive['ts'] - t.go)
+        if t.arrive and t.pickup and 0 < t.pickup['ts'] - t.arrive['ts'] < H:
+            parts['wait'].append(t.pickup['ts'] - t.arrive['ts'])
+        if t.pickup and t.deliver:
+            parts['deliver'].append(t.deliver['ts'] - t.pickup['ts'])
+    return {'work_min': s['work_min'], 'busy_min': mins(busy), 'empty_min': round(s['work_min'] - mins(busy), 1),
+            'deliver': s['deliver'], 'paid': s['paid'], 'income': s['income'],
+            'offers_screen': s['offers_screen'], 'n_parts': {k: len(v) for k, v in parts.items()},
+            'sum_parts': {k: mins(sum(v)) for k, v in parts.items()}}
+
+
+def add_budget(a, b):
+    out = dict(a)
+    for k in ('work_min', 'busy_min', 'empty_min', 'deliver', 'paid', 'income', 'offers_screen'):
+        out[k] = a[k] + b[k]
+    out['n_parts'] = {k: a['n_parts'][k] + b['n_parts'][k] for k in a['n_parts']}
+    out['sum_parts'] = {k: a['sum_parts'][k] + b['sum_parts'][k] for k in a['sum_parts']}
+    return out
+
+
+def rates(b):
+    """장부 → 비교용 비율. 완료 1건당 분(빈손/처리), 시간당 수입, 단가"""
+    dn = b['deliver'] or 0
+    r = {'income_per_h': round(b['income'] / (b['work_min'] / 60)) if b['work_min'] else None,
+         'deliver_per_h': round(dn / (b['work_min'] / 60), 2) if b['work_min'] else None,
+         'offers_screen_per_h': round(b['offers_screen'] / (b['work_min'] / 60), 2) if b['work_min'] else None,
+         'avg_fare': round(b['income'] / b['paid']) if b['paid'] else None,
+         'empty_min_per_deliver': round(b['empty_min'] / dn, 2) if dn else None,
+         'busy_min_per_deliver': round(b['busy_min'] / dn, 2) if dn else None}
+    for k, n in b['n_parts'].items():
+        r[k + '_avg_min'] = round(b['sum_parts'][k] / n, 2) if n else None
+    return r
+
+
+def diagnose(today, base, label):
+    """오늘과 기준의 시급 차이를 항목별로 나눔.
+    effect_won = '그 항목만 기준 수준이었다면 시급이 얼마였을지'와 실제 시급의 차이(+면 오늘 그 항목이 시급을 올림).
+    항목끼리 서로 영향을 줘서 합이 정확히 total_diff와 같지는 않음(residual로 표시)."""
+    t, b = rates(today), rates(base)
+    if not (t['income_per_h'] and b['income_per_h'] and t['empty_min_per_deliver'] is not None
+            and b['empty_min_per_deliver'] is not None and t['avg_fare'] and b['avg_fare']):
+        return {'label': label, 'today': t, 'base': b, 'effects': None, 'note': '비교할 수 없음(완료·수입 부족)'}
+    fare_ratio = today['income'] / today['deliver']  # 완료 1건당 수입(금액 미입력 포함)
+
+    def iph(empty, busy, fare):
+        return 60 / (empty + busy) * fare
+
+    e0, u0 = t['empty_min_per_deliver'], t['busy_min_per_deliver']
+    e1, u1 = b['empty_min_per_deliver'], b['busy_min_per_deliver']
+    f1 = fare_ratio * b['avg_fare'] / t['avg_fare']
+    actual = iph(e0, u0, fare_ratio)
+    eff = [
+        {'item': '빈손 시간(완료 1건당, 콜 기다림·이동·휴식 포함)', 'today': e0, 'base': e1, 'unit': '분',
+         'effect_won': round(actual - iph(e1, u0, fare_ratio))},
+        {'item': '주문 처리 시간(완료 1건당, 가게까지+조리 대기+배달, 묶음 겹침은 한 번만)', 'today': u0, 'base': u1, 'unit': '분',
+         'effect_won': round(actual - iph(e0, u1, fare_ratio))},
+        {'item': '건당 단가', 'today': t['avg_fare'], 'base': b['avg_fare'], 'unit': '원',
+         'effect_won': round(actual - iph(e0, u0, f1))},
+    ]
+    eff.sort(key=lambda x: x['effect_won'])
+    total = t['income_per_h'] - b['income_per_h']
+    parts = []
+    for k, nm in (('to_store', '가게까지'), ('wait', '조리 대기'), ('deliver', '배달 이동')):
+        a, c = t.get(k + '_avg_min'), b.get(k + '_avg_min')
+        parts.append({'item': nm, 'today': a, 'base': c, 'diff_min': round(a - c, 2) if a is not None and c is not None else None})
+    op = None
+    if t['offers_screen_per_h'] is not None and b['offers_screen_per_h']:
+        op = round((t['offers_screen_per_h'] / b['offers_screen_per_h'] - 1) * 100)
+    return {'label': label, 'base_days': base.get('days'), 'total_diff_won': total,
+            'effects': eff, 'residual_won': total - sum(x['effect_won'] for x in eff),
+            'busy_parts_avg_min': parts, 'offers_screen_per_h_pct': op, 'today': t, 'base': b}
+
+
 def baseline(src, d, atlas, now, hint):
     days, agg, slots = [], {}, {}
+    bsum, same_b = None, None
     for i in range(1, 15):
         dd = d - timedelta(days=i)
         r, data = analyze_day(src, dd, atlas, now, hint, deep=False)
@@ -523,6 +619,13 @@ def baseline(src, d, atlas, now, hint):
                      'income': s['income'], 'income_per_h': s['income_per_h'], 'deliver_per_h': s['deliver_per_h'],
                      'calls_per_h': s['calls_per_h'], 'offers_screen_per_h': s['offers_screen_per_h'],
                      'avg_fare': s['avg_fare'], 'km': s['km']})
+        if i == 7 or r['quality']['valid']:
+            bd = budget(data, build_trips(data), s, now)
+            if i == 7:
+                same_b = dict(bd, valid=r['quality']['valid'], date=r['date'])
+            if r['quality']['valid']:
+                bsum = bd if bsum is None else add_budget(bsum, bd)
+                bsum['days'] = bsum.get('days', 0) + 1
         if not r['quality']['valid']:
             continue
         for k in ('work_min', 'deliver', 'income', 'calls', 'offers_screen', 'km', 'paid'):
@@ -553,7 +656,7 @@ def baseline(src, d, atlas, now, hint):
     same = (d - timedelta(days=7)).isoformat()
     return {'range': [(d - timedelta(days=14)).isoformat(), (d - timedelta(days=1)).isoformat()],
             'valid_days': len(valid), 'avg': avg, 'same_weekday': next((x for x in days if x['date'] == same), None),
-            'days': days, 'slots30': per_slot}
+            'days': days, 'slots30': per_slot, '_bsum': bsum, '_same': same_b}
 
 
 def main():
@@ -589,9 +692,21 @@ def main():
     base = os.path.join(a.data, 'days') if a.data else os.path.join(a.share, 'riders', a.rider)
     if not os.path.isdir(base):
         sys.exit('analyze.py: 폴더가 없어요: ' + base)
-    day, _ = analyze_day(src, d, atlas, now, hint)
-    out = {'version': 1, 'who': who, 'generated': datetime.now(KST).isoformat(timespec='seconds'),
-           **day, 'baseline': baseline(src, d, atlas, now, hint)}
+    day, data = analyze_day(src, d, atlas, now, hint)
+    base = baseline(src, d, atlas, now, hint)
+    bsum, same_b = base.pop('_bsum'), base.pop('_same')
+    out = {'version': 2, 'who': who, 'generated': datetime.now(KST).isoformat(timespec='seconds'),
+           **day, 'baseline': base}
+    if data is not None and day['summary']['deliver']:
+        tb = budget(data, build_trips(data), day['summary'], now)
+        diag = {'today_valid': day['quality']['valid']}
+        diag['vs_avg'] = diagnose(tb, bsum, '최근 14일 유효일 평균') if bsum else None
+        if same_b and same_b['deliver']:
+            diag['vs_same_weekday'] = diagnose(tb, same_b, '지난주 같은 요일 ' + same_b['date'])
+            diag['vs_same_weekday']['base_valid'] = same_b['valid']
+        else:
+            diag['vs_same_weekday'] = None
+        out['diagnosis'] = diag
     if src['kind'] == 'share':
         out['app_version'] = prof.get('app')
     txt = json.dumps(out, ensure_ascii=False, indent=1)
