@@ -81,7 +81,7 @@ class Alerter(ctx: Context) {
     /** AI 음성(구글 클라우드)이 켜져 있으면 그걸로, 안 되면 폰 기본 음성으로 */
     fun speak(text: String) {
         if (!speakOn(app)) return
-        say(text)
+        say(Secretary.tts(text))
     }
 
     /** 단속카메라 경고 전용: 음성 안내 스위치와 상관없이 말함 (카메라 경고 스위치는 부르는 쪽에서 확인) */

@@ -147,8 +147,9 @@ function mPlan(M, today, horizon) {
     if (o.wd === 0) { immediate.fixed += o.short; o.now = true; continue; }
     cumF += o.short;
     if (!big || o.short > big.short) big = o;
-    const r = cumF / (o.wd * kE);
-    if (r > rate.fixed) { rate.fixed = r; bind = { due: o.due, name: big.name, need: cumF, wd: o.wd, wdE: Math.round(o.wd * kE * 10) / 10 }; }
+    // 일주일 안의 마감은 실제 근무일로 (몰린 주에 비상 휴무 여유까지 얹으면 압박만 커짐, 12/5)
+    const k = o.i <= 7 ? 1 : kE, r = cumF / (o.wd * k);
+    if (r > rate.fixed) { rate.fixed = r; bind = { due: o.due, name: big.name, need: cumF, wd: o.wd, wdE: Math.round(o.wd * k * 10) / 10 }; }
   }
   const wdAll = Math.max(1, wd[horizon + 1] * kE);
   rate.living = potOffM(M, 'living') ? 0 : s.living;

@@ -65,11 +65,79 @@ object Secretary {
         return (0 until a.length()).mapNotNull { a.optString(it).takeIf { s -> s.isNotBlank() } }
     }
 
-    private fun fill(t: String, vars: Map<String, String>): String? {
-        var s = t
-        for ((k, v) in vars) s = s.replace("{$k}", v)
+    private val JOSA = Regex("^(이었어요|였어요|이에요|예요|으로|로|은|는|이|가|을|를|과|와)(?![가-힣])")
+
+    /** 앞말 받침에 맞춰 조사를 고침 ('8만 원예요' → '8만 원이에요'). 한글·숫자가 아니면 그대로 */
+    private fun josa(word: String, p: String): String {
+        val c = word.trimEnd().lastOrNull() ?: return p
+        val (has, rieul) = when {
+            c in '가'..'힣' -> { val j = (c - '가') % 28; Pair(j != 0, j == 8) }
+            c.isDigit() -> Pair(c in "013678", c in "178")
+            else -> return p
+        }
+        return when (p) {
+            "이에요", "예요" -> if (has) "이에요" else "예요"
+            "이었어요", "였어요" -> if (has) "이었어요" else "였어요"
+            "으로", "로" -> if (has && !rieul) "으로" else "로"
+            "은", "는" -> if (has) "은" else "는"
+            "이", "가" -> if (has) "이" else "가"
+            "을", "를" -> if (has) "을" else "를"
+            "과", "와" -> if (has) "과" else "와"
+            else -> p
+        }
+    }
+
+    internal fun fill(t: String, vars: Map<String, String>): String? {
+        // {hours}는 이제 "여섯 시간 이십 분"처럼 단위까지 들어가므로 예전 대사의 "{hours}시간"은 하나로
+        var s = t.replace("{hours}시간", "{hours}")
+        for ((k, v) in vars) {
+            val tag = "{$k}"
+            var i = s.indexOf(tag)
+            while (i >= 0) {
+                val rest = s.substring(i + tag.length)
+                val m = JOSA.find(rest)
+                s = s.substring(0, i) + v + (if (m != null) josa(v, m.value) + rest.substring(m.value.length) else rest)
+                i = s.indexOf(tag, i + v.length)
+            }
+        }
         return if (Regex("\\{[a-z]+\\}").containsMatchIn(s)) null else s
     }
+
+    // ---------------- 말하기 좋은 숫자 (12/5) ----------------
+    private val NATIVE = arrayOf("", "한", "두", "세", "네", "다섯", "여섯", "일곱", "여덟", "아홉")
+    private val SINO = arrayOf("", "일", "이", "삼", "사", "오", "육", "칠", "팔", "구")
+
+    /** 고유어 수 (단위 앞): 6 → "여섯", 11 → "열한", 20 → "스무", 23 → "스물세" */
+    fun native(n: Int): String {
+        if (n <= 0 || n >= 100) return "$n"
+        val tens = arrayOf("", "열", "스물", "서른", "마흔", "쉰", "예순", "일흔", "여든", "아흔")[n / 10]
+        if (n == 20) return "스무"
+        return tens + NATIVE[n % 10]
+    }
+
+    /** 한자어 수: 20 → "이십", 15 → "십오" */
+    fun sino(n: Int): String {
+        if (n <= 0 || n >= 100) return "$n"
+        val t = n / 10
+        return (if (t == 0) "" else if (t == 1) "십" else SINO[t] + "십") + SINO[n % 10]
+    }
+
+    /** 걸린 시간: "여섯 시간 이십 분", "한 시간", "십오 분" */
+    fun dur(ms: Long): String {
+        val m = Math.max(0L, ms / 60_000L)
+        val h = (m / 60).toInt(); val mm = (m % 60).toInt()
+        return when {
+            h == 0 -> if (mm == 0) "일 분" else "${sino(mm)} 분"
+            mm == 0 -> "${native(h)} 시간"
+            else -> "${native(h)} 시간 ${sino(mm)} 분"
+        }
+    }
+
+    /** 시각: 23 → "열한 시" (밤·새벽은 붙이지 않음) */
+    fun hourName(h24: Int): String { val h = h24 % 12; return "${native(if (h == 0) 12 else h)} 시" }
+
+    /** 소리로 읽기 직전: 1만 원대는 "만 8천 원"(일만으로 읽지 않게), "1천 원" → "천 원" */
+    fun tts(s: String): String = s.replace(Regex("(?<![0-9])1(만|천)"), "$1")
 
     /** 상황(sit)에 맞는 대사 하나. 맞춤 대사가 있으면 반반 섞고, 최근 3일 안에 쓴 건 피함 */
     @Synchronized
@@ -114,7 +182,7 @@ object Secretary {
         }
     }
 
-    private fun mins(m: Long): String = if (m >= 60) "${m / 60}시간 ${m % 60}분" else "${m}분"
+    private fun mins(m: Long): String = dur(m * 60_000L)
 
     /** 오늘 숫자들 (대사에 끼워 넣을 값) */
     fun vars(ctx: Context): HashMap<String, String> {
@@ -125,7 +193,7 @@ object Secretary {
         v["gross"] = kw(gross)
         v["count"] = "${count(ctx, now)}"
         val hoursMs = Money.workMs(ctx, day)
-        v["hours"] = "${hoursMs / 3600_000L}"
+        v["hours"] = dur(hoursMs)
         val pace = if (hoursMs > 15 * 60_000L && gross > 0) gross * 3600_000.0 / hoursMs else 0.0
         if (pace > 0) v["pace"] = kw(Math.round(pace / 100) * 100)
         val nextM = (gross / 20000 + 1) * 20000
@@ -297,7 +365,7 @@ object Secretary {
 
         // 오래 달림 (3시간부터 1시간마다)
         val h = (hoursMs / 3600_000L).toInt()
-        if (h >= 3 && !said(ctx, "h$h")) enqueue("long_drive", 2, mapOf("hours" to "$h"))
+        if (h >= 3 && !said(ctx, "h$h")) enqueue("long_drive", 2, mapOf("hours" to dur(h * 3600_000L)))
 
         // 새벽, 피크
         val cal = Calendar.getInstance()
@@ -311,10 +379,7 @@ object Secretary {
             if (lastArrive?.store != null && firstVisit(ctx, lastArrive.store, lastArrive.ts) && !said(ctx, "s${lastArrive.store}")) {
                 storeName(ctx, lastArrive.store)?.let { enqueue("new_store", 1, mapOf("store" to it)) }
             }
-            // 고단가 콜
-            if (lastDeliver?.amount != null && lastDeliver.amount >= 7000 && !said(ctx, "f${lastDeliver.id}")) {
-                enqueue("high_fare", 1, mapOf("fare" to kw(lastDeliver.amount.toLong())))
-            }
+            // 고단가 콜 대사는 없앰 (12/5 마스터 결정: 금액만 보고 '좋은 콜'이라 판정하지 않음)
         }
     }
 
@@ -489,11 +554,11 @@ object Secretary {
         .toString()
 
     fun preview(ctx: Context): String {
-        val sits = listOf("milestone", "wait10", "near_boss", "idle15", "long_drive", "milestone_fast", "wait5", "high_fare")
+        val sits = listOf("milestone", "wait10", "near_boss", "idle15", "long_drive", "milestone_fast", "wait5")
         val v = vars(ctx)
         v.putIfAbsent("left", "1만 8천 원"); v.putIfAbsent("eta", "50분"); v.putIfAbsent("boss", "14만 8천 원")
         v.putIfAbsent("pace", "1만 9천 원"); v["store"] = "양재동 김밥"; v["wait"] = "11"; v["avgwait"] = "5"
-        v["fare"] = "7천 원"; v.putIfAbsent("hours", "4"); v.putIfAbsent("goalleft", "8천 원"); v.putIfAbsent("extra", "1만 2천 원")
+        v.putIfAbsent("hours", dur(4 * 3600_000L + 20 * 60_000L)); v.putIfAbsent("goalleft", "8천 원"); v.putIfAbsent("extra", "1만 2천 원")
         if (v["gross"] == "0원") v["gross"] = "8만 원"
         return line(ctx, sits[Random.nextInt(sits.size)], v) ?: "마스터, 오늘도 같이 달려요!"
     }

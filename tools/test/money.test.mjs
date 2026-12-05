@@ -124,8 +124,8 @@ test('정산 나누기 12/5 기준: 고정비 하루 몫이 먼저, 안정선 �
   assert.equal(b.rate.off, 0); assert.equal(b.rate.living, 0);
   assert.equal(Math.round(b.rate.fixed), Math.round(a.rate.fixed));
   assert.ok(!b.mv.some(m => m.pot === 'living' || m.pot === 'off'));
-  // 비상 휴무를 늘리면 고정비 하루 몫이 커짐
+  // 비상 휴무를 늘리면 고정비 하루 몫이 줄지 않음 (일주일 안 마감은 실제 근무일 그대로)
   base.settings.stableLine = 9999999; base.settings.emgDays = 8;
   const c = makePage({ now, mm: base }).json(pick);
-  assert.ok(c.rate.fixed > a.rate.fixed);
+  assert.ok(c.rate.fixed >= a.rate.fixed);
 });
