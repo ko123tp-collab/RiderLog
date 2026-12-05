@@ -156,6 +156,10 @@ function moneyToday(C) {
   const pendShow = C.pending.filter(m => !m.save);
   if (pendShow.length) {
     h += '<div class="card"><h2>📥 정산 나눠 담기</h2><div class="muted" style="font-size:12px;margin:-6px 0 4px">' + mgName() + '에서 이 금액 그대로 옮기면 알림으로 자동 체크돼요</div>';
+    const skip = [];
+    if (!pendShow.some(m => m.pot === 'living') && !potOffM(M, 'living')) skip.push('생활비');
+    if (!pendShow.some(m => m.pot === 'off') && !potOffM(M, 'off')) skip.push('휴무 용돈');
+    if (skip.length && pendShow.some(m => m.pot === 'fixed')) h += '<div class="muted" style="font-size:12px;margin:0 0 4px">고정비를 먼저 채우느라 이번엔 ' + skip.join('·') + '를 건너뛰었어요.</div>';
     for (const m of pendShow) {
       const pt = POTS[m.pot];
       h += '<div class="mrow"><div class="mic">' + pt.icon + '</div><div style="flex:1"><div class="t">' + pt.app + '</div><div class="s">' + pt.name + ' 금고</div></div><div class="mamt">' + num(m.amount) + '원</div><button class="btn" onclick="moveDone(' + m.tx + ',' + m.i + ')">옮겼어요</button></div>';
@@ -535,6 +539,11 @@ function moneyBills(C) {
   h += row('workSpend', '근무 중 지출 (하루)', '일하면서 ' + mgName() + '로 쓰는 돈 (김밥 한 줄 같은 거). 오늘 쓴 돈 막대의 기준이에요.');
   h += row('offBase', '휴무 용돈 (기본)', '휴무일마다 휴무 용돈 금고에 담아 두고 마음껏 쓰는 돈.');
   h += row('gearCap', '장비비 상한', '장비비가 이 금액까지 차면 그다음 흑자는 전부 저축으로 가요.');
+  const MS = mSet(M), rowM = (k, t, d, u) => item(t, d, '<button class="btn" onclick="setNum(\'' + k + '\',\'' + t + '\',\'' + u + '\')">' + num(MS[k]) + u + '</button>');
+  h += rowM('stableLine', '안정선 (하루 목표 상한)', '하루 목표가 이보다 커지면 휴무 용돈 → 생활비 순으로 줄여서 맞춰요. 고정비·근무비는 안 줄여요.', '원');
+  h += rowM('emgDays', '비상 휴무 (한 달)', '날씨·컨디션·급한 일로 갑자기 쉴 수 있는 날. 미리 빼고 계산해서 쉬어도 목표가 튀지 않아요.', '일');
+  h += rowM('emgSpend', '비상 휴무 날 쓰는 돈', '갑자기 쉰 날 쓸 돈. 휴무 용돈 금고에 같이 모아 둬요.', '원');
+  h += rowM('cushionDays', '고정비 쿠션', '목표보다 더 번 돈은 고정비 통장에 앞으로 이만큼의 고정비가 찰 때까지 먼저 넣고, 그다음부터 저축해요.', '일치');
   h += '</div>';
   return h;
 }
@@ -577,8 +586,9 @@ function billSave() {
   st.billEdit = null; st.billForm = null; render();
 }
 function billDel(id) { if (confirm('이 고정비를 지울까요?')) { A.moneyBillDelete(String(id)); st.billEdit = null; st.billForm = null; render(); } }
-function setNum(k, t) {
-  const v = prompt(t + ' (원)', String(st.mc.M.settings[k]));
+function setNum(k, t, u) {
+  const cur = st.mc.M.settings[k] != null ? st.mc.M.settings[k] : (mSet(st.mc.M)[k] != null ? mSet(st.mc.M)[k] : '');
+  const v = prompt(t + ' (' + (u || '원') + ')', String(cur));
   if (v == null) return;
   const n = Number(String(v).replace(/[^0-9]/g, ''));
   if (n >= 0 && String(v).trim() !== '') { const o = {}; o[k] = n; A.moneySettings(JSON.stringify(o)); render(); }
@@ -771,7 +781,7 @@ function bossCtl(C) {
     (C.weak ? '<button class="btn" style="flex:1" onclick="toggleWeak();render()">약한 날 모드 끄기</button>' : (!killed && C.essG < C.bossG && C.weakUsed < 2 ? '<button class="btn" style="flex:1" onclick="if(confirm(\'오늘은 필수선 ' + num(C.essG) + '원만 목표로 할까요? (한 주 2번까지, 이번 주 ' + C.weakUsed + '번 사용)\')){toggleWeak();render()}">🛡️ 약한 날 모드</button>' : ''));
   let h = '';
   if (C.sprint) h += (g - C.sprint.base >= C.sprint.target ? '<div style="font-weight:800;color:var(--ok)">✅ 스프린트 성공! +2,000 XP (' + num(g - C.sprint.base) + '원)</div>' : '<div class="warn" style="font-weight:800">⏱ 스프린트 진행 중 · ' + num(Math.max(0, g - C.sprint.base)) + ' / ' + num(C.sprint.target) + '원</div>');
-  if (C.bind && !C.weak) { const bd = parseKey(C.bind.due); h += '<div class="muted" style="font-size:12px;margin-top:6px;line-height:1.6">📐 계산 근거: <b>' + (bd.getMonth() + 1) + '/' + bd.getDate() + ' ' + esc(C.bind.name) + ' 등</b>까지 더 필요한 돈 ' + num(Math.round(C.bind.need / 1000) * 1000) + '원 ÷ 그 전 근무일 ' + C.bind.wd + '일 + 근무비. 앞으로 60일 중 가장 빠듯한 마감 기준이라, 보스만큼 벌면 이 금액이 그대로 이어지고 마감을 넘기면 내려가요.</div>'; }
+  if (C.bind && !C.weak) { const bd = parseKey(C.bind.due); h += '<div class="muted" style="font-size:12px;margin-top:6px;line-height:1.6">📐 계산 근거: <b>' + (bd.getMonth() + 1) + '/' + bd.getDate() + ' ' + esc(C.bind.name) + ' 등</b>까지 더 필요한 고정비 ' + num(Math.round(C.bind.need / 1000) * 1000) + '원 ÷ 그 전 근무일 ' + C.bind.wd + '일' + (C.bind.wdE != null && C.bind.wdE !== C.bind.wd ? '(비상 휴무 한 달 ' + mSet(C.M).emgDays + '일을 빼고 ' + C.bind.wdE + '일로 셈)' : '') + ' + 생활비·휴무 용돈 + 근무비. 앞으로 60일 중 가장 빠듯한 마감 기준이라, 보스만큼 벌면 이 금액이 그대로 이어지고 마감을 넘기면 내려가요.' + (C.P.cut && (C.P.cut.off || C.P.cut.living) ? ' 안정선 ' + num(mSet(C.M).stableLine) + '원을 넘어서 ' + (C.P.cut.off ? '휴무 용돈' : '') + (C.P.cut.off && C.P.cut.living ? '·' : '') + (C.P.cut.living ? '생활비' : '') + '를 줄였어요' + (C.P.over > 0 ? ' (그래도 고정비가 몰려서 ' + num(Math.ceil(C.P.over / 1000) * 1000) + '원 넘어요)' : '') + '.' : '') + '</div>'; }
   if (C.weak) h += '<div class="muted" style="font-size:12px;margin-top:4px">🛡️ 약한 날 모드: 오늘 목표는 필수선 ' + num(C.essG) + '원이에요.</div>';
   if (!btns && !h) return '';
   return '<div class="card">' + h + (btns ? '<div class="row" style="margin-top:' + (h ? 10 : 0) + 'px">' + btns + '</div>' : '') + '</div>';

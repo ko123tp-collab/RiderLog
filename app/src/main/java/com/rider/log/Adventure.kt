@@ -260,7 +260,7 @@ object Adventure {
                 val rec = seasoned && amt > l.optLong("bestHour") && l.optLong("bestHour") > 0
                 maxTo(l, "bestHour", amt)
                 if (rec) Secretary.say(ctx, "record", 3, mapOf("what" to "한 시간 최고 수입", "amt" to Secretary.kw(amt)))
-                else if (g == "S" || g == "A") Secretary.say(ctx, "grade_$g", 2, mapOf("hour" to "${hr}시", "amt" to Secretary.kw(amt), "n" to "$n"))
+                else if (g == "S" || g == "A") Secretary.say(ctx, "grade_$g", 2, mapOf("hour" to Secretary.hourName(hr), "amt" to Secretary.kw(amt), "n" to "$n"))
                 // B·C 등급은 말하지 않음(비대칭 안내). 기록(grades)은 그대로 남김
             } else {
                 grades.put(hk, JSONObject().put("skip", true)); d.put("grades", grades)

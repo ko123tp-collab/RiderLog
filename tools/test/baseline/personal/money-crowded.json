@@ -2,11 +2,11 @@
  "fri-night": {
   "tk": "2026-12-04",
   "work": true,
-  "boss": 420000,
-  "goal": 420000,
-  "bossG": 420000,
-  "goalG": 420000,
-  "essG": 390000,
+  "boss": 400000,
+  "goal": 400000,
+  "bossG": 400000,
+  "goalG": 400000,
+  "essG": 380000,
   "free": -45141,
   "pendingSum": 78500,
   "passHeld": 0,
@@ -20,15 +20,7 @@
   "parts": [
    [
     "고정비 모으기",
-    370000
-   ],
-   [
-    "생활비",
-    20000
-   ],
-   [
-    "휴무 용돈",
-    10000
+    380000
    ],
    [
     "근무 중 지출",
@@ -38,20 +30,21 @@
   "bind": {
    "due": "2026-12-05",
    "name": "가짜 카드값",
-   "need": 400000,
-   "wd": 1
+   "need": 380000,
+   "wd": 1,
+   "wdE": 1
   },
   "P": {
-   "T": 400000,
+   "T": 380000,
    "immediate": {
     "fixed": 0,
-    "living": 20000,
+    "living": 0,
     "off": 0
    },
    "rate": {
     "fixed": 380000,
-    "living": 20000,
-    "off": 10000,
+    "living": 0,
+    "off": 0,
     "cash": 0
    },
    "extra": 0,
@@ -101,7 +94,7 @@
      "short": 20000,
      "wd": 0,
      "late": false,
-     "now": true
+     "now": false
     },
     {
      "kind": "bill",
@@ -1077,7 +1070,7 @@
     }
    ]
   },
-  "bossOf": 420000,
+  "bossOf": 400000,
   "inMoves": [
    {
     "tx": 1,
@@ -1085,12 +1078,7 @@
     "moves": [
      {
       "pot": "fixed",
-      "amount": 59000,
-      "done": 0
-     },
-     {
-      "pot": "living",
-      "amount": 19500,
+      "amount": 78500,
       "done": 0
      }
     ]
@@ -1107,12 +1095,7 @@
     "moves": [
      {
       "pot": "fixed",
-      "amount": 59000,
-      "done": 0
-     },
-     {
-      "pot": "living",
-      "amount": 19500,
+      "amount": 78500,
       "done": 0
      }
     ]
@@ -1141,20 +1124,21 @@
   "bind": {
    "due": "2026-12-10",
    "name": "월세",
-   "need": 980000,
-   "wd": 2
+   "need": 940000,
+   "wd": 2,
+   "wdE": 2
   },
   "P": {
-   "T": 490000,
+   "T": 470000,
    "immediate": {
     "fixed": 380000,
-    "living": 20000,
-    "off": 30000
+    "living": 0,
+    "off": 0
    },
    "rate": {
     "fixed": 470000,
-    "living": 20000,
-    "off": 5000,
+    "living": 0,
+    "off": 0,
     "cash": 0
    },
    "extra": 0,
@@ -1204,7 +1188,7 @@
      "short": 30000,
      "wd": 0,
      "late": false,
-     "now": true
+     "now": false
     },
     {
      "kind": "bill",
@@ -1228,7 +1212,7 @@
      "short": 20000,
      "wd": 0,
      "late": false,
-     "now": true
+     "now": false
     },
     {
      "kind": "bill",
@@ -2192,7 +2176,7 @@
     }
    ]
   },
-  "bossOf": 890000,
+  "bossOf": 870000,
   "inMoves": [
    {
     "tx": 1,
@@ -2200,12 +2184,7 @@
     "moves": [
      {
       "pot": "fixed",
-      "amount": 49000,
-      "done": 0
-     },
-     {
-      "pot": "off",
-      "amount": 29500,
+      "amount": 78500,
       "done": 0
      }
     ]
@@ -2222,12 +2201,7 @@
     "moves": [
      {
       "pot": "fixed",
-      "amount": 49000,
-      "done": 0
-     },
-     {
-      "pot": "off",
-      "amount": 29500,
+      "amount": 78500,
       "done": 0
      }
     ]
@@ -2237,11 +2211,11 @@
  "before-6": {
   "tk": "2026-12-08",
   "work": true,
-  "boss": 575000,
-  "goal": 575000,
-  "bossG": 575000,
-  "goalG": 575000,
-  "essG": 550000,
+  "boss": 555000,
+  "goal": 555000,
+  "bossG": 555000,
+  "goalG": 555000,
+  "essG": 535000,
   "free": -45141,
   "pendingSum": 78500,
   "passHeld": 0,
@@ -2255,15 +2229,7 @@
   "parts": [
    [
     "고정비 모으기",
-    530000
-   ],
-   [
-    "생활비",
-    20000
-   ],
-   [
-    "휴무 용돈",
-    5000
+    535000
    ],
    [
     "근무 중 지출",
@@ -2273,20 +2239,21 @@
   "bind": {
    "due": "2026-12-10",
    "name": "월세",
-   "need": 1110000,
-   "wd": 2
+   "need": 1070000,
+   "wd": 2,
+   "wdE": 2
   },
   "P": {
-   "T": 555000,
+   "T": 535000,
    "immediate": {
     "fixed": 0,
-    "living": 20000,
+    "living": 0,
     "off": 0
    },
    "rate": {
     "fixed": 535000,
-    "living": 20000,
-    "off": 5000,
+    "living": 0,
+    "off": 0,
     "cash": 0
    },
    "extra": 0,
@@ -2336,7 +2303,7 @@
      "short": 20000,
      "wd": 0,
      "late": false,
-     "now": true
+     "now": false
     },
     {
      "kind": "bill",
@@ -3324,7 +3291,7 @@
     }
    ]
   },
-  "bossOf": 575000,
+  "bossOf": 555000,
   "inMoves": [
    {
     "tx": 1,
@@ -3332,12 +3299,7 @@
     "moves": [
      {
       "pot": "fixed",
-      "amount": 59000,
-      "done": 0
-     },
-     {
-      "pot": "living",
-      "amount": 19500,
+      "amount": 78500,
       "done": 0
      }
     ]
@@ -3354,12 +3316,7 @@
     "moves": [
      {
       "pot": "fixed",
-      "amount": 59000,
-      "done": 0
-     },
-     {
-      "pot": "living",
-      "amount": 19500,
+      "amount": 78500,
       "done": 0
      }
     ]
@@ -3369,11 +3326,11 @@
  "xmas": {
   "tk": "2026-12-25",
   "work": true,
-  "boss": 550000,
-  "goal": 550000,
-  "bossG": 550000,
-  "goalG": 550000,
-  "essG": 520000,
+  "boss": 530000,
+  "goal": 530000,
+  "bossG": 530000,
+  "goalG": 530000,
+  "essG": 510000,
   "free": -45141,
   "pendingSum": 78500,
   "passHeld": 0,
@@ -3387,15 +3344,7 @@
   "parts": [
    [
     "고정비 모으기",
-    500000
-   ],
-   [
-    "생활비",
-    20000
-   ],
-   [
-    "휴무 용돈",
-    10000
+    510000
    ],
    [
     "근무 중 지출",
@@ -3405,20 +3354,21 @@
   "bind": {
    "due": "2026-12-26",
    "name": "가짜 카드값",
-   "need": 440000,
-   "wd": 1
+   "need": 420000,
+   "wd": 1,
+   "wdE": 1
   },
   "P": {
-   "T": 440000,
+   "T": 420000,
    "immediate": {
     "fixed": 90000,
-    "living": 20000,
+    "living": 0,
     "off": 0
    },
    "rate": {
     "fixed": 420000,
-    "living": 20000,
-    "off": 10000,
+    "living": 0,
+    "off": 0,
     "cash": 0
    },
    "extra": 0,
@@ -3480,7 +3430,7 @@
      "short": 20000,
      "wd": 0,
      "late": false,
-     "now": true
+     "now": false
     },
     {
      "kind": "bill",
@@ -4444,7 +4394,7 @@
     }
    ]
   },
-  "bossOf": 550000,
+  "bossOf": 530000,
   "inMoves": [
    {
     "tx": 1,
@@ -4479,11 +4429,11 @@
  "month-end": {
   "tk": "2026-12-31",
   "work": true,
-  "boss": 540000,
-  "goal": 540000,
-  "bossG": 540000,
-  "goalG": 540000,
-  "essG": 513000,
+  "boss": 520000,
+  "goal": 520000,
+  "bossG": 520000,
+  "goalG": 520000,
+  "essG": 500000,
   "free": -45141,
   "pendingSum": 78500,
   "passHeld": 0,
@@ -4497,15 +4447,7 @@
   "parts": [
    [
     "고정비 모으기",
-    493000
-   ],
-   [
-    "생활비",
-    20000
-   ],
-   [
-    "휴무 용돈",
-    7000
+    500000
    ],
    [
     "근무 중 지출",
@@ -4515,20 +4457,21 @@
   "bind": {
    "due": "2027-01-01",
    "name": "가짜 카드값",
-   "need": 400000,
-   "wd": 1
+   "need": 380000,
+   "wd": 1,
+   "wdE": 1
   },
   "P": {
-   "T": 400000,
+   "T": 380000,
    "immediate": {
     "fixed": 120000,
-    "living": 20000,
+    "living": 0,
     "off": 0
    },
    "rate": {
     "fixed": 380000,
-    "living": 20000,
-    "off": 7500,
+    "living": 0,
+    "off": 0,
     "cash": 0
    },
    "extra": 0,
@@ -4602,7 +4545,7 @@
      "short": 20000,
      "wd": 0,
      "late": false,
-     "now": true
+     "now": false
     },
     {
      "kind": "bill",
@@ -5590,7 +5533,7 @@
     }
    ]
   },
-  "bossOf": 540000,
+  "bossOf": 520000,
   "inMoves": [
    {
     "tx": 1,

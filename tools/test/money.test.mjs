@@ -106,3 +106,26 @@ test('주간 프로모션: 건수·남은 건수·예상 금액, 미확인 분�
   assert.equal(s2.est, 72 * 1500);
   assert.equal(p.json('moneyCtx().boss'), run('plain', now).boss);
 });
+
+test('정산 나누기 12/5 기준: 고정비 하루 몫이 먼저, 안정선 넘으면 휴무 용돈→생활비 순으로 줄임', () => {
+  const now = seoul(2026, 12, 4, 21, 30);
+  const base = makePage({ now }).json('window._mm');
+  const pick = `(() => { const C = moneyCtx(), P = C.P; return { rate: P.rate, cut: P.cut, imm: P.immediate.fixed, mv: makeMoves(C.M, P, 400000, 1, 0) }; })()`;
+  // 안정선을 아주 높게: 줄이는 것 없음, 고정비 → 생활비 → 휴무 용돈 순서
+  base.settings.stableLine = 9999999;
+  const a = makePage({ now, mm: base }).json(pick);
+  assert.equal(a.cut.off, 0); assert.equal(a.cut.living, 0);
+  assert.equal(a.mv[0].pot, 'fixed');
+  assert.ok(a.mv[0].amount >= Math.ceil((a.imm + a.rate.fixed) / 1000) * 1000);
+  assert.equal(a.rate.living, base.settings.living);
+  // 안정선을 아주 낮게: 휴무 용돈·생활비가 0, 고정비 몫은 그대로
+  base.settings.stableLine = 1000;
+  const b = makePage({ now, mm: base }).json(pick);
+  assert.equal(b.rate.off, 0); assert.equal(b.rate.living, 0);
+  assert.equal(Math.round(b.rate.fixed), Math.round(a.rate.fixed));
+  assert.ok(!b.mv.some(m => m.pot === 'living' || m.pot === 'off'));
+  // 비상 휴무를 늘리면 고정비 하루 몫이 줄지 않음 (일주일 안 마감은 실제 근무일 그대로)
+  base.settings.stableLine = 9999999; base.settings.emgDays = 8;
+  const c = makePage({ now, mm: base }).json(pick);
+  assert.ok(c.rate.fixed >= a.rate.fixed);
+});
