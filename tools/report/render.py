@@ -91,7 +91,7 @@ def card(s):
     if m and m.group(2):
         rest = m.group(2)
         # '**18시(시급 3만 원)**는 …' 처럼 조사가 붙은 경우는 그대로 본문에 둠
-        if re.match(r'^[은는이가을를도의에와과로]', rest):
+        if re.match(r'^(은|는|이|가|을|를|도|의|에|에서|와|과|로|으로|이라|라|부터|까지|만)(?=[\s,.·)]|$)', rest):
             return f'<div class="cb">{sents(s)}</div>'
         return f'<div class="ch">{rich(m.group(1))}</div><div class="cb">{sents(rest)}</div>'
     return f'<div class="cb">{sents(s)}</div>'
