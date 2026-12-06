@@ -75,15 +75,37 @@ def rich(s):
     return re.sub(r'\*\*(.+?)\*\*', r'<b>\1</b>', s)
 
 
+SENT_RE = re.compile(r'(?<=[요다죠]\.)\s+|(?<=[요다]\))\s+|(?<=[요다]!)\s+')
+
+
+def sents(s):
+    """문장마다 한 줄 (폰에서 읽기 쉽게, 2026-12-07)."""
+    parts = [x for x in SENT_RE.split(str(s or '').strip()) if x.strip()]
+    return ''.join(f'<span class="s">{rich(x)}</span>' for x in parts)
+
+
+def card(s):
+    """'**핵심** 나머지' → 제목 줄 + 문장별 본문. 굵은 머리가 없으면 본문만."""
+    s = str(s or '').strip()
+    m = re.match(r'^\*\*(.+?)\*\*\s*[:：·,]?\s*(.*)$', s, re.S)
+    if m and m.group(2):
+        rest = m.group(2)
+        # '**18시(시급 3만 원)**는 …' 처럼 조사가 붙은 경우는 그대로 본문에 둠
+        if re.match(r'^[은는이가을를도의에와과로]', rest):
+            return f'<div class="cb">{sents(s)}</div>'
+        return f'<div class="ch">{rich(m.group(1))}</div><div class="cb">{sents(rest)}</div>'
+    return f'<div class="cb">{sents(s)}</div>'
+
+
 def ul(items):
     out = []
     for it in items or []:
         if isinstance(it, dict):
             sub = ''.join(f'<li>{rich(x)}</li>' for x in it.get('sub', []))
-            out.append(f'<li>{rich(it.get("text", ""))}' + (f'<ul>{sub}</ul>' if sub else '') + '</li>')
+            out.append(f'<li>{card(it.get("text", ""))}' + (f'<ul class="sub">{sub}</ul>' if sub else '') + '</li>')
         else:
-            out.append(f'<li>{rich(it)}</li>')
-    return f'<ul>{"".join(out)}</ul>' if out else ''
+            out.append(f'<li>{card(it)}</li>')
+    return f'<ul class="cards">{"".join(out)}</ul>' if out else ''
 
 
 def zone_of(lat, lng, fallback):
@@ -240,7 +262,7 @@ def render(a, day, text):
   <div class="date">{d.year}년 {d.month}월 {d.day}일 {WD[d.weekday()]}요일{span}</div>
   <h1>마스터의 {d.month}월 {d.day}일 운행 리포트가 도착했어요</h1>
   <p class="key">{rich(text.get("key", ""))}</p>
-  <p>{rich(text.get("summary", ""))}</p>
+  <p class="sum">{sents(text.get("summary", ""))}</p>
   <div class="kpis">{kpis}</div>
   {notice}
 </div></header>''']
