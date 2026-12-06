@@ -907,13 +907,21 @@ def usual_legs(hist, platform):
             band.setdefault(k, {}).setdefault(km_band(m['line_km']), []).append(m['min'])
     run = [r[k] for r in hist for k in ('to_store', 'to_drop') if r.get(k) and not (k == 'to_drop' and r['bundle'])]
     detour = [m['path_km'] / m['line_km'] for m in run if m.get('line_km') and m['line_km'] >= 0.3]
+    # 동네별 평소 우회율(일방통행·유턴 많은 동네는 원래 돌아감). 도착 동네 기준, 5번 이상 쌓인 곳만
+    dd = {}
+    for r in hist:
+        for k, dg in (('to_store', r.get('store_dong')), ('to_drop', r.get('drop_dong'))):
+            m = r.get(k)
+            if dg and m and m.get('line_km') and m['line_km'] >= 0.3 and not (k == 'to_drop' and r['bundle']):
+                dd.setdefault(dg, []).append(m['path_km'] / m['line_km'])
     return {'n': len(hist), 'days': len({r['date'] for r in hist}), 'stores': stores,
             'band_min': {k: {b: (_med(v), len(v)) for b, v in bs.items()} for k, bs in band.items()},
             'handoff_med': _med(r['handoff_min'] for r in same if not r['late']),
             'store_med': _med(r['store_min'] for r in same),
             'arrive_lag_med': _med(r.get('arrive_lag_min') for r in hist),
             'run_kmh': _med(m['run_kmh'] for m in run), 'stop_pct': _med(m['stop_pct'] for m in run),
-            'detour': round(_med(detour), 2) if detour else None}
+            'detour': round(_med(detour), 2) if detour else None,
+            'detour_by_dong': {k: round(_med(v), 2) for k, v in dd.items() if len(v) >= 5}}
 
 
 def legs_report(rows, usual, data):
@@ -960,10 +968,25 @@ def legs_report(rows, usual, data):
                           'usual_min': round(c['expected'] / c['n'], 1),
                           'diff_per_trip_min': round((c['actual'] - c['expected']) / c['n'], 1),
                           'diff_total_min': round(c['actual'] - c['expected'], 1)})
-    run = [r[k] for r in rows if r['gps'] for k in ('to_store', 'to_drop') if r.get(k) and not (k == 'to_drop' and r['bundle'])]
+    run, exp_d = [], []
+    for r in rows:
+        if not r['gps']:
+            continue
+        for k, dg in (('to_store', r.get('store_dong')), ('to_drop', r.get('drop_dong'))):
+            m = r.get(k)
+            if not m or (k == 'to_drop' and r['bundle']):
+                continue
+            run.append(m)
+            if usual and m.get('line_km') and m['line_km'] >= 0.3:
+                e = usual['detour_by_dong'].get(dg, usual['detour'])
+                if e:
+                    exp_d.append(e)
     detour = [m['path_km'] / m['line_km'] for m in run if m.get('line_km') and m['line_km'] >= 0.3]
     today_move = {'run_kmh': _med(m['run_kmh'] for m in run), 'stop_pct': _med(m['stop_pct'] for m in run),
-                  'detour': round(_med(detour), 2) if detour else None, 'n': len(run)}
+                  'detour': round(_med(detour), 2) if detour else None, 'n': len(run),
+                  # 오늘 간 동네들의 평소 우회율(동네 값이 5번 이상 쌓였으면 그 값, 아니면 내 전체 평소) — detour와 비교
+                  'detour_expected': round(_med(exp_d), 2) if exp_d else None,
+                  'detour_dong_basis': sum(1 for r in rows if r['gps'] and usual and (r.get('drop_dong') in usual['detour_by_dong'] or r.get('store_dong') in usual['detour_by_dong']))}
     # 도로: 시간대별 달리는 속도·정차 비율 (가게까지·고객지까지 이동만. 묶음 ③은 다른 집 들른 시간이 섞여 뺌)
     road = {}
     for r in rows:
