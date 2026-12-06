@@ -133,3 +133,17 @@ test('정산 나누기: 고정비 하루 몫이 먼저, 보스는 안정선으�
   const c = makePage({ now, mm: base }).json(pick);
   assert.ok(c.rate.fixed >= a.rate.fixed);
 });
+
+test('보스 바닥 = 안정선(기본 11만), 남는 몫은 고정비 쿠션(고정비 하루 몫 × 4일)까지 → 그다음 저축 (12/7)', () => {
+  const now = seoul(2026, 12, 4, 21, 30);
+  const base = makePage({ now }).json('window._mm');
+  base.bills = base.bills.map(b => Object.assign(b, { paused: true }));   // 고정비 없음 → 필요한 돈이 바닥보다 작음
+  const r = makePage({ now, mm: base }).json(`(() => { const C = moneyCtx(), P = C.P; return { boss: C.boss, parts: C.parts, cush: P.cushion, mv: makeMoves(C.M, P, 110000, 1, 0) }; })()`);
+  assert.equal(r.boss, 110000);
+  assert.ok(r.parts.some(p => /쿠션/.test(p[0])));
+  assert.equal(r.cush.target, 0);                  // 고정비가 없으면 쿠션 목표도 0
+  assert.ok(r.mv.some(m => m.save));               // 남는 몫은 저축으로
+  base.settings.stableLine = 50000;
+  const s = makePage({ now, mm: base }).json('moneyCtx().boss');
+  assert.ok(s < 110000);
+});
