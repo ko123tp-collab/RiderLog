@@ -1464,7 +1464,8 @@ def offer_places(data, atlas):
             if x['type'] in ('ACCEPT', 'REJECT'):
                 dec = x['type']; break
         note = str(e.get('note') or '')
-        store = store_name(data, e.get('store')) or (note.split(' · ')[0] if note else None)
+        # 지인 앱(1.0.104~)은 메모 대신 shop(가게 이름)·drop(도착 동)·dropGu만 보냄
+        store = store_name(data, e.get('store')) or e.get('shop') or (note.split(' · ')[0] if note else None)
         pick = drop = None
         t = by_offer.get(id(e))
         if t is not None:
@@ -1477,34 +1478,41 @@ def offer_places(data, atlas):
             pick = place_gps(atlas, *names[store])
         if pick is None:
             pick = branch_place(store)
+        if drop is None and e.get('drop'):
+            drop = {'dong': e['drop'], 'gu': e.get('dropGu'), 'out': False}
         if drop is None:
             m = ADDR_DONG_RE.search(note)
             if m:
                 g = ADDR_GU_RE.search(note)
                 drop = {'dong': m.group(1), 'gu': g.group(1) if g else None, 'out': False}
+        # 수락했는데 완료가 없으면 취소 의심(취소도 수락률에 들어감, 2026-12-07). 인식 누락일 수도 있음
+        if dec == 'ACCEPT' and t is not None and t.deliver is None and t.pickup is None:
+            dec = 'CANCEL'
         out.append({'ts': e['ts'], 'store': store, 'decision': dec, 'app': e.get('app'),
                     'exempt': bool(store and EXEMPT_RE.search(store)), 'pick': pick, 'drop': drop})
     return out
 
 
 def zone_counts(offers, zone, platform):
-    c = {'in_accept': 0, 'in_reject': 0, 'out_accept': 0, 'out_reject': 0, 'exempt_accept': 0, 'exempt_reject': 0,
-         'unknown_accept': 0, 'unknown_reject': 0, 'no_decision': 0}
+    c = {'in_accept': 0, 'in_reject': 0, 'in_cancel': 0, 'out_accept': 0, 'out_reject': 0, 'out_cancel': 0,
+         'exempt_accept': 0, 'exempt_reject': 0, 'exempt_cancel': 0,
+         'unknown_accept': 0, 'unknown_reject': 0, 'unknown_cancel': 0, 'no_decision': 0}
     for o in offers:
         if o['decision'] is None:
             c['no_decision'] += 1; continue
         k = 'exempt' if (platform == 'baemin' and o['exempt']) else zone_class(o['pick'], o['drop'], zone)
-        c[k + ('_accept' if o['decision'] == 'ACCEPT' else '_reject')] += 1
+        c[k + {'ACCEPT': '_accept', 'REJECT': '_reject', 'CANCEL': '_cancel'}[o['decision']]] += 1
     return c
 
 
 def zone_rate(c, target):
-    n = c['in_accept'] + c['in_reject']
+    # 취소(의심)는 수락률에서 '안 받은 것'으로 셈
+    n = c['in_accept'] + c['in_reject'] + c['in_cancel']
     r = {'rate': round(c['in_accept'] / n * 100, 1) if n else None, 'target': round(target * 100)}
     # 지금까지 권 내 수락 수로 몇 번 더 거절해도 목표 이상인지 (앞으로 받을 콜은 셈하지 않음)
-    r['spare_rejects'] = math.floor(c['in_accept'] * (1 - target) / target + 1e-9) - c['in_reject'] if n else None
+    r['spare_rejects'] = math.floor(c['in_accept'] * (1 - target) / target + 1e-9) - c['in_reject'] - c['in_cancel'] if n else None
     # 판정 못 한 콜이 모두 권 내였다면 (가장 나쁜 경우)
-    w = n + c['unknown_accept'] + c['unknown_reject']
+    w = n + c['unknown_accept'] + c['unknown_reject'] + c['unknown_cancel']
     r['rate_if_unknown_in'] = round((c['in_accept'] + c['unknown_accept']) / w * 100, 1) if w else None
     return r
 
@@ -1533,7 +1541,8 @@ def zone_report(src, d, data, atlas, now, zcfg, who, platform):
     return {'zone': zname, 'platform': platform, 'week_from': ws.isoformat(),
             'today': {**tc, **zone_rate(tc, target)}, 'week': {**wc, **zone_rate(wc, target)},
             'rejects_today': [row(o) for o in today if o['decision'] == 'REJECT'],
-            'note': '수락률은 권 내 콜만(배민은 B마트·편의점·마트 제외). unknown = 픽업지·도착지를 몰라 판정 못 함'}
+            'cancels_today': [row(o) for o in today if o['decision'] == 'CANCEL'],
+            'note': '수락률은 권 내 콜만(배민은 B마트·편의점·마트 제외), 취소도 안 받은 것으로 셈. cancel = 수락했는데 가게 픽업·완료가 없는 건(취소 의심, 인식 누락일 수도). unknown = 픽업지·도착지를 몰라 판정 못 함'}
 
 
 def trip_values(data, atlas, now, who, platform, d):

@@ -131,6 +131,18 @@ object Share {
         return Pair(true, if (sent == 0) "보낼 새 기록 없음" else "${sent}일치 보냄")
     }
 
+    private val dropDongRe = Regex("\\(([가-힣0-9]+동)\\)")
+    private val dropGuRe = Regex("서울\\s+(\\S+구)\\s")
+
+    /** 배민 콜 화면 메모 → (가게 이름, 도착 구, 도착 동). 전달지가 없으면 null */
+    internal fun offerPlace(note: String): Triple<String?, String?, String>? {
+        if (!note.contains("전달지")) return null
+        val dong = dropDongRe.find(note)?.groupValues?.get(1) ?: return null
+        val gu = dropGuRe.find(note)?.groupValues?.get(1)
+        val shop = note.substringBefore(" · ", "").trim().ifEmpty { null }
+        return Triple(shop, gu, dong)
+    }
+
     /** 보내도 되는 것만 남긴다 */
     private fun clean(o: JSONObject, gps: Boolean, track: JSONArray?): JSONObject {
         val out = JSONObject()
@@ -145,6 +157,12 @@ object Share {
             for (key in listOf("id", "shift", "ts", "type", "store", "amount", "src")) if (e.has(key)) n.put(key, e.get(key))
             // 고객 주소·메모는 보내지 않음. 좌표는 GPS 동의한 경우만
             if (gps) { n.put("lat", e.opt("lat")); n.put("lng", e.opt("lng")) }
+            // 콜 제안(배민)은 권 내 수락률 판정용으로 도착 '동'·구 이름과 가게 이름만 (번지·건물·호수는 안 보냄, 2026-12-07)
+            if (e.optString("type") == "OFFER") offerPlace(e.optString("note", ""))?.let { (shop, gu, dong) ->
+                if (shop != null) n.put("shop", shop)
+                if (gu != null) n.put("dropGu", gu)
+                n.put("drop", dong)
+            }
             if (!e.isNull("store")) used.add(e.getLong("store"))
             evs.put(n)
         }
