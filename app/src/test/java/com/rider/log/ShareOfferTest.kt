@@ -1,0 +1,22 @@
+package com.rider.log
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+/** 12/7 지인 앱 콜 제안: 도착 동·구와 가게 이름만 보내고 번지·건물·호수는 안 보냄 */
+class ShareOfferTest {
+    @Test
+    fun 도착_동만() {
+        val n = "버거킹 양재점 · 배민배달, 픽업지, 버거킹 양재점, 전달지, 서울 서초구 마방로2길 15-15 **** (양재동)"
+        assertEquals(Triple("버거킹 양재점", "서초구", "양재동"), Share.offerPlace(n))
+        val a = "옛날그맛명동칼국수 · 배민배달, 픽업지, 옛날그맛명동칼국수, 전달지, 서울 서초구 효령로 391 서초그랑자이아파트 106동 **** (서초동)"
+        assertEquals("서초동", Share.offerPlace(a)!!.third)
+    }
+
+    @Test
+    fun 전달지_없으면_안_보냄() {
+        assertNull(Share.offerPlace("쿠팡 2건 · 1.2km"))
+        assertNull(Share.offerPlace(""))
+    }
+}
