@@ -199,7 +199,7 @@ def render(a, day, text):
         span = f' · {hm(st)} ~ {"다음 날 " if en and int(en[:2]) < 6 else ""}{hm(en)} 운행'
     n = s.get('deliver', 0) or 0
 
-    kp = []
+    kp, tip = [], None
     if n:
         gap_min = sum(g['min'] for g in q.get('gaps', []))
         wage = f'시급'
@@ -214,12 +214,15 @@ def render(a, day, text):
         pr = E.get('promo') or {}
         pamt = pr.get('amount', 0) if pr.get('status') in ('earned', 'pending') else 0
         first = (fmt_won(inc), f'수입 ({plat_label})')
+        # 건수 프로모션을 계산할 수 없는 날은 첫 칸 아래에 바로 안내(2026-12-07 마스터: 맨 아래에 묻히면 안 보임)
+        tip = {'not_set': '건수 프로모션이 아직 설정돼 있지 않아요. 앱 **목표 탭 → 주간 프로모션**에서 설정해 주시면, 내일 리포트부터 프로모션까지 합쳐서 지급일과 함께 계산해 드려요.',
+               'none_app': '건수 프로모션도 같이 계산해 드릴 수 있어요. 앱을 **최신 버전으로 업데이트**한 뒤 **목표 탭 → 주간 프로모션**에서 설정해 주세요. 그다음 리포트부터 프로모션까지 합쳐 드려요.'}.get(pr.get('status'))
         if bonus or pamt:
             parts = [f'배달 {fmt_won(inc)}'] + ([f'미션 {fmt_won(bonus)}'] if bonus else []) + \
                     ([f'프로모션 {fmt_won(pamt)}' + (' (주간 기준 달성 시)' if pr.get('status') == 'pending' else '')] if pamt else [])
             what = '·'.join(x for x, y in (('미션', bonus), ('프로모션', pamt)) if y)
             first = (fmt_won(E.get('total', inc + bonus)), f'번 돈 합계 ({plat_label})',
-                     ' + '.join(parts) + (f' · {what} {E["payday_label"]} 지급 예정' if E.get('payday_label') else ''))
+                     [' + '.join(parts) + (f' · {what} {E["payday_label"]} 지급 예정' if E.get('payday_label') else '')])
             wage = wage.replace('시급', '시급 (배달만)', 1)
         kp = [first,
               (f'{n}건', f'완료 · 건당 {fmt_won(s.get("avg_fare", 0))}'),
@@ -229,8 +232,9 @@ def render(a, day, text):
     else:
         wh = s.get('work_min', 0) or 0
         kp = [(f'{int(wh // 60)}시간 {int(wh % 60)}분', '운행 시간'), (f'{s.get("km", 0):.1f}km', '주행 거리')]
+    notice = f'<div class="notice"><span class="ic">⚙️</span><div>{rich(tip)}</div></div>' if n and tip else ''
     kpis = ''.join(f'<div class="kpi"><div class="v">{x[0]}</div><div class="k">{html.escape(x[1])}</div>'
-                   + (f'<div class="k sub">{html.escape(x[2])}</div>' if len(x) > 2 else '') + '</div>' for x in kp)
+                   + ''.join(f'<div class="k sub">{html.escape(t)}</div>' for t in (x[2] if len(x) > 2 else [])) + '</div>' for x in kp)
 
     b = [f'''<header class="band hero"><div class="wrap">
   <div class="date">{d.year}년 {d.month}월 {d.day}일 {WD[d.weekday()]}요일{span}</div>
@@ -238,6 +242,7 @@ def render(a, day, text):
   <p class="key">{rich(text.get("key", ""))}</p>
   <p>{rich(text.get("summary", ""))}</p>
   <div class="kpis">{kpis}</div>
+  {notice}
 </div></header>''']
 
     def sec(inner):
