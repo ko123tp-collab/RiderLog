@@ -84,7 +84,7 @@ object Adventure {
 
     fun tower(ctx: Context): Tower {
         val day = Money.dayKey(System.currentTimeMillis())
-        val gross = Money.dayGross(ctx, day)
+        val gross = Money.dayBoss(ctx, day)
         val bj = try { JSONObject(Money.prefsBoss(ctx) ?: "{}") } catch (e: Exception) { JSONObject() }
         Money.countGoal(bj, day)?.let { return Tower.count(it, Money.deliverCount(ctx, day)) }
         if (bj.optString("day") != day || bj.optInt("bossG") <= 0) return Tower(0, 0, gross)

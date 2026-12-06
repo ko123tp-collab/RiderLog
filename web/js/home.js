@@ -66,7 +66,8 @@ function renderHome() {
   let netNow = null; try { const C0 = st.mc || moneyCtx(); netNow = netOf(s.income, feeCount(data.events), C0.fee); } catch (e) {}
   const unk = unknownCount(data.events), info = unk ? ' <span onclick="alert(\'이 금액에는 업데이트 전 계산 방식이 쓰였어요. 플랫폼을 확인해서 계산한 값이 아니에요. (미확인 ' + unk + '건)\')">ⓘ</span>' : '';
   let promoLine = '';
-  try { const ps = promoState(JSON.parse(A.moneyState()), Date.now()); if (ps) promoLine = '<div class="muted" style="font-size:12px;margin-top:6px">이번 주 누적 ' + ps.count + '건' + (ps.target ? ' / 목표 ' + ps.target + '건' : '') + (ps.unknown ? ' (미확인 ' + ps.unknown + '건 별도)' : '') + '</div>'; } catch (e) {}
+  try { promoLine += missionLine(data); } catch (e) {}
+  try { const ps = promoState(JSON.parse(A.moneyState()), Date.now()); if (ps) promoLine += '<div class="muted" style="font-size:12px;margin-top:6px">이번 주 누적 ' + ps.count + '건' + (ps.target ? ' / 목표 ' + ps.target + '건' : '') + (ps.unknown ? ' (미확인 ' + ps.unknown + '건 별도)' : '') + '</div>'; } catch (e) {}
   h += '<div class="grid" style="margin-top:12px">' + stat('오늘 완료', s.c.DELIVER + '건') +
     (dispMode() === 'gross' ? stat('앱 금액', won(s.income), netNow != null ? '실수령 ' + num(Math.round(netNow)) : '')
       : stat('실수령', won(netNow != null ? Math.round(netNow) : s.income) + info, netNow != null ? '배민 앱 ' + num(s.income) : '')) + stat('근무', hmShort(s.work)) + '</div>' + promoLine +

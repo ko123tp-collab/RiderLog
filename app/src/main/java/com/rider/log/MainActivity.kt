@@ -697,6 +697,20 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun moneySetBoss(json: String) = Money.setBoss(this@MainActivity, json)
 
+        // ---------- 배달 미션 ----------
+
+        @JavascriptInterface
+        fun missions(): String = Missions.all(this@MainActivity).toString()
+
+        @JavascriptInterface
+        fun missionSave(json: String) = try { Missions.saveJson(this@MainActivity, json) } catch (e: Exception) {}
+
+        @JavascriptInterface
+        fun missionDelete(id: String) = Missions.delete(this@MainActivity, id)
+
+        @JavascriptInterface
+        fun missionBonus(day: String, gross: String) = Missions.setBonus(this@MainActivity, day, gross.toLongOrNull() ?: 0L)
+
         // ---------- AI 음성 (구글 클라우드 TTS) ----------
 
         @JavascriptInterface

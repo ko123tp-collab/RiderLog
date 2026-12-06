@@ -395,6 +395,7 @@ function moneyCtx(again) {
   passHeld += Math.max(0, (M.pots && M.pots.atm) || 0);
   const f = dayFrom(today);
   const sdData = load(f, f + DAY), sd = stats(sdData, f, f + DAY);
+  const mission = missionToday(sdData, f, tk);
   const work = !mIsOff(M, tk);
   const workHold = work ? 0 : M.settings.workSpend;
   const G = goalCfg(M);
@@ -434,7 +435,7 @@ function moneyCtx(again) {
     M, P, fee, today, tk, pending, pendingSum, passHeld, bank, workHold,
     // 휴무일엔 다음 근무일 근무비를 남겨 두고 남는 돈만 '오늘 써도 되는 돈'
     free: bank == null ? null : (bank - pendingSum - passHeld < 0 ? bank - pendingSum - passHeld : Math.max(0, bank - pendingSum - passHeld - workHold)),
-    sd, netToday: netOf(sd.income, feeCount(sdData.events), fee), boss, goal, bossG, goalG, essG, weak, weakUsed, bossEff, goalEff, parts, bind: P.bind, gross: netOf(sd.income, feeCount(sdData.events), fee), appGross: sd.income, work, spent,
+    sd, netToday: netOf(sd.income, feeCount(sdData.events), fee), boss, goal, bossG, goalG, essG, weak, weakUsed, bossEff, goalEff, parts, bind: P.bind, gross: netOf(sd.income, feeCount(sdData.events), fee) + mission.net, mission, appGross: sd.income, work, spent,
     G, SP, n: sd.c.DELIVER, countT: G.type === 'count' && work ? G.count.daily : 0,
     rank: rankState(M, tk), hours: sd.work / H, sprint: M.sprint && M.sprint.day === tk && Date.now() < M.sprint.end ? M.sprint : null,
     ask: M.txs.filter(t => t.status === 'ask')
@@ -469,8 +470,9 @@ function weekRaid(C) {
   return { target, earned, leftDays, left, perDay: leftDays ? left / leftDays : 0, mon };
 }
 function paceEta(C, left) {
-  if (left <= 0 || C.hours < 0.25 || C.gross <= 0) return '';
-  const m = Math.round(left / (C.gross / C.hours) * 60);
+  const g = C.gross - ((C.mission && C.mission.net) || 0); // 속도는 배달비만 (미션 보상 제외)
+  if (left <= 0 || C.hours < 0.25 || g <= 0) return '';
+  const m = Math.round(left / (g / C.hours) * 60);
   return m >= 60 ? Math.floor(m / 60) + '시간 ' + (m % 60) + '분' : m + '분';
 }
 function toggleWeak() {
@@ -486,7 +488,8 @@ function toggleWeak() {
 }
 function startSprint() {
   const C = st.mc;
-  const pace = C.hours >= 0.25 && C.gross > 0 ? C.gross / C.hours : 16000;
+  const g = C.gross - ((C.mission && C.mission.net) || 0);
+  const pace = C.hours >= 0.25 && g > 0 ? g / C.hours : 16000;
   const target = Math.max(5000, Math.round(pace * 0.5 / 1000) * 1000);
   if (A.moneySprint) A.moneySprint(String(target), '30');
   st.gate = false;

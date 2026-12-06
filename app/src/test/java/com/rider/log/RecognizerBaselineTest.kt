@@ -67,4 +67,61 @@ class RecognizerBaselineTest {
         )
         assertEquals(expected.joinToString("\n"), s.out.joinToString("\n"))
     }
+
+    // ---------- 2026-12-06: 수락 표시 없이 카드가 사라지는 폰 ----------
+
+    private fun run(seq: List<Pair<Long, List<Recognizer.N>>>): List<String> {
+        val r = Recognizer()
+        val s = Rec()
+        val t0 = 1_764_849_600_000L
+        s.t0 = t0
+        for ((dt, nodes) in seq) r.onScreen(nodes, t0 + dt, s)
+        return s.out
+    }
+
+    @Test
+    fun 카드만_사라진_콜은_새_주문이_뜨면_사라진_시각으로_수락() {
+        val out = run(listOf(
+            0L to callCard("가짜국수", "5,000원", "38초", "배차수락", null),
+            2_000L to listOf(n("대기 중")),
+            660_000L to order("가짜국수", "Q1W2", listOf(n("가게 도착")))
+        ))
+        assertEquals(listOf("OFFER|0|가짜국수|5000|배민1건|null", "ACCEPT|2000|가짜국수|null|null|null").joinToString("\n"), out.joinToString("\n"))
+    }
+
+    @Test
+    fun 한_시간_안에_주문이_안_뜨면_거절_그리고_거절됨은_바로_거절() {
+        val out = run(listOf(
+            0L to callCard("가짜국수", "5,000원", "38초", "배차수락", null),
+            2_000L to listOf(n("대기 중")),
+            100_000L to callCard("가짜떡집", "4,000원", "30초", "거절됨", null),
+            101_000L to listOf(n("대기 중")),
+            2_000L + Recognizer.PENDING_MS + 1_000L to listOf(n("대기 중"))
+        ))
+        assertEquals(listOf(
+            "OFFER|0|가짜국수|5000|배민1건|null",
+            "OFFER|100000|가짜떡집|4000|배민1건|null",
+            "REJECT|101000|가짜떡집|null|거절|null",
+            "REJECT|2000|가짜국수|null|거절|null"
+        ).joinToString("\n"), out.joinToString("\n"))
+    }
+
+    @Test
+    fun 진행_배달미션_카드를_읽는다() {
+        val got = ArrayList<String>()
+        val sink = object : Recognizer.Sink {
+            override fun autoEvent(type: String, ts: Long, store: String?, amount: Int?, note: String?, addr: String?) {}
+            override fun autoEndShift() {}
+            override fun mission(from: Long, to: Long, tiers: List<Pair<Int, Int>>, prog: Int?, ts: Long) {
+                val c = java.util.Calendar.getInstance().apply { timeInMillis = from }
+                got.add("${c.get(java.util.Calendar.HOUR_OF_DAY)}:${c.get(java.util.Calendar.MINUTE)}|${(to - from) / 60_000}|$tiers|$prog")
+            }
+        }
+        val now = java.util.Calendar.getInstance().apply { set(2026, 11, 6, 18, 0, 0) }.timeInMillis
+        val card = listOf("진행 배달미션", "완료 시 최대", "32,000원", "13건", "32,000원", "/13", "4", "오늘 17:30 ~ 20:30", "진행중 미션 전체보기").map { n(it) }
+        val r = Recognizer()
+        r.onScreen(card, now, sink)
+        r.onScreen(card, now + 1_000L, sink) // 같은 내용이면 다시 알리지 않음
+        assertEquals(listOf("17:30|180|[(13, 32000)]|4"), got)
+    }
 }

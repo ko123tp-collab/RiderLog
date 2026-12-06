@@ -60,3 +60,29 @@ test('쿠팡 6자리 번호로 건을 묶는다', () => {
     { store: '가게B', code: '222222', fare: 3000, est: false, accept: 1, arrive: 3, deliver: 6 }
   ]);
 });
+
+// 배달 미션 (2026-12-06): 시간대 안에 '수락'한 건이 완료되면 1건. 수락 기록이 없으면 같은 금액 콜 시각
+test('미션 건수: 수락 시각 기준, 완료는 시간대 밖이어도 됨', () => {
+  const f = seoul(2026, 12, 6, 17, 30), M = 60000;
+  const ev = (id, ts, type, store, amount, note) => ({ id, ts, type, store, amount: amount == null ? null : amount, note: note || null, lat: null, lng: null, src: 'auto', app: 'baemin' });
+  const events = [
+    // 17:29 수락 → 17:31 완료: 안 셈
+    ev(1, f - 1 * M, 'OFFER', null, 4000, '가게A'), ev(2, f - 1 * M + 2000, 'ACCEPT', null, null, '가게A'),
+    ev(3, f + 1 * M, 'ARRIVE', 1, null, 'AAA1'), ev(4, f + 1 * M + 5000, 'PICKUP', 1, null, 'AAA1'), ev(5, f + 1 * M + 9000, 'DELIVER', 1, 4000, 'AAA1'),
+    // 수락이 '거절'로 잘못 찍힌 건: 같은 금액 콜(17:40) 기준으로 셈
+    ev(6, f + 10 * M, 'OFFER', null, 5540, null), ev(7, f + 10 * M + 3000, 'REJECT', null, null, null),
+    ev(8, f + 20 * M, 'ARRIVE', 2, null, 'BBB2'), ev(9, f + 21 * M, 'PICKUP', 2, null, 'BBB2'), ev(10, f + 30 * M, 'DELIVER', 2, 5540, 'BBB2'),
+    // 20:29:59 수락 → 21:00 완료: 셈
+    ev(11, f + 180 * M - 3000, 'OFFER', null, 6000, '가게C'), ev(12, f + 180 * M - 1000, 'ACCEPT', null, null, '가게C'),
+    ev(13, f + 200 * M, 'ARRIVE', 3, null, 'CCC3'), ev(14, f + 201 * M, 'PICKUP', 3, null, 'CCC3'), ev(15, f + 210 * M, 'DELIVER', 3, 6000, 'CCC3')
+  ];
+  const stores = [{ id: 1, name: '가게A' }, { id: 2, name: '가게B' }, { id: 3, name: '가게C' }];
+  page.ctx.__d = { shifts: [], stores, storeMap: Object.fromEntries(stores.map(s => [s.id, s])), km: {}, events };
+  const m = { from: f, to: f + 180 * M, tiers: [[2, 32000]], app: 'baemin' };
+  page.ctx.__m = m;
+  const r = page.json('(() => { const x = missionState(__m, __d, ' + (f + 240 * M) + '); return { n: x.n, got: x.got, phase: x.phase }; })()');
+  assert.deepEqual(r, { n: 2, got: 32000, phase: 'end' });
+  // 배민 화면 숫자를 미션이 끝난 뒤 봤으면 그 숫자 우선
+  page.ctx.__m = Object.assign({}, m, { prog: 1, progTs: f + 200 * M });
+  assert.equal(page.run('missionState(__m, __d, ' + (f + 240 * M) + ').got'), 0);
+});

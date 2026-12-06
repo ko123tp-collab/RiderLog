@@ -72,6 +72,10 @@ function mockMoney() {
     voicePreview: () => setTimeout(() => window.voiceResult('ok'), 200),
     advState: () => JSON.stringify({ tower: { boss: 150000, goal: 160000, gross: 73500, floors: 15, cur: 7, cp1: 5, cp2: 10, sky: 0, toNext: 6500 }, grades: [{ h: 18, amt: 26400, n: 4, g: 'S' }, { h: 19, amt: 17200, n: 3, g: 'B' }], combo: 3, bestCombo: 6, breaks: 1, maxDrought: 21, idle: 17, contract: { count: 1, won: false, over: false, leftMs: 640000 }, freeLeave: false, life: { floors: 48, towers: 2, sky: 3, breaks: 4, maxDrought: 27, contractWins: 1, bestCombo: 8, gradeS: 2, bestHour: 31200, bestCount: 27, days: 6 }, titles: [{ id: 'brk1', name: '콜사 생존자', desc: '콜사 15분 넘게 버티고 다음 콜 잡기', got: true, cur: 1, target: 1 }, { id: 'brk10', name: '콜사 사냥꾼', desc: '콜사 돌파 10번 · 비서 특별 응원 해금', got: false, cur: 4, target: 10 }] }),
     secState: () => JSON.stringify({ level: window._sl == null ? 2 : window._sl, daily: 86, dailyStatus: '2026-11-29 맞춤 대사 받음' }), secLevel: v => { window._sl = +v; }, secPreview: () => {}, secFetch: () => {}, pauseShift: () => {},
+    missions: () => JSON.stringify(window._missions || (window._missions = (() => { const f = dayFrom(workDate(Date.now())); return [{ id: 'baemin|m1', app: 'baemin', from: f + 11.5 * H, to: f + 14.5 * H, tiers: [[13, 32000]], src: 'auto', prog: 4, progTs: Date.now() }]; })())),
+    missionSave: j => { const o = JSON.parse(j); o.id = o.app + '|' + o.from + '|' + o.to; o.src = 'manual'; window._missions = JSON.parse(A.missions()).concat([o]); },
+    missionDelete: id => { window._missions = JSON.parse(A.missions()).filter(m => m.id !== id); },
+    missionBonus: () => {},
     moneySetBoss: () => {}, moneyIngest: () => 'fail', moneySprint: (t, m) => { M.sprint = { day: key(workDate(Date.now())), start: Date.now(), end: Date.now() + m * 60000, base: 53000, target: +t }; }
   };
 }
