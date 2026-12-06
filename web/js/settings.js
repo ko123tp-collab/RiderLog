@@ -358,8 +358,30 @@ function openLatestReport() {
 }
 function reportView() {
   const r = st.repOpen; if (!r) return '';
-  return '<div class="rview"><div class="rvbar" style="display:flex;flex-direction:row;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line)"><button class="btn" onclick="st.repOpen=null;render()">← 닫기</button><b style="flex:1;font-size:15px">' + repMD(r.date) + ' 운행 리포트</b><button class="btn" onclick="' + (r.url.indexOf('/__report/') > 0 ? 'A.openReportLink&&A.openReportLink(\'' + esc(r.date) + '\')' : 'A.openExternal&&A.openExternal(\'' + esc(r.url) + '\')') + '">브라우저</button></div><iframe src="' + esc(r.url) + '" title="운행 리포트"></iframe></div>';
+  const fr = r.url.indexOf('/__freport/') > 0; // 지인 리포트 사본: 비공개라 브라우저로 안 엶
+  return '<div class="rview"><div class="rvbar" style="display:flex;flex-direction:row;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line)"><button class="btn" onclick="st.repOpen=null;render()">← 닫기</button><b style="flex:1;font-size:15px">' + (r.alias ? esc(r.alias) + ' · ' : '') + repMD(r.date) + ' 운행 리포트</b>' + (fr ? '' : '<button class="btn" onclick="' + (r.url.indexOf('/__report/') > 0 ? 'A.openReportLink&&A.openReportLink(\'' + esc(r.date) + '\')' : 'A.openExternal&&A.openExternal(\'' + esc(r.url) + '\')') + '">브라우저</button>') + '</div><iframe src="' + esc(r.url) + '" title="운행 리포트"></iframe></div>';
 }
+/* ----- 지인 리포트 사본 (개인용): 지인에게 보낸 리포트가 잘 갔는지 확인 ----- */
+function frInfo() { if (!A.freportInfo) return null; try { return JSON.parse(A.freportInfo()); } catch (e) { return null; } }
+function freportTopCard() {
+  const R = frInfo(); if (!R || !R.available || !R.list.length) return '';
+  const d = R.list[0].date; if (d <= (R.seen || '')) return '';
+  const names = R.list.filter(r => r.date === d).map(r => esc(r.alias || '지인')).join(' · ');
+  return '<div class="card" onclick="openFRList()" style="cursor:pointer"><div class="row between"><div><b>👥 지인 리포트가 나갔어요</b><div class="muted" style="font-size:13px;margin-top:2px">' + repMD(d) + ' · ' + names + '</div></div><button class="btn" onclick="event.stopPropagation();openFRList()">보기</button></div></div>';
+}
+function freportBottom() {
+  const R = frInfo(); if (!R || !R.available || !R.list.length) return '';
+  return '<div class="card" onclick="openFRList()" style="cursor:pointer"><div class="row between"><b>👥 지인 리포트</b>' + CHEV + '</div><div class="muted" style="font-size:12px;margin-top:4px">지인들에게 보낸 데일리 리포트 · ' + R.list.length + '개</div></div>';
+}
+function openFRList() { const R = frInfo(); if (R && R.list.length && A.freportSeen) A.freportSeen(R.list[0].date); st.frList = 1; render(); }
+function freportListSheet() {
+  const R = frInfo(); if (!R) return '';
+  let h = '<div class="msheet" onclick="if(event.target===this){st.frList=0;render()}"><div class="in"><div class="row between"><b style="font-size:18px">👥 지인 리포트</b><button class="btn" onclick="A.freportFetch&&A.freportFetch()">새로고침</button></div><div class="list" style="margin-top:8px">';
+  if (!R.list.length) h += '<div class="muted" style="padding:12px 0">아직 사본이 없어요. 아침 7시 23분 리포트부터 여기에 쌓여요.</div>';
+  R.list.forEach((r, i) => { h += item('📊 ' + repMD(r.date) + ' ' + esc(r.alias || '지인'), esc(r.title || ''), '<button class="btn" onclick="openFReport(' + i + ')">열기</button>'); });
+  return h + '</div><button class="btn" style="width:100%;margin-top:12px" onclick="st.frList=0;render()">닫기</button></div></div>';
+}
+function openFReport(i) { const R = frInfo(); if (!R || !R.list[i]) return; st.frList = 0; st.repOpen = R.list[i]; render(); }
 /** 배포용: 기록 공유 (동의해야 켜짐) */
 function shareCard() {
   if (!A.getShare) return '';

@@ -23,6 +23,7 @@ window.goBack = function () {
     if (st.notesPop) { closeNotesPopup(); return true; }
     if (st.notesAll) { st.notesAll = 0; render(); return true; }
     if (st.repList) { st.repList = 0; render(); return true; }
+    if (st.frList) { st.frList = 0; render(); return true; }
     if (st.gate) { st.gate = false; render(); return true; }
     if (st.tab === 'money') {
       if (st.mix) { st.mix = null; render(); return true; }
@@ -60,7 +61,7 @@ function render() {
   { const mb = document.querySelector('nav button[data-tab="money"]'); if (mb && mb.lastChild) mb.lastChild.textContent = appInfo().share ? '목표' : '돈'; }
   const fn = { home: renderHome, money: renderMoney, rec: renderRec, map: renderMap, dex: renderDexTab, settings: renderSettings, cams: renderCams, vault: renderVault, adv: renderAdv, rpg: renderAdv }[st.tab] || renderHome;
   try {
-    document.getElementById('view').innerHTML = fn() + (st.gate ? gateSheet() : '') + (st.repList ? reportListSheet() : '') + (st.repOpen ? reportView() : '') + (st.notesAll ? notesSheet() : '') + (!st.repOpen && st.notesPop ? notesPopup() : '');
+    document.getElementById('view').innerHTML = fn() + (st.gate ? gateSheet() : '') + (st.repList ? reportListSheet() : '') + (st.frList ? freportListSheet() : '') + (st.repOpen ? reportView() : '') + (st.notesAll ? notesSheet() : '') + (!st.repOpen && st.notesPop ? notesPopup() : '');
   } catch (e) {
     document.getElementById('view').innerHTML = '<div class="card warn">화면 오류: ' + esc(e.message) + '</div>';
   }
