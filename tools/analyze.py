@@ -12,7 +12,7 @@
   지인:   analyze.py --date 2026-12-02 --share <riderlog-share> --rider <id>
   [--out 파일]  (없으면 stdout)  [--platform baemin|coupang]  [--atlas 경로]
 """
-import argparse, json, math, os, re, sys, time
+import argparse, bisect, json, math, os, re, sys, time
 from datetime import date as Date, datetime, timedelta, timezone
 
 KST = timezone(timedelta(hours=9))
@@ -699,6 +699,299 @@ def market(data, trips, atlas, now, platform):
                       'by_hour': {h: v for h, v in sorted(dd['hours'].items())}})
     return {'platform': platform, 'hours': out_h, 'by_dong': out_d}
 
+
+# ---------- 구간 분석 (2026-12-07): 한 건을 ①가게까지 ②가게 ③고객지까지 ④전달로 나눔 ----------
+# 버튼 시각 대신 GPS로 실제 도착·출발을 잡고(버튼을 늦게 누른 건 보정), 각 구간을 '평소의 나'와 비교한다.
+# 가게 안까지 걸어가는 시간(지하·고층·건물 안)은 가게마다 다르니 가게별 '버튼 늦음' 평소 값을 쌓아 둔다.
+# 이동 중 속도·정차 비율은 도로 사정 지표 — 플랫폼과 무관하니 사람끼리 비교할 수 있다.
+STORE_R = 100       # 가게 반경(m). 강남 빌딩 숲 GPS 오차 감안
+CUST_R = 80         # 고객지 반경(m)
+VISIT_GAP_MS = 90000  # 반경 밖으로 이만큼 안 나갔다 오면 같은 방문
+MOVE_KMH = 5        # 이보다 빠르면 '달리는 중'
+LATE_MS = 5 * 60000  # 평소보다 이만큼 늦게 누르면 '늦게 누름'
+LEG_HIST_DAYS = 60  # 가게별 평소 값·기대 시간에 쓰는 지난 기간
+KM_BANDS = (0.5, 1.0, 1.5, 2.0, 3.0)
+
+
+def _pts(points, a, b):
+    lo = bisect.bisect_left(points, [a])
+    hi = bisect.bisect_right(points, [b, 999, 999])
+    return points[lo:hi]
+
+
+def visits(points, lat, lng, a, b, r):
+    """[a,b] 동안 (lat,lng) 반경 r 안에 들어와 있던 구간들 [(처음, 마지막)]"""
+    out = []
+    for p in _pts(points, a, b):
+        if hav(lat, lng, p[1], p[2]) <= r:
+            if out and p[0] - out[-1][1] <= VISIT_GAP_MS:
+                out[-1][1] = p[0]
+            else:
+                out.append([p[0], p[0]])
+    return out
+
+
+def pick_visit(vs, ref_a, ref_b):
+    """버튼(ref_a~ref_b)과 가장 잘 맞는 방문: 겹치는 것 → 버튼 직전 마지막 → 첫 방문"""
+    if not vs:
+        return None
+    if ref_a is not None:
+        hit = [v for v in vs if v[0] - 60000 <= ref_b and v[1] + 60000 >= ref_a]
+        if hit:
+            return max(hit, key=lambda v: v[1] - v[0])
+        before = [v for v in vs if v[1] < ref_a]
+        if before:
+            return before[-1]
+    return vs[0]
+
+
+def move_stats(points, a, b):
+    """[a,b] 이동: 걸린 분, 달린 분, 실제 경로 km, 달리는 중 평균 속도, 정차 비율"""
+    ps = _pts(points, a, b)
+    run_ms, km = 0, 0.0
+    for p, q in zip(ps, ps[1:]):
+        dt = q[0] - p[0]
+        if dt <= 0 or dt > 60000:
+            continue
+        d = hav(p[1], p[2], q[1], q[2])
+        if d / dt * 3600 >= MOVE_KMH:   # m/ms*3600 = km/h
+            run_ms += dt
+            km += d / 1000
+    tot = b - a
+    return {'min': mins(tot), 'run_min': mins(run_ms), 'path_km': round(km, 2),
+            'run_kmh': round(km / (run_ms / H), 1) if run_ms >= 60000 else None,
+            'stop_pct': round((1 - run_ms / tot) * 100) if tot >= 60000 else None}
+
+
+def pos_at(points, ts):
+    ps = _pts(points, ts - 120000, ts + 120000)
+    if not ps:
+        return None
+    p = min(ps, key=lambda p: abs(p[0] - ts))
+    return p[1], p[2]
+
+
+def moving_at(points, ts):
+    """ts 앞뒤 30초에 150m 넘게 움직였으면 달리는 중(=그 자리에서 누른 게 아님)"""
+    ps = _pts(points, ts - 30000, ts + 30000)
+    return len(ps) >= 2 and hav(ps[0][1], ps[0][2], ps[-1][1], ps[-1][2]) > 150
+
+
+def km_band(km):
+    for i, x in enumerate(KM_BANDS):
+        if km < x:
+            return i
+    return len(KM_BANDS)
+
+
+def leg_rows(data, trips, atlas):
+    """건마다 GPS 구간. 버튼 시각은 '늦게 누름' 판정과 조리 대기 계산에만 쓴다."""
+    pts = [list(p[:3]) for p in data['points']]
+    out = []
+    for t in trips:
+        if not t.deliver:
+            continue
+        row = {'no': t.no, 'store': t.store, 'bundle': bool(t.via) or any(t in x.via for x in trips),
+               'est_accept': t.accept is None, 'gps': False}
+        slat, slng = None, None
+        s = next((x for x in data['store_map'].values() if x.get('name') == t.store), None)
+        if s and s.get('lat') is not None:
+            slat, slng = s['lat'], s['lng']
+        elif t.pickup and t.pickup.get('lat') is not None and not moving_at(pts, t.pickup['ts']):
+            slat, slng = t.pickup['lat'], t.pickup['lng']
+        D = t.deliver['ts']
+        btn_a = t.arrive['ts'] if t.arrive else None
+        btn_p = t.pickup['ts'] if t.pickup else None
+        sv = None
+        if slat is not None:
+            vs = visits(pts, slat, slng, t.go - 60000, D, STORE_R)
+            sv = pick_visit(vs, btn_a or btn_p, btn_p or btn_a)
+        # 고객지: 완료를 누른 자리. 달리면서 눌렀으면(늦게 누름) 픽업 뒤 마지막으로 1분 넘게 멈춘 곳
+        clat, clng = t.deliver.get('lat'), t.deliver.get('lng')
+        late_d = clat is not None and moving_at(pts, D)
+        cv = None
+        a0 = sv[1] if sv else (btn_p or t.go)
+        if late_d:
+            stops = []
+            for p in _pts(pts, a0, D):
+                if stops and hav(stops[-1][2], stops[-1][3], p[1], p[2]) <= 50:
+                    stops[-1][1] = p[0]
+                else:
+                    stops.append([p[0], p[0], p[1], p[2]])
+            stops = [x for x in stops if x[1] - x[0] >= 60000]
+            if stops:
+                cv = stops[-1][:2]
+        elif clat is not None:
+            vs = visits(pts, clat, clng, a0, D + 60000, CUST_R)
+            before = [v for v in vs if v[0] <= D]
+            cv = before[-1] if before else None
+        if not (sv and cv and sv[1] < cv[0]):
+            out.append(row)
+            continue
+        row['gps'] = True
+        g_arr, g_dep, c_arr = sv[0], sv[1], cv[0]
+        start = max(t.go, g_arr - 3 * H) if t.go < g_arr else None
+        row.update({
+            'store_dong': atlas.dong(slat, slng), 'drop_dong': atlas.dong(*(pos_at(pts, c_arr) or (None, None))),
+            'g_arrive': clock(g_arr), 'g_leave': clock(g_dep), 'g_drop': clock(c_arr),
+            # ② 가게: 오토바이를 세운 때 → 다시 출발한 때 (걸어 들어감·조리 대기·나옴 포함)
+            'store_min': mins(g_dep - g_arr),
+            # ④ 전달: 고객지 도착 → 완료(누른 시각, 늦게 눌렀으면 멈춘 곳을 떠난 때)
+            'handoff_min': mins((cv[1] if late_d else D) - c_arr),
+            'late': [],
+        })
+        if btn_a is not None:
+            row['arrive_lag_min'] = mins(btn_a - g_arr)   # +: 세우고 나서 누름(걸어 들어간 시간 포함)
+        if btn_p is not None:
+            row['pickup_lag_min'] = mins(g_dep - btn_p)   # +: 누르고 나서 출발(걸어 나온 시간 포함)
+            if btn_p - g_dep > 2 * 60000:
+                row['late'].append('pickup')
+        if late_d:
+            row['late'].append('deliver')
+        if btn_a is not None and btn_p is not None and 0 < btn_p - btn_a < H:
+            row['wait_btn_min'] = mins(btn_p - btn_a)
+        # ① 가게까지: 출발점(수락 또는 직전 완료) → 가게 도착. 직선거리는 출발 위치에서 가게까지
+        if start is not None and not row['est_accept']:
+            m = move_stats(pts, start, g_arr)
+            p0 = pos_at(pts, start)
+            m['line_km'] = round(hav(p0[0], p0[1], slat, slng) / 1000, 2) if p0 else None
+            row['to_store'] = m
+        # ③ 고객지까지 (묶음이면 다른 집을 들른 시간이 섞임 → 평소 비교에서 뺌)
+        m = move_stats(pts, g_dep, c_arr)
+        cp = pos_at(pts, c_arr)
+        m['line_km'] = round(hav(slat, slng, cp[0], cp[1]) / 1000, 2) if cp else None
+        row['to_drop'] = m
+        out.append(row)
+    return out
+
+
+def _med(v):
+    v = sorted(x for x in v if x is not None)
+    return v[len(v) // 2] if v else None
+
+
+def leg_history(src, d, atlas, now, hint, days=LEG_HIST_DAYS):
+    """지난 기록에서 구간 행을 모음 (같은 사람). 가게·전달은 플랫폼별로 나눠 쓰고, 이동은 합쳐 씀."""
+    rows = []
+    for i in range(1, days + 1):
+        dd = d - timedelta(days=i)
+        data = load_day(src, dd)
+        if data is None or not data['points']:
+            continue
+        pf = platform_of(data, hint)
+        for r in leg_rows(data, build_trips(data), atlas):
+            if r['gps']:
+                r['platform'] = pf
+                r['date'] = dd.isoformat()
+                rows.append(r)
+    return rows
+
+
+def usual_legs(hist, platform):
+    """평소 값: 가게별 버튼 늦음·가게 시간, 거리 구간별 이동 시간, 전달 시간, 달리는 속도·정차 비율"""
+    same = [r for r in hist if r['platform'] == platform]
+    st = {}
+    for r in same:
+        g = st.setdefault(r['store'], {'arrive_lag': [], 'store': [], 'wait': []})
+        g['arrive_lag'].append(r.get('arrive_lag_min'))
+        g['store'].append(r['store_min'])
+        g['wait'].append(r.get('wait_btn_min'))
+    stores = {k: {'n': len(v['store']), 'arrive_lag_med': _med(v['arrive_lag']),
+                  'store_med': _med(v['store']), 'wait_med': _med(v['wait'])} for k, v in st.items()}
+    band = {}
+    for r in hist:
+        for k in ('to_store', 'to_drop'):
+            m = r.get(k)
+            if not m or m.get('line_km') is None or (k == 'to_drop' and r['bundle']):
+                continue
+            band.setdefault(k, {}).setdefault(km_band(m['line_km']), []).append(m['min'])
+    run = [r[k] for r in hist for k in ('to_store', 'to_drop') if r.get(k) and not (k == 'to_drop' and r['bundle'])]
+    detour = [m['path_km'] / m['line_km'] for m in run if m.get('line_km') and m['line_km'] >= 0.3]
+    return {'n': len(hist), 'days': len({r['date'] for r in hist}), 'stores': stores,
+            'band_min': {k: {b: (_med(v), len(v)) for b, v in bs.items()} for k, bs in band.items()},
+            'handoff_med': _med(r['handoff_min'] for r in same if not r['late']),
+            'store_med': _med(r['store_min'] for r in same),
+            'arrive_lag_med': _med(r.get('arrive_lag_min') for r in hist),
+            'run_kmh': _med(m['run_kmh'] for m in run), 'stop_pct': _med(m['stop_pct'] for m in run),
+            'detour': round(_med(detour), 2) if detour else None}
+
+
+def legs_report(rows, usual, data):
+    """오늘 구간 vs 평소. 차이(분)를 가게·전달·이동(가게까지/고객지까지)으로 나눠 합산."""
+    pts = data['points']
+    late = []
+    cats = {k: {'n': 0, 'actual': 0.0, 'expected': 0.0} for k in ('to_store', 'store', 'to_drop', 'handoff')}
+    enough = usual and usual['days'] >= 3
+
+    def add(k, a, e):
+        if a is None or e is None:
+            return
+        c = cats[k]
+        c['n'] += 1; c['actual'] += a; c['expected'] += e
+
+    for r in rows:
+        if not r['gps']:
+            continue
+        us = usual['stores'].get(r['store']) if usual else None
+        # 가게 도착을 평소(그 가게 평소, 없으면 내 평소)보다 5분 넘게 늦게 누름 → 늦게 누름
+        lag0 = (us and us['arrive_lag_med'] if us and us['n'] >= 2 else None)
+        if lag0 is None and usual:
+            lag0 = usual['arrive_lag_med']
+        if r.get('arrive_lag_min') is not None and r['arrive_lag_min'] * 60000 > max((lag0 or 0) * 60000 + LATE_MS, 8 * 60000):
+            r['late'].insert(0, 'arrive')
+        if r['late']:
+            late.append({'no': r['no'], 'store': r['store'], 'what': r['late']})
+        if not enough:
+            continue
+        add('store', r['store_min'], us['store_med'] if us and us['n'] >= 2 else usual['store_med'])
+        add('handoff', r['handoff_min'] if not ('deliver' in r['late']) else None, usual['handoff_med'])
+        for k in ('to_store', 'to_drop'):
+            m = r.get(k)
+            if not m or m.get('line_km') is None or (k == 'to_drop' and r['bundle']):
+                continue
+            bm = usual['band_min'].get(k, {}).get(km_band(m['line_km']))
+            if bm and bm[1] >= 3:
+                add(k, m['min'], bm[0])
+    names = {'to_store': '① 가게까지 이동', 'store': '② 가게(세움→출발)', 'to_drop': '③ 고객지까지 이동(묶음 제외)', 'handoff': '④ 전달(도착→완료)'}
+    parts = []
+    for k, c in cats.items():
+        if c['n']:
+            parts.append({'leg': names[k], 'n': c['n'], 'avg_min': round(c['actual'] / c['n'], 1),
+                          'usual_min': round(c['expected'] / c['n'], 1),
+                          'diff_per_trip_min': round((c['actual'] - c['expected']) / c['n'], 1),
+                          'diff_total_min': round(c['actual'] - c['expected'], 1)})
+    run = [r[k] for r in rows if r['gps'] for k in ('to_store', 'to_drop') if r.get(k) and not (k == 'to_drop' and r['bundle'])]
+    detour = [m['path_km'] / m['line_km'] for m in run if m.get('line_km') and m['line_km'] >= 0.3]
+    today_move = {'run_kmh': _med(m['run_kmh'] for m in run), 'stop_pct': _med(m['stop_pct'] for m in run),
+                  'detour': round(_med(detour), 2) if detour else None, 'n': len(run)}
+    # 도로: 시간대별 달리는 속도·정차 비율 (가게까지·고객지까지 이동만. 묶음 ③은 다른 집 들른 시간이 섞여 뺌)
+    road = {}
+    for r in rows:
+        for k in ('to_store', 'to_drop'):
+            m = r.get(k)
+            if not m or not r['gps'] or (k == 'to_drop' and r['bundle']):
+                continue
+            hk_ = (r['g_arrive'] if k == 'to_store' else r['g_drop'])[:2] + ':00'
+            g = road.setdefault(hk_, {'run_min': 0.0, 'min': 0.0, 'km': 0.0, 'n': 0})
+            g['run_min'] += m['run_min']; g['min'] += m['min']; g['km'] += m['path_km']; g['n'] += 1
+    road_h = [{'hour': k, 'n': g['n'], 'run_kmh': round(g['km'] / (g['run_min'] / 60), 1) if g['run_min'] >= 3 else None,
+               'stop_pct': round((1 - g['run_min'] / g['min']) * 100) if g['min'] >= 3 else None}
+              for k, g in sorted(road.items(), key=lambda kv: (int(kv[0][:2]) < 6, kv[0]))]
+    gps_n = sum(1 for r in rows if r['gps'])
+    return {
+        'gps_trips': gps_n, 'trips': len(rows),
+        'usual_days': usual['days'] if usual else 0,
+        'note': None if enough else '평소 값이 쌓이는 중(GPS 구간이 있는 날 3일 이상부터 비교)',
+        'vs_usual': parts if enough else None,
+        'move': {'today': today_move,
+                 'usual': {k: usual[k] for k in ('run_kmh', 'stop_pct', 'detour')} if usual else None},
+        'road_by_hour': road_h,
+        'late_press': late,
+        'by_store': [{'store': k, **v} for k, v in sorted((usual or {}).get('stores', {}).items(), key=lambda kv: -kv[1]['n'])
+                     if v['n'] >= 3 and v['arrive_lag_med'] is not None and v['arrive_lag_med'] >= 2][:10],
+        'rows': [{k: v for k, v in r.items() if k not in ('platform', 'date')} for r in rows],
+    }
+
 # ---------- 하루 ----------
 def analyze_day(src, d, atlas, now, hint, deep=True):
     data = load_day(src, d)
@@ -928,7 +1221,7 @@ def main():
     day, data = analyze_day(src, d, atlas, now, hint)
     base = baseline(src, d, atlas, now, hint)
     bsum, same_b = base.pop('_bsum'), base.pop('_same')
-    out = {'version': 3, 'who': who, 'generated': datetime.now(KST).isoformat(timespec='seconds'),
+    out = {'version': 4, 'who': who, 'generated': datetime.now(KST).isoformat(timespec='seconds'),
            **day, 'baseline': base}
     if data is not None and day['summary']['deliver']:
         tb = budget(data, build_trips(data), day['summary'], now)
@@ -940,6 +1233,10 @@ def main():
         else:
             diag['vs_same_weekday'] = None
         out['diagnosis'] = diag
+    if data is not None and data['points']:
+        hist = leg_history(src, d, atlas, now, hint)
+        out['legs'] = legs_report(leg_rows(data, build_trips(data), atlas),
+                                  usual_legs(hist, day['platform']) if hist else None, data)
     if src['kind'] == 'share':
         out['app_version'] = prof.get('app')
     txt = json.dumps(out, ensure_ascii=False, indent=1)
