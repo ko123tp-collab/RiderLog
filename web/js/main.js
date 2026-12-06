@@ -61,10 +61,21 @@ function render() {
   { const mb = document.querySelector('nav button[data-tab="money"]'); if (mb && mb.lastChild) mb.lastChild.textContent = appInfo().share ? '목표' : '돈'; }
   const fn = { home: renderHome, money: renderMoney, rec: renderRec, map: renderMap, dex: renderDexTab, settings: renderSettings, cams: renderCams, vault: renderVault, adv: renderAdv, rpg: renderAdv }[st.tab] || renderHome;
   try {
-    document.getElementById('view').innerHTML = fn() + (st.gate ? gateSheet() : '') + (st.repList ? reportListSheet() : '') + (st.frList ? freportListSheet() : '') + (st.repOpen ? reportView() : '') + (st.notesAll ? notesSheet() : '') + (!st.repOpen && st.notesPop ? notesPopup() : '');
+    document.getElementById('view').innerHTML = fn() + (st.gate ? gateSheet() : '') + (st.repList ? reportListSheet() : '') + (st.frList ? freportListSheet() : '') + (st.notesAll ? notesSheet() : '') + (!st.repOpen && st.notesPop ? notesPopup() : '');
   } catch (e) {
     document.getElementById('view').innerHTML = '<div class="card warn">화면 오류: ' + esc(e.message) + '</div>';
   }
+  renderReportView();
+}
+/* 리포트 보기는 #view 밖 따로 두고, 연 리포트가 바뀔 때만 다시 그림.
+   (#view 안에 있으면 홈 30초 갱신·업데이트 확인 등 render()마다 iframe이 새로 만들어져 페이지가 처음부터 다시 열렸음) */
+function renderReportView() {
+  let ov = document.getElementById('rvwrap');
+  if (!ov) { ov = document.createElement('div'); ov.id = 'rvwrap'; document.body.appendChild(ov); }
+  const k = st.repOpen ? st.repOpen.url : '';
+  if (ov.dataset.k === k) return;
+  ov.dataset.k = k;
+  try { ov.innerHTML = k ? reportView() : ''; } catch (e) { ov.innerHTML = ''; }
 }
 window.refresh = function () {
   if (st.tab === 'rpg') { if (window.RPGAPP && document.getElementById('rpgCv')) RPGAPP.resume(); else render(); return; }
@@ -79,7 +90,7 @@ window.onUpdateInfo = function (info) { st.update = info; if (st.tab === 'home' 
 if (A.checkUpdate) A.checkUpdate();
 if (A.rpgLoad) loadRpgCode().then(() => { if (st.tab === 'home') render(); }).catch(() => {});
 document.getElementById('nav').addEventListener('click', e => { const b = e.target.closest('button'); if (b) setTab(b.dataset.tab); });
-setInterval(() => { if (st.tab === 'home') render(); }, 30000);
+setInterval(() => { if (st.tab === 'home' && !st.repOpen) render(); }, 30000);
 render();
 loadNotes();
 
