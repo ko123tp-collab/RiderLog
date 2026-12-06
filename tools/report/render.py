@@ -114,6 +114,11 @@ def build_data(a, day):
             hours[h] = {'h': h, 'n': 0, 'won': 0, 'offers': 0, 'km': 0.0}
             order.append(h)
         hours[h]['km'] = round(k['km'], 1)
+    # 수입은 일한 시간(수락→완료)만큼 시간대에 나눈 값으로 (2026-12-07). 완료 시각 기준이면 앞 시간에 받은 건이 뒤 시간에 몰려 보임
+    for mh in (a.get('market') or {}).get('hours', []):
+        h = int(mh['hour'][:2])
+        if h in hours:
+            hours[h]['won'] = mh['income_alloc']
     order.sort(key=lambda h: h + 24 if h < 6 else h)
     hl = [hours[h] for h in order]
     for h in hl:
@@ -223,7 +228,7 @@ def render(a, day, text):
         b.append(f'<section class="band"><div class="wrap">{inner}</div></section>')
 
     t = text.get('hours') or {}
-    lead = (f'시간대별 수입이에요. 막대 위 숫자는 완료 건수예요. 막대에 손가락을 대면 {D["offerWord"]} 수와 주행 거리도 보여요.'
+    lead = (f'시간대별 수입이에요(배달에 걸린 시간만큼 나눠서 셈). 막대 위 숫자는 그 시간에 완료한 건수예요. 막대에 손가락을 대면 {D["offerWord"]} 수와 주행 거리도 보여요.'
             if n else '시간대별 주행 거리예요. 배달 화면이 인식되지 않아 건수와 수입은 비어 있어요.')
     sec(f'''<h2>{rich(t.get("h2", "시간대별로 보면"))}</h2>
   <p class="lead">{rich(t.get("lead", lead))}</p>

@@ -570,6 +570,135 @@ def mission_analysis(data, trips, atlas, now):
         })
     return out
 
+
+
+# ---------- 시장 지표 (2026-12-07): 콜이 언제·어디서 얼마나 빨리 붙었나 ----------
+# 시간당 수입은 시장과 사람 행동(묶음·쉼·이동)이 섞인 숫자라, 콜의 추이는 빈손 시간과
+# '빈손이 된 뒤 다음 일까지 걸린 시간'으로 본다. 수입은 일한 시간(수락→완료)만큼 시간대에 나눠 '내 효율'로만.
+# 배민·쿠팡은 가게·손님이 달라 합치지 않는다(platform 같이 기록).
+EST_BEFORE_MS = 20 * 60000   # 추정한 수락 시각은 가게 도착(없으면 픽업·완료) 20분 전보다 앞서지 않게
+SPAN_CAP_MS = 90 * 60000     # 수락→완료가 90분을 넘으면 마지막 90분에만 나눔(방치·오인식 기록 대비)
+WAIT_CAP_MS = 90 * 60000     # 빈손→다음 일이 90분 넘으면 쉼으로 보고 대기 표본에서 뺌
+
+
+def work_span(t, evs):
+    """그 건에 매달린 시간 (시작, 끝, 수락 추정 여부)"""
+    a, basis = mission_accept(t, evs)
+    end = t.deliver['ts']
+    if basis != 'accept':
+        first = (t.arrive or t.pickup or t.deliver)['ts']
+        a = max(a, first - EST_BEFORE_MS)
+    a = max(a, end - SPAN_CAP_MS)
+    return min(a, end), end, basis != 'accept'
+
+
+def hour_key(ts):
+    return kst(ts).strftime('%H:00')
+
+
+def split_hours(a, b, fn):
+    k = a
+    while k < b:
+        e = min(b, (k // H + 1) * H)
+        fn(hour_key(k), k, e)
+        k = e
+
+
+def market(data, trips, atlas, now, platform):
+    evs = data['events']
+    shifts = [(x['start'], now if x.get('end') is None else x['end']) for x in data['shifts']]
+    done = [t for t in trips if t.deliver]
+    spans = [(t,) + work_span(t, evs) for t in done]
+    hours = {}
+
+    def hk(k):
+        return hours.setdefault(k, {'hour': k, 'work_min': 0.0, 'free_min': 0.0, 'offers': 0, 'fares': [],
+                                    'waits': [], 'income_alloc': 0.0, 'deliver_alloc': 0.0, 'deliver_done': 0,
+                                    'est_income': 0.0})
+    for x, y in shifts:
+        split_hours(x, y, lambda k, a, b: hk(k).__setitem__('work_min', hk(k)['work_min'] + (b - a) / 60000))
+    # 바쁜 시간(어느 건이든 들고 있거나 가게로 가는 중)의 합집합 → 근무 중 나머지가 빈손
+    busy = []
+    for _, a, b, _e in sorted(spans, key=lambda z: z[1]):
+        if busy and a <= busy[-1][1]:
+            busy[-1][1] = max(busy[-1][1], b)
+        else:
+            busy.append([a, b])
+    for x, y in shifts:
+        cur = x
+        for a, b in busy:
+            if b <= cur or a >= y:
+                continue
+            if a > cur:
+                split_hours(cur, min(a, y), lambda k, p, q: hk(k).__setitem__('free_min', hk(k)['free_min'] + (q - p) / 60000))
+            cur = max(cur, b)
+        if cur < y:
+            split_hours(cur, y, lambda k, p, q: hk(k).__setitem__('free_min', hk(k)['free_min'] + (q - p) / 60000))
+    for e in evs:
+        if e['type'] == 'OFFER' and any(x <= e['ts'] < y for x, y in shifts):
+            h = hk(hour_key(e['ts']))
+            h['offers'] += 1
+            if platform == 'baemin' and e.get('amount'):
+                h['fares'].append(e['amount'])
+    for t, a, b, est in spans:
+        fare = t.deliver.get('amount') or 0
+        hk(hour_key(b))['deliver_done'] += 1
+        L = max(b - a, 1)
+
+        def give(k, p, q):
+            w = (q - p) / L
+            h = hk(k)
+            h['income_alloc'] += fare * w
+            h['deliver_alloc'] += w
+            if est:
+                h['est_income'] += fare * w
+        if b > a:
+            split_hours(a, b, give)
+        else:
+            give(hour_key(b), b - 1, b)
+    # 빈손이 된 순간 → 다음 일 시작 (같은 운행 안에서만). 시간대·동네는 빈손이 시작된 곳
+    dongs = {}
+    ends = {}
+    for t, a, b, _e in spans:
+        ends.setdefault(b, t)
+    for i in range(len(busy) - 1):
+        f0, f1 = busy[i][1], busy[i + 1][0]
+        if not any(x <= f0 and f1 <= y for x, y in shifts) or f1 - f0 > WAIT_CAP_MS:
+            continue
+        w = round((f1 - f0) / 60000, 1)
+        hk(hour_key(f0))['waits'].append(w)
+        t = ends.get(f0)
+        dg = atlas.dong(*loc(data, t.deliver)) if t else None
+        if dg:
+            dd = dongs.setdefault(dg, {'dong': dg, 'waits': [], 'hours': {}})
+            dd['waits'].append(w)
+            dd['hours'].setdefault(hour_key(f0)[:2], []).append(w)
+    out_h = []
+    for k in sorted(hours, key=lambda k: (int(k[:2]) < 6, k)):
+        h = hours[k]
+        wm, fm = h['work_min'], h['free_min']
+        if wm < 1 and not h['deliver_done']:
+            continue
+        ws = sorted(h['waits'])
+        out_h.append({
+            'hour': k, 'work_min': round(wm, 1), 'short': wm < 20,
+            'free_min': round(fm, 1), 'free_pct': round(fm / wm * 100) if wm >= 1 else None,
+            'offers': h['offers'], 'offers_per_free_h': round(h['offers'] / (fm / 60), 1) if fm >= 15 else None,
+            'fare_avg': round(sum(h['fares']) / len(h['fares'])) if h['fares'] else None,
+            'wait_next_med': ws[len(ws) // 2] if ws else None, 'wait_n': len(ws), 'waits': ws,
+            'income_alloc': round(h['income_alloc']), 'deliver_alloc': round(h['deliver_alloc'], 1),
+            'deliver_done': h['deliver_done'],
+            'rate_alloc': round(h['income_alloc'] / (wm / 60)) if wm >= 20 else None,
+            'est_pct': round(h['est_income'] / h['income_alloc'] * 100) if h['income_alloc'] else 0,
+        })
+    out_d = []
+    for dd in sorted(dongs.values(), key=lambda d: -len(d['waits'])):
+        ws = sorted(dd['waits'])
+        out_d.append({'dong': dd['dong'], 'wait_n': len(ws), 'wait_next_med': ws[len(ws) // 2],
+                      'wait_next_avg': round(sum(ws) / len(ws), 1),
+                      'by_hour': {h: v for h, v in sorted(dd['hours'].items())}})
+    return {'platform': platform, 'hours': out_h, 'by_dong': out_d}
+
 # ---------- 하루 ----------
 def analyze_day(src, d, atlas, now, hint, deep=True):
     data = load_day(src, d)
@@ -594,6 +723,7 @@ def analyze_day(src, d, atlas, now, hint, deep=True):
         out['idle'] = [i for i in idles if i['min'] >= IDLE_MS / 60000]
         out['waits_by_store'] = group_waits(trows)
         out['dongs'] = dong_table(trows, idles)
+        out['market'] = market(data, trips, atlas, now, out['platform'])
         if data.get('missions'):
             data['platform'] = out['platform']
             out['missions'] = mission_analysis(data, trips, atlas, now)
@@ -696,7 +826,7 @@ def diagnose(today, base, label):
 
 
 def baseline(src, d, atlas, now, hint):
-    days, agg, slots = [], {}, {}
+    days, agg, slots, mkt = [], {}, {}, {}
     bsum, same_b = None, None
     for i in range(1, 15):
         dd = d - timedelta(days=i)
@@ -720,6 +850,15 @@ def baseline(src, d, atlas, now, hint):
             continue
         for k in ('work_min', 'deliver', 'income', 'calls', 'offers_screen', 'km', 'paid'):
             agg[k] = agg.get(k, 0) + s[k]
+        # 시장 지표 누적(같은 사람·같은 플랫폼의 최근 유효일): 시간대별 빈손 비율·다음 콜 대기
+        if r.get('platform') == hint or hint is None:
+            for mh in market(data, build_trips(data), atlas, now, r.get('platform'))['hours']:
+                m = mkt.setdefault(mh['hour'], {'days': 0, 'work_min': 0.0, 'free_min': 0.0, 'offers': 0, 'waits': []})
+                m['days'] += 1
+                m['work_min'] += mh['work_min']
+                m['free_min'] += mh['free_min']
+                m['offers'] += mh['offers']
+                m['waits'] += mh['waits']
         for sl in slots30(data, atlas, now):
             a = slots.setdefault(sl['slot'], {'days': 0, 'work_min': 0, 'offers_screen': 0, 'calls': 0, 'deliver': 0, 'income': 0})
             a['days'] += 1
@@ -746,7 +885,11 @@ def baseline(src, d, atlas, now, hint):
     same = (d - timedelta(days=7)).isoformat()
     return {'range': [(d - timedelta(days=14)).isoformat(), (d - timedelta(days=1)).isoformat()],
             'valid_days': len(valid), 'avg': avg, 'same_weekday': next((x for x in days if x['date'] == same), None),
-            'days': days, 'slots30': per_slot, '_bsum': bsum, '_same': same_b}
+            'days': days, 'slots30': per_slot, '_bsum': bsum, '_same': same_b,
+            'market_hours': [{'hour': k, 'days': m['days'], 'free_pct': round(m['free_min'] / m['work_min'] * 100) if m['work_min'] >= 1 else None,
+                              'offers_per_free_h': round(m['offers'] / (m['free_min'] / 60), 1) if m['free_min'] >= 15 else None,
+                              'wait_next_med': sorted(m['waits'])[len(m['waits']) // 2] if m['waits'] else None, 'wait_n': len(m['waits'])}
+                             for k, m in sorted(mkt.items(), key=lambda kv: (int(kv[0][:2]) < 6, kv[0]))]}
 
 
 def main():
@@ -785,7 +928,7 @@ def main():
     day, data = analyze_day(src, d, atlas, now, hint)
     base = baseline(src, d, atlas, now, hint)
     bsum, same_b = base.pop('_bsum'), base.pop('_same')
-    out = {'version': 2, 'who': who, 'generated': datetime.now(KST).isoformat(timespec='seconds'),
+    out = {'version': 3, 'who': who, 'generated': datetime.now(KST).isoformat(timespec='seconds'),
            **day, 'baseline': base}
     if data is not None and day['summary']['deliver']:
         tb = budget(data, build_trips(data), day['summary'], now)
