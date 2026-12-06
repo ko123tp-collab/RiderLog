@@ -792,7 +792,8 @@ def leg_rows(data, trips, atlas):
         if not t.deliver:
             continue
         row = {'no': t.no, 'store': t.store, 'bundle': bool(t.via) or any(t in x.via for x in trips),
-               'est_accept': t.accept is None, 'gps': False}
+               'est_accept': t.accept is None, 'gps': False,
+               'building': dest_building(t.offer.get('note')) if t.offer else None}
         slat, slng = None, None
         s = next((x for x in data['store_map'].values() if x.get('name') == t.store), None)
         if s and s.get('lat') is not None:
@@ -872,11 +873,14 @@ def _med(v):
 
 def leg_history(src, d, atlas, now, hint, days=LEG_HIST_DAYS):
     """지난 기록에서 구간 행을 모음 (같은 사람). 가게·전달은 플랫폼별로 나눠 쓰고, 이동은 합쳐 씀."""
-    rows = []
+    rows, offers = [], []
     for i in range(1, days + 1):
         dd = d - timedelta(days=i)
         data = load_day(src, dd)
-        if data is None or not data['points']:
+        if data is None:
+            continue
+        offers += offer_decisions(data)
+        if not data['points']:
             continue
         pf = platform_of(data, hint)
         for r in leg_rows(data, build_trips(data), atlas):
@@ -884,7 +888,7 @@ def leg_history(src, d, atlas, now, hint, days=LEG_HIST_DAYS):
                 r['platform'] = pf
                 r['date'] = dd.isoformat()
                 rows.append(r)
-    return rows
+    return rows, offers
 
 
 def usual_legs(hist, platform):
@@ -1014,6 +1018,81 @@ def legs_report(rows, usual, data):
                      if v['n'] >= 3 and v['arrive_lag_med'] is not None and v['arrive_lag_med'] >= 2][:10],
         'rows': [{k: v for k, v in r.items() if k not in ('platform', 'date')} for r in rows],
     }
+
+
+# ---------- 도착 건물 (2026-12-07): 콜 화면 전달지의 건물·단지 이름만 (동·호수·번지는 버림) ----------
+# 큰 단지(걸어 들어감·지하주차장 헤맴)의 실제 전달 시간을 재고, 그런 콜을 받았을 때·거절했을 때를 비교하려고.
+def dest_building(note):
+    m = re.search(r'전달지, (.+)$', note or '')
+    if not m:
+        return None
+    a = re.sub(r'\s*\*{2,}.*$', '', m.group(1)).strip()
+    m = re.match(r'^서울\s+\S+구\s+\S+\s+[\d-]+\s*(.*)$', a)
+    if not m:
+        return None
+    r = re.sub(r'\s*[\dA-Z가-힣]*\d+동.*$', '', m.group(1))
+    r = re.sub(r'\s*\d+호.*$', '', r).strip()
+    return re.sub(r'\s+|아파트$', '', r) or None
+
+
+def offer_decisions(data):
+    """콜 제안마다 (시각, 가게, 건물, 결정). 결정 = 90초 안 수락/거절, 없으면 None"""
+    evs = data['events']
+    out = []
+    for i, e in enumerate(evs):
+        if e['type'] != 'OFFER':
+            continue
+        b = dest_building(e.get('note'))
+        dec = None
+        for x in evs[i + 1:]:
+            if x['ts'] - e['ts'] > 90000 or x['type'] == 'OFFER':
+                break
+            if x['type'] in ('ACCEPT', 'REJECT'):
+                dec = x['type']; dts = x['ts']; break
+        # 거절했으면 다음 수락까지 걸린 분(거절 뒤 콜이 얼마나 빨리 다시 붙었나)
+        after = None
+        if dec == 'REJECT':
+            nxt = next((x['ts'] for x in evs if x['type'] == 'ACCEPT' and x['ts'] > dts), None)
+            after = mins(nxt - dts) if nxt and nxt - dts < 2 * H else None
+        out.append({'ts': e['ts'], 'store': str(e.get('note') or '').split(' · ')[0], 'building': b,
+                    'decision': dec, 'after_reject_min': after})
+    return out
+
+
+def building_report(today_rows, hist_rows, today_offers, hist_offers):
+    """건물별: 간 건의 전달(④) 시간 평소·오늘, 받은/거절한 콜 수. 이름 있는 건물만, 오늘 나온 곳 + 두 번 이상 간 곳"""
+    g = {}
+
+    def gb(b):
+        return g.setdefault(b, {'building': b, 'trips': [], 'today_trips': [], 'offers': 0, 'rejected': 0, 'after': [],
+                                'accepted': 0, 'today_offers': 0, 'today_rejected': 0})
+    for r in hist_rows:
+        if r.get('building') and r.get('gps') and 'deliver' not in r.get('late', []):
+            gb(r['building'])['trips'].append(r['handoff_min'])
+    for r in today_rows:
+        if r.get('building') and r.get('gps') and 'deliver' not in r.get('late', []):
+            gb(r['building'])['today_trips'].append(r['handoff_min'])
+    for o in hist_offers:
+        if o['building']:
+            x = gb(o['building']); x['offers'] += 1
+            x['rejected'] += o['decision'] == 'REJECT'; x['accepted'] += o['decision'] == 'ACCEPT'
+            if o['after_reject_min'] is not None:
+                x['after'].append(o['after_reject_min'])
+    for o in today_offers:
+        if o['building']:
+            x = gb(o['building']); x['today_offers'] += 1; x['today_rejected'] += o['decision'] == 'REJECT'
+            if o['after_reject_min'] is not None:
+                x['after'].append(o['after_reject_min'])
+    out = []
+    for b, x in g.items():
+        if not (x['today_trips'] or x['today_offers'] or len(x['trips']) >= 2):
+            continue
+        out.append({'building': b, 'n': len(x['trips']), 'handoff_med': _med(x['trips']),
+                    'today_handoff': x['today_trips'], 'offers_60d': x['offers'], 'rejected_60d': x['rejected'],
+                    'accepted_60d': x['accepted'], 'today_offers': x['today_offers'], 'today_rejected': x['today_rejected'],
+                    'after_reject_med': _med(x['after']), 'after_reject_n': len(x['after'])})
+    out.sort(key=lambda x: (-(x['n'] + len(x['today_handoff'])), x['building']))
+    return out
 
 # ---------- 하루 ----------
 def analyze_day(src, d, atlas, now, hint, deep=True):
@@ -1257,9 +1336,16 @@ def main():
             diag['vs_same_weekday'] = None
         out['diagnosis'] = diag
     if data is not None and data['points']:
-        hist = leg_history(src, d, atlas, now, hint)
-        out['legs'] = legs_report(leg_rows(data, build_trips(data), atlas),
-                                  usual_legs(hist, day['platform']) if hist else None, data)
+        hist, hist_offers = leg_history(src, d, atlas, now, hint)
+        rows = leg_rows(data, build_trips(data), atlas)
+        out['legs'] = legs_report(rows, usual_legs(hist, day['platform']) if hist else None, data)
+        tof = offer_decisions(data)
+        out['legs']['by_building'] = building_report(rows, hist, tof, hist_offers)
+        out['legs']['handoff_usual'] = _med(r['handoff_min'] for r in hist if not r['late']) if hist else None
+        rj = [o for o in tof if o['decision'] == 'REJECT']
+        out['legs']['rejects'] = {'n': len(rj), 'after_reject_med': _med(o['after_reject_min'] for o in rj),
+                                  'list': [{'time': clock(o['ts']), 'store': o['store'], 'building': o['building'],
+                                            'after_reject_min': o['after_reject_min']} for o in rj]}
     if src['kind'] == 'share':
         out['app_version'] = prof.get('app')
     txt = json.dumps(out, ensure_ascii=False, indent=1)
