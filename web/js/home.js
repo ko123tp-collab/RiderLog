@@ -48,7 +48,7 @@ function renderHome() {
   const data = load(f, f + DAY);
   const s = stats(data, f, f + DAY);
   let h = dbBlockedCard();
-  h = cleanupCard() + setupCard() + reportTopCard() + h;
+  h = cleanupCard() + setupCard() + reportTopCard() + freportTopCard() + h;
   const u = st.update;
   if (u && u.available) {
     h += '<div class="card update"><div class="row between"><div><b>새 버전이 있어요</b><div class="muted">v' + u.current + ' → v' + u.latest + (running ? ' · 일시 정지 후 업데이트하세요' : '') + '</div></div>' +
@@ -75,7 +75,7 @@ function renderHome() {
   h += moneyHomeCard();
   h += gameCard();
   h += setupHint();
-  h += reportBottom();
+  h += reportBottom() + freportBottom();
   return h;
 }
 /* 자동 인식이 꺼져 있을 때만 홈에 짧게 알림 */

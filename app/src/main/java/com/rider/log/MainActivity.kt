@@ -67,12 +67,19 @@ class MainActivity : Activity() {
                         ?: "<!doctype html><meta charset=utf-8><body style='font-family:sans-serif;padding:24px'>리포트를 불러오지 못했어요. 인터넷을 확인하고 다시 열어 주세요.</body>".toByteArray()
                     return android.webkit.WebResourceResponse("text/html", "utf-8", java.io.ByteArrayInputStream(html))
                 }
+                // 개인용: 지인 리포트 사본(/__freport/날짜/아이디.html) — riderlog-data에서 동기화 토큰으로 받아 옴
+                if (!BuildConfig.SHARE && u.host == "ko123tp-collab.github.io" && (u.path ?: "").startsWith("/__freport/")) {
+                    val html = FriendReports.html(this@MainActivity, (u.path ?: "").removePrefix("/__freport/"))
+                        ?: "<!doctype html><meta charset=utf-8><body style='font-family:sans-serif;padding:24px'>리포트를 불러오지 못했어요. 인터넷과 동기화 설정을 확인해 주세요.</body>".toByteArray()
+                    return android.webkit.WebResourceResponse("text/html", "utf-8", java.io.ByteArrayInputStream(html))
+                }
                 return super.shouldInterceptRequest(view, request)
             }
         }
         web.webChromeClient = WebChromeClient()
         web.addJavascriptInterface(Bridge(), "Android")
         if (BuildConfig.SHARE) { Auth.pairAsync(this); Report.schedule(this); Report.fetchAsync(this) { runOnUiThread { refreshWeb() } } }
+        else FriendReports.fetchAsync(this) { runOnUiThread { refreshWeb() } }
         setContentView(web)
         // 네이버 지도 인증이 https://ko123tp-collab.github.io 주소로 등록되어 있어서, 그 주소에서 연 화면으로 띄움
         val html = assets.open("index.html").bufferedReader().use { it.readText() }
@@ -698,6 +705,17 @@ class MainActivity : Activity() {
         fun moneySetBoss(json: String) = Money.setBoss(this@MainActivity, json)
 
         // ---------- 배달 미션 ----------
+
+        // ---------- 지인 리포트 사본 (개인용) ----------
+
+        @JavascriptInterface
+        fun freportInfo(): String = FriendReports.infoJson(this@MainActivity)
+
+        @JavascriptInterface
+        fun freportFetch() { FriendReports.fetchAsync(this@MainActivity) { runOnUiThread { refreshWeb() } } }
+
+        @JavascriptInterface
+        fun freportSeen(date: String) = FriendReports.setSeen(this@MainActivity, date)
 
         @JavascriptInterface
         fun missions(): String = Missions.all(this@MainActivity).toString()
