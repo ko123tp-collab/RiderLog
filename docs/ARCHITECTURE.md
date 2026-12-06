@@ -19,7 +19,7 @@
 1. 운행 중: 인식 이벤트 + GPS 5초 → `rider.db`.
 2. 업로드
    - 개인용 `Sync.run()`: 근무일(06:00 기준)마다 `days/YYYY-MM-DD.json`(events·shifts·points·km, 그날 미션이 있으면 `missions`(2026-12-06), 고객 주소 제거), `정산/YYYY-MM.csv`, `stores.json`, `money.json`, `game.json`, `cameras.json`, `capture/*.jsonl.gz`. 내용 해시가 바뀐 파일만, 이틀 넘은 날은 다시 만들지 않음.
-   - 배포용 `Share.run()`: 최근 3일 중 바뀐 날만 `POST /upload {id, name, day, app, gps, data}`. GPS는 따로 동의했을 때만. 화면 기록은 `CaptureUpload`로 `/capture`에 1.5MB 조각.
+   - 배포용 `Share.run()`: 최근 3일 중 바뀐 날만 `POST /upload {id, name, day, app, gps, data}`. `data`에 그날 미션(`missions`)과 건수 프로모션 설정(`promo`, 목표 탭 값, 안 했으면 null — 1.0.103부터). GPS는 따로 동의했을 때만. 화면 기록은 `CaptureUpload`로 `/capture`에 1.5MB 조각.
    - 수신함(Worker, 코드 사본 `riderlog-app/tools/inbox.js.txt`): `riders/<id>/days/<day>.json`, `riders/<id>/profile.json`, `riders/<id>/capture/...`에 저장.
 3. 아침 분석(Claude 예약 작업, 비공개 저장소 `riderlog-data/docs/OPERATIONS.md` 참고)
    - 07:23 지인 리포트 → 숫자는 `tools/analyze.py`, 페이지는 `tools/report/render.py`(모양 `template.html` + 예약 작업이 쓰는 문장 `text.json`) → 비공개 `riderlog-reports/r/<해시>/<날짜>/index.html` + `list.json` (앱은 보안 수신함으로 읽음, 공개 게시는 12/4 S5로 중단)

@@ -110,6 +110,8 @@ object Share {
             if (o.getJSONArray("events").length() == 0 && o.getJSONArray("shifts").length() == 0) continue
             val data = clean(o, gps, if (gps) JSONArray(db.trackJson(from, to)) else null)
             Missions.between(ctx, from, to).let { if (it.length() > 0) data.put("missions", it) }
+            // 건수 프로모션 설정(목표 탭). 설정 안 했으면 null — 리포트가 "설정해 주세요"를 안내하고, 했으면 그날 몫·지급일을 계산(2026-12-07)
+            data.put("promo", Money.settings(ctx).optJSONObject("goal")?.optJSONObject("promo") ?: JSONObject.NULL)
             val day = dayFmt.format(Date(from))
             val body = JSONObject()
                 .put("id", id)
