@@ -206,13 +206,20 @@ def render(a, day, text):
         if gap_min >= 10 and s.get('work_h'):
             alt = s['income'] / max(s['work_h'] - gap_min / 60, 0.1)
             wage = f'시급 (인식 꺼짐 {round(gap_min)}분 빼면 {fmt_won(round(alt, -2))})'
-        # 미션 보상이 있는 날: 큰 숫자는 미션 포함, 그 아래 배달 수입(미션 제외)을 따로 (2026-12-07 마스터 결정).
-        # 시급·건당·km당은 지금처럼 배달 수입만(미션은 며칠 뒤 따로 지급되고 시간대 분석을 흐려서)
-        bonus = sum((m.get('bonus') or 0) for m in (a.get('missions') or []) if m.get('achieved'))
-        first = (fmt_won(s.get('income', 0)), f'수입 ({plat_label})')
-        if bonus:
-            first = (fmt_won(s.get('income', 0) + bonus), f'수입 · 미션 포함 ({plat_label})',
-                     f'배달 {fmt_won(s.get("income", 0))} + 미션 {fmt_won(bonus)}(지급 예정)')
+        # 그날 번 돈 (2026-12-07 마스터 결정): 큰 숫자는 배달료 + 미션 + 건수 프로모션 합계, 아래 작게 나눠서 + 지급일.
+        # 시급·건당·km당은 지금처럼 배달료만(미션·프로모션은 수~화 근무분을 다음 금요일에 따로 지급)
+        E = a.get('earnings') or {}
+        inc = s.get('income', 0)
+        bonus = E.get('mission') or 0
+        pr = E.get('promo') or {}
+        pamt = pr.get('amount', 0) if pr.get('status') in ('earned', 'pending') else 0
+        first = (fmt_won(inc), f'수입 ({plat_label})')
+        if bonus or pamt:
+            parts = [f'배달 {fmt_won(inc)}'] + ([f'미션 {fmt_won(bonus)}'] if bonus else []) + \
+                    ([f'프로모션 {fmt_won(pamt)}' + (' (주간 기준 달성 시)' if pr.get('status') == 'pending' else '')] if pamt else [])
+            what = '·'.join(x for x, y in (('미션', bonus), ('프로모션', pamt)) if y)
+            first = (fmt_won(E.get('total', inc + bonus)), f'번 돈 합계 ({plat_label})',
+                     ' + '.join(parts) + (f' · {what} {E["payday_label"]} 지급 예정' if E.get('payday_label') else ''))
             wage = wage.replace('시급', '시급 (배달만)', 1)
         kp = [first,
               (f'{n}건', f'완료 · 건당 {fmt_won(s.get("avg_fare", 0))}'),

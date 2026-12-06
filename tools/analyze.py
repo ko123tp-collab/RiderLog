@@ -289,7 +289,8 @@ def load_day(src, d):
     to = frm + DAY
     evs = [e for e in raw.get('events', []) if frm <= e['ts'] < to]
     evs.sort(key=lambda e: (e['ts'], e.get('id', 0)))
-    return {'shifts': raw.get('shifts', []), 'events': evs, 'km': raw.get('km') or {},
+    extra = {'promo': raw['promo']} if 'promo' in raw else {}
+    return {**extra, 'shifts': raw.get('shifts', []), 'events': evs, 'km': raw.get('km') or {},
             'points': sorted(raw.get('points') or [], key=lambda p: p[0]),
             'store_map': {s['id']: s for s in stores}, 'from': frm, 'to': to, 'missions': missions}
 
@@ -1094,6 +1095,103 @@ def building_report(today_rows, hist_rows, today_offers, hist_offers):
     out.sort(key=lambda x: (-(x['n'] + len(x['today_handoff'])), x['building']))
     return out
 
+
+# ---------- 그날 번 돈 (2026-12-07): 배달료 + 미션 + 건수 프로모션, 지급일 ----------
+# 미션·건수 프로모션은 배민·쿠팡 모두 수요일~화요일 근무분을 그다음 금요일에 지급(마스터 설명).
+# 시급·건당·시간대 수입은 지금처럼 배달료만 — 여기 합계는 '그날 번 돈' 표시용.
+def week_start(d):
+    return d - timedelta(days=(d.weekday() - 2) % 7)   # 수요일
+
+
+def payday(d):
+    return week_start(d) + timedelta(days=9)          # 수 + 9일 = 다음 주 금요일
+
+
+def promo_view(raw):
+    """앱 promoView()와 같게: 선택된 플랫폼 몫 + 기본값"""
+    if not raw:
+        return None
+    pl = raw.get('platform') or 'baemin'
+    by = raw.get('by')
+    if by is None:
+        by = {pl: {k: raw[k] for k in ('weekTarget', 'payFrom', 'perCall', 'adjust', 'paid') if k in raw}}
+    v = {'weekTarget': None, 'payFrom': 1, 'perCall': 0}
+    v.update(by.get(pl) or {})
+    v['platform'] = pl
+    return v
+
+
+def promo_day(src, d, data, platform, raw, has_key):
+    """그날 건수 프로모션. status: none_app(앱이 설정을 안 보냄) / not_set / other_platform / pending(주간 기준 미달) / earned"""
+    if not has_key:
+        return {'status': 'none_app'}
+    p = promo_view(raw)
+    if not p or not p.get('perCall'):
+        return {'status': 'not_set'}
+    if p['platform'] not in ('all', platform):
+        return {'status': 'other_platform', 'platform': p['platform']}
+    ws = week_start(d)
+
+    def mine(e):
+        a = e.get('app')
+        # 앱 표시가 없는 옛 기록(v88 전)은 그 플랫폼 것으로 셈
+        return a is None or p['platform'] == 'all' or a == p['platform']
+    if src['kind'] == 'share':
+        mine = lambda e: True  # 지인 기록엔 앱 표시가 없음(한 플랫폼)
+    before = today = 0
+    adj = p.get('adjust') if (p.get('adjust') or {}).get('week') == ws.isoformat() else None
+    for i in range((d - ws).days + 1):
+        dd = ws + timedelta(days=i)
+        x = data if dd == d else load_day(src, dd)
+        if x is None:
+            continue
+        for e in x['events']:
+            if e['type'] != 'DELIVER' or not mine(e):
+                continue
+            if adj and e['ts'] <= adj['ts']:
+                continue
+            if dd == d:
+                today += 1
+            else:
+                before += 1
+    if adj:
+        if adj['ts'] < day_from(d):
+            before += adj['count']
+        else:
+            before, today = adj['count'], today
+    pf = int(p.get('payFrom') or 1)
+    elig = lambda n: max(0, n - (pf - 1))
+    n_today = elig(before + today) - elig(before)
+    amount = n_today * int(p['perCall'])
+    week = before + today
+    target = p.get('weekTarget')
+    status = 'pending' if target and week < target else 'earned'
+    if not amount and week < pf:
+        status = 'not_yet'   # 아직 지급 시작 건수 전
+    out = {'status': status, 'amount': amount, 'count_today': n_today,
+           'week_count': week, 'pay_from': pf, 'per_call': int(p['perCall']), 'week_target': target,
+           'to_pay_from': max(0, pf - week)}
+    return out
+
+
+def earnings(src, d, data, summary, missions, platform):
+    money = read_json(os.path.join(src['dir'], 'money.json')) if src['kind'] == 'master' else None
+    if src['kind'] == 'master':
+        raw = ((money or {}).get('settings') or {}).get('goal', {}).get('promo')
+        has_key = money is not None
+    else:
+        has_key = 'promo' in data
+        raw = data.get('promo')
+    pr = promo_day(src, d, data, platform, raw, has_key)
+    bonus = sum((m.get('bonus') or 0) for m in (missions or []) if m.get('achieved'))
+    promo_amt = pr.get('amount', 0) if pr['status'] == 'earned' else 0
+    pd = payday(d)
+    return {'delivery': summary['income'], 'mission': bonus, 'promo': pr,
+            'total': summary['income'] + bonus + promo_amt,
+            'promo_pending_amount': pr.get('amount', 0) if pr['status'] == 'pending' else 0,
+            'payday': pd.isoformat(), 'payday_label': f'{pd.month}/{pd.day}({"월화수목금토일"[pd.weekday()]})',
+            'week': [week_start(d).isoformat(), (week_start(d) + timedelta(days=6)).isoformat()]}
+
 # ---------- 하루 ----------
 def analyze_day(src, d, atlas, now, hint, deep=True):
     data = load_day(src, d)
@@ -1346,6 +1444,8 @@ def main():
         out['legs']['rejects'] = {'n': len(rj), 'after_reject_med': _med(o['after_reject_min'] for o in rj),
                                   'list': [{'time': clock(o['ts']), 'store': o['store'], 'building': o['building'],
                                             'after_reject_min': o['after_reject_min']} for o in rj]}
+    if data is not None and day['summary']['deliver']:
+        out['earnings'] = earnings(src, d, data, day['summary'], day.get('missions'), day['platform'])
     if src['kind'] == 'share':
         out['app_version'] = prof.get('app')
     txt = json.dumps(out, ensure_ascii=False, indent=1)
