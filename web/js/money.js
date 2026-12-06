@@ -88,7 +88,7 @@ function planExtra(M) {
   if (potOffM(M, 'off')) { const wk = (s.offWeekdays || []).length; x += wk ? Math.round(s.offBase * wk / Math.max(1, 7 - wk)) : 0; }
   return x;
 }
-/** 오늘 보스: 고정비 평평한 몫(60일 중 가장 빠듯한 마감 기준, 비상 휴무 뺀 근무일) + 생활비 + 휴무 용돈 + 근무비 (안정선 넘으면 휴무 용돈·생활비부터 줄임) */
+/** 오늘 보스: 고정비 평평한 몫(60일 중 가장 빠듯한 마감 기준, 비상 휴무 뺀 근무일) + 생활비 + 휴무 용돈 + 근무비 (안정선으로 깎지 않음, 12/7) */
 function bossOf(M, P) { return Math.ceil((P.T + M.settings.workSpend + (P.extra || 0) + P.immediate.fixed) / 1000) * 1000; }
 /**
  * 앞으로 나갈 돈(고정비·매일 생활비·휴무 용돈)을 금고 잔액으로 가까운 것부터 채우고,
@@ -157,10 +157,10 @@ function mPlan(M, today, horizon) {
   rate.off = potOffM(M, 'off') ? 0 : offShort / wdAll + emgDays * emgSpend / Math.max(1, perMonth - emgDays);
   // 저축(현금)에서 빌린 돈은 일주일 안에 갚는 걸 목표로
   rate.cash = L.owed.cash > 0 ? L.owed.cash / Math.max(1, wd[Math.min(7, horizon)]) : 0;
-  // 안정선: 하루 목표가 넘으면 휴무 용돈 → 생활비 순으로 줄임 (고정비·근무비는 안 줄임)
+  // 안정선(12/7 마스터 결정): 보스는 실제로 벌어야 할 돈 그대로. 안정선은 넘을 때 이유를 알려 주는 알림선일 뿐 깎지 않음.
+  // 덜 번 날은 정산 나누기(makeMoves)가 고정비부터 채우고 생활비·휴무 용돈을 덜 채움.
   const cut = { off: 0, living: 0 };
-  let over = rate.fixed + rate.living + rate.off + rate.cash + s.workSpend + planExtra(M) + immediate.fixed - MS.stableLine;
-  for (const k of ['off', 'living']) { if (over <= 0) break; const c = Math.min(rate[k], over); rate[k] -= c; cut[k] = c; over -= c; }
+  const over = rate.fixed + rate.living + rate.off + rate.cash + s.workSpend + planExtra(M) + immediate.fixed - MS.stableLine;
   const T = rate.fixed + rate.living + rate.off + rate.cash;
   // 이번 달 전체 기준 (참고용)
   const m0 = new Date(today.getFullYear(), today.getMonth(), 1), mDays = new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate();
@@ -210,7 +210,7 @@ function makeMoves(M, P, amount, nDays, freeBefore) {
   // 2) 고정비 먼저 (12/5 마스터 결정): 오늘 마감분 + 평평한 하루 몫 × 일수
   const R = P.rate;
   const f0 = put('fixed', P.immediate.fixed + R.fixed * n);
-  // 3) 생활비(정산 들어온 날 몫) → 4) 휴무 용돈(휴무일 몫 + 비상 휴무 지출, 2주치까지). 안정선을 넘는 날엔 mPlan 이 이미 줄여 둠
+  // 3) 생활비(정산 들어온 날 몫) → 4) 휴무 용돈(휴무일 몫 + 비상 휴무 지출, 2주치까지). 덜 번 날은 여기서부터 덜 채워짐
   if (R.living > 0) put('living', R.living * n);
   if (R.off > 0) put('off', Math.min(R.off * n, P.offNeed != null ? P.offNeed : R.off * n));
   // 5) 남은 돈은 고정비 쿠션(앞으로 cushionDays 일치 고정비)이 찰 때까지 고정비로
