@@ -18,7 +18,7 @@
 ## 3. 데이터 흐름
 1. 운행 중: 인식 이벤트 + GPS 5초 → `rider.db`.
 2. 업로드
-   - 개인용 `Sync.run()`: 근무일(06:00 기준)마다 `days/YYYY-MM-DD.json`(events·shifts·points·km, 고객 주소 제거), `정산/YYYY-MM.csv`, `stores.json`, `money.json`, `game.json`, `cameras.json`, `capture/*.jsonl.gz`. 내용 해시가 바뀐 파일만, 이틀 넘은 날은 다시 만들지 않음.
+   - 개인용 `Sync.run()`: 근무일(06:00 기준)마다 `days/YYYY-MM-DD.json`(events·shifts·points·km, 그날 미션이 있으면 `missions`(2026-12-06), 고객 주소 제거), `정산/YYYY-MM.csv`, `stores.json`, `money.json`, `game.json`, `cameras.json`, `capture/*.jsonl.gz`. 내용 해시가 바뀐 파일만, 이틀 넘은 날은 다시 만들지 않음.
    - 배포용 `Share.run()`: 최근 3일 중 바뀐 날만 `POST /upload {id, name, day, app, gps, data}`. GPS는 따로 동의했을 때만. 화면 기록은 `CaptureUpload`로 `/capture`에 1.5MB 조각.
    - 수신함(Worker, 코드 사본 `riderlog-app/tools/inbox.js.txt`): `riders/<id>/days/<day>.json`, `riders/<id>/profile.json`, `riders/<id>/capture/...`에 저장.
 3. 아침 분석(Claude 예약 작업, 비공개 저장소 `riderlog-data/docs/OPERATIONS.md` 참고)
@@ -46,6 +46,7 @@
 | 유효 근무일 | 부분 기록 아님 **그리고** 운행 2시간 이상. 비교 기준선(14일 평균 등)은 유효 근무일만 | 리포트 규칙 |
 | 동네 | `assets/atlas/atlas.json` 격자(150m, 강남·서초 40개 행정동)로 좌표 → 동 | `Atlas.kt` |
 | 실수령 | 3.3%, 고용보험, 건당 77원을 뺀 돈. 보스·목표·게이지·홈 수입 | `web/js/money.js` `FEE_PER` 부근 |
+| 배달 미션 | 미션 시간대 안에 **수락**한 건이 완료되면 1건(완료 시각 무관). 수락 기록이 없으면 60분 안 같은 금액 OFFER, 없으면 건 시작. 배민 화면 진행 숫자가 있으면 우선(끝난 뒤 본 숫자는 그대로, 진행 중엔 큰 쪽). 보상은 보스·탑(`Money.dayBoss`)에만, 수입·시급·CSV 제외. 실수령 3.3%만 | `missionState()`, `Missions.kt` |
 | 플랫폼 | 그날 OFFER amount가 대부분 비면 쿠팡이츠, 아니면 배민 | 리포트 규칙 |
 | 시급 원인 분해 | 근무시간 = 처리 시간(주문 시작~끝 구간의 합집합, 묶음 겹침 한 번) + 빈손 시간(나머지, 휴식 포함). 완료 1건당 빈손·처리 분과 단가를 기준(14일 유효일 합산 / 지난주 같은 요일)과 비교해 "그 항목만 기준이었다면" 시급과의 차이(원)로 순위. 항목 합 ≠ 전체 차이(나머지는 `residual_won`) | `tools/analyze.py` `diagnosis` |
 

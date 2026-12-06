@@ -49,7 +49,7 @@ function moneyGoal(C) {
     const nx = billOcc(C.M, C.today, addDays(C.today, 60)).filter(o => !(C.M.paid || []).some(p => p.bill === o.b.id && p.due === o.due)).sort((a, b) => a.date < b.date ? -1 : 1)[0];
     h += '<div class="card"><h2>다음 고정비</h2>' + (nx ? '<b>' + esc(nx.b.name) + '</b> · ' + dShort(parseKey(nx.date)) + ' · ' + won(nx.amount) : '<div class="muted">등록된 고정비가 없어요</div>') + '</div>';
   }
-  return h + promoCard(C);
+  return h + missionCard(C) + promoCard(C);
 }
 /* 주간 프로모션: 주 = 수요일 06:00 ~ 다음 수요일 06:00 직전 */
 /* 플랫폼별 값(by[플랫폼])과 공통 값(platform, workDays). 예전(한 벌) 설정은 선택돼 있던 플랫폼 몫으로 옮김 */
@@ -118,6 +118,93 @@ function promoCard(C) {
     '<button class="btn" onclick="const n=askNum(\'실제 지급액(원)\',' + (s.paid || 'null') + ',0,10000000);if(n!=null){const w=Object.assign({},(promoView(goalCfg({settings:mSettings()}).promo)||{}).paid);w[\'' + s.wk + '\']=n;setPromo({paid:w})}">지급액 입력</button></div>';
   return h + '</div>';
 }
+/* ===== 배달 미션 (2026-12-06): 시간대 안에 '수락'한 건이 완료되면 1건 (완료 시각은 상관없음).
+   보상은 보스·모험의 탑에만 더한다. 수입 합계·시급·정산표엔 넣지 않음. 실수령으로 볼 때는 3.3%만 뗌 ===== */
+const MISSION_TAX = 0.033;
+function missionList() { try { return A.missions ? JSON.parse(A.missions()) || [] : []; } catch (e) { return []; } }
+function missionShow(g) { return dispMode() === 'gross' ? g : Math.round(g * (1 - MISSION_TAX)); }
+/** 그 건의 수락 시각. 수락 기록이 없으면 60분 안의 같은 금액 콜, 그것도 없으면 첫 기록 시각 */
+function missionAcceptTs(t, evs) {
+  if (t.accept) return t.accept.ts;
+  const s0 = t.start, fare = t.deliver ? t.deliver.amount : null;
+  let at = null;
+  if (fare != null) for (const e of evs) { if (e.ts > s0) break; if (e.type === 'OFFER' && e.amount === fare && s0 - e.ts < 3600000) at = e.ts; }
+  return at != null ? at : s0;
+}
+function missionCount(m, data, trips) {
+  let n = 0;
+  for (const t of trips || buildTrips(data)) {
+    if (!t.deliver) continue;
+    if (m.app && t.deliver.app && t.deliver.app !== m.app) continue;
+    const at = missionAcceptTs(t, data.events);
+    if (at >= m.from && at < m.to) n++;
+  }
+  return n;
+}
+/** 배민 화면 숫자가 있으면 우선 (미션이 끝난 뒤 본 숫자면 그대로, 진행 중이면 기록으로 센 것과 큰 쪽) */
+function missionState(m, data, now, trips) {
+  const own = missionCount(m, data, trips), off = m.prog != null ? +m.prog : null;
+  const n = off == null ? own : (m.progTs >= m.to ? off : Math.max(off, own));
+  const tiers = (m.tiers || []).slice().sort((a, b) => a[0] - b[0]);
+  let got = 0;
+  for (const t of tiers) if (n >= t[0]) got = Math.max(got, t[1]);
+  return { m, n, own, off, got, tiers, next: tiers.find(t => n < t[0]) || null, phase: now < m.from ? 'wait' : now < m.to ? 'run' : 'end' };
+}
+function missionsOfDay(data, f, now) {
+  const ms = missionList().filter(m => m.from >= f && m.from < f + DAY).sort((a, b) => a.from - b.from);
+  if (!ms.length) return [];
+  const trips = buildTrips(data);
+  return ms.map(m => missionState(m, data, now, trips));
+}
+/** 오늘 미션 합계 (moneyCtx에서 부름). 앱(Kotlin) 탑·알림바도 같은 값을 쓰도록 넘김 */
+function missionToday(data, f, tk) {
+  const list = missionsOfDay(data, f, Date.now());
+  const gross = list.reduce((a, x) => a + x.got, 0);
+  try { if (A.missionBonus) A.missionBonus(tk, String(gross)); } catch (e) {}
+  return { list, gross, net: Math.round(gross * (1 - MISSION_TAX)) };
+}
+function missionRow(x, edit) {
+  const m = x.m, top = x.tiers.length ? x.tiers[x.tiers.length - 1][0] : 0;
+  const lab = (m.app === 'coupang' ? '쿠팡이츠' : '배민') + ' · ' + clock(m.from) + '~' + clock(m.to);
+  const state = x.got && !x.next ? '달성 +' + num(missionShow(x.got)) + '원' : x.phase === 'wait' ? '시작 전' : x.phase === 'end' ? (x.got ? '+' + num(missionShow(x.got)) + '원' : '미달성') : x.next ? (x.next[0] - x.n) + '건 남음' + (x.got ? ' · 지금 +' + num(missionShow(x.got)) + '원' : '') : '';
+  return '<div style="margin-top:10px"><div class="row between"><b>' + lab + '</b><span>' + state + '</span></div>' +
+    '<div class="mbar" style="margin-top:6px"><i class="' + (x.got && !x.next ? 'goal' : '') + '" style="width:' + Math.min(100, top ? x.n / top * 100 : 0).toFixed(1) + '%"></i></div>' +
+    '<div class="muted" style="font-size:12px;margin-top:4px">' + x.n + ' / ' + top + '건 · ' + x.tiers.map(t => t[0] + '건 ' + num(missionShow(t[1])) + '원').join(' · ') +
+    (x.off != null ? ' · 배민 화면 ' + x.off + '건' : '') + (m.src === 'manual' ? ' · 직접 입력' : '') +
+    (edit ? ' · <a onclick="missionDel(\'' + esc(m.id) + '\')">지우기</a>' : '') + '</div></div>';
+}
+function missionCard(C) {
+  const ms = (C.mission && C.mission.list) || [];
+  let h = '<div class="card"><div class="row between"><h2 style="margin:0">🎯 배달 미션</h2><button class="btn" onclick="missionAdd()">직접 추가</button></div>' +
+    '<div class="muted" style="font-size:12px;margin:6px 0 4px;line-height:1.6">배민 화면의 \'진행 배달미션\'이 한 번 보이면 자동으로 들어와요. 시간대 안에 수락한 건이 완료되면 1건이에요(완료는 시간대가 끝난 뒤여도 돼요). 보상은 보스·모험의 탑에만 더하고 수입·시급엔 넣지 않아요.</div>';
+  if (!ms.length) h += '<div class="muted" style="margin-top:6px">오늘은 미션이 없어요.</div>';
+  for (const x of ms) h += missionRow(x, true);
+  return h + '</div>';
+}
+function missionLine(data) {
+  const now = Date.now();
+  const ms = missionsOfDay(data, dayFrom(workDate(now)), now).filter(x => x.phase !== 'wait' || x.m.from - now < 3 * H);
+  if (!ms.length) return '';
+  return '<div class="muted" style="font-size:12px;margin-top:6px">🎯 ' + ms.map(x => {
+    const top = x.tiers.length ? x.tiers[x.tiers.length - 1] : [0, 0];
+    return '미션 ' + x.n + '/' + top[0] + '건 (' + clock(x.m.from) + '~' + clock(x.m.to) + ')' + (x.got ? ' · +' + num(missionShow(x.got)) + '원 보스 반영' : x.phase === 'end' ? ' · 미달성' : ' · 달성 시 +' + num(missionShow(top[1])) + '원');
+  }).join(' · ') + '</div>';
+}
+function missionAdd() {
+  const app = confirm('배민 미션인가요?\n(쿠팡이츠 미션이면 취소)') ? 'baemin' : 'coupang';
+  const t1 = prompt('시작 시각 (예: 17:30)', '17:30'); if (t1 == null) return;
+  const t2 = prompt('끝 시각 (예: 20:30)', '20:30'); if (t2 == null) return;
+  const n = askNum('완료해야 하는 건수', 13, 1, 300); if (n == null) return;
+  const w = askNum('추가 지급 금액 (원, 배달 앱에 보이는 금액)', 30000, 100, 2000000); if (w == null) return;
+  const d = workDate(Date.now());
+  const at = s => { const m = /^\s*(\d{1,2})\s*[:시.]?\s*(\d{2})?/.exec(s); if (!m || +m[1] > 24) return null; const x = new Date(d.getFullYear(), d.getMonth(), d.getDate(), +m[1], +(m[2] || 0)).getTime(); return +m[1] < CUT_HOUR ? x + DAY : x; };
+  const from = at(t1); let to = at(t2);
+  if (from == null || to == null) { alert('시각은 17:30처럼 적어 주세요.'); return; }
+  if (to <= from) to += DAY;
+  A.missionSave(JSON.stringify({ app, from, to, tiers: [[n, w]] }));
+  st.mc = null; render();
+}
+function missionDel(id) { if (confirm('이 미션을 지울까요?')) { A.missionDelete(id); st.mc = null; render(); } }
 function moneyToday(C) {
   const { M, P } = C;
   const s = M.settings;

@@ -279,13 +279,19 @@ def load_day(src, d):
         stores = (raw or {}).get('stores') or []
     if raw is None:
         return None
+    # 미션: 하루 기록의 missions(앱 2026-12-06~), 없으면 손으로 넣은 missions/<날짜>.json
+    missions = raw.get('missions')
+    if not missions:
+        side = os.path.join(src['dir'], 'missions', key + '.json') if src['kind'] == 'master' else \
+            os.path.join(src['dir'], 'riders', src['rider'], 'missions', key + '.json')
+        missions = read_json(side) or []
     frm = day_from(d)
     to = frm + DAY
     evs = [e for e in raw.get('events', []) if frm <= e['ts'] < to]
     evs.sort(key=lambda e: (e['ts'], e.get('id', 0)))
     return {'shifts': raw.get('shifts', []), 'events': evs, 'km': raw.get('km') or {},
             'points': sorted(raw.get('points') or [], key=lambda p: p[0]),
-            'store_map': {s['id']: s for s in stores}, 'from': frm, 'to': to}
+            'store_map': {s['id']: s for s in stores}, 'from': frm, 'to': to, 'missions': missions}
 
 
 def platform_of(data, hint):
@@ -483,6 +489,87 @@ def dong_table(trows, idles):
     return sorted(out, key=lambda x: -(x['pickups'] + x['drops']))
 
 
+
+
+# ---------- 배달 미션 (앱 missionState()와 같은 규칙) ----------
+def mission_accept(t, evs):
+    """그 건의 수락 시각과 근거. 수락 기록 → 60분 안 같은 금액 콜 → 건 시작"""
+    if t.accept:
+        return t.accept['ts'], 'accept'
+    fare = t.deliver.get('amount') if t.deliver else None
+    at = None
+    if fare is not None:
+        for e in evs:
+            if e['ts'] > t.start:
+                break
+            if e['type'] == 'OFFER' and e.get('amount') == fare and t.start - e['ts'] < H:
+                at = e['ts']
+    return (at, 'fare') if at is not None else (t.start, 'start')
+
+
+def mission_analysis(data, trips, atlas, now):
+    """미션마다: 셈한 건, 달성 여부·시각, 30분 흐름, 시간대 안 빈손·거절, 못 깬 이유 단서"""
+    out = []
+    evs = data['events']
+    shifts = [(x['start'], now if x.get('end') is None else x['end']) for x in data['shifts']]
+    done = [t for t in trips if t.deliver]
+    acc = {id(t): mission_accept(t, evs) for t in done}
+    for m in sorted(data.get('missions') or [], key=lambda m: m.get('from', 0)):
+        a, b = m.get('from'), m.get('to')
+        if not a or not b or b <= a:
+            continue
+        tiers = sorted([tuple(x) for x in (m.get('tiers') or []) if len(x) == 2], key=lambda x: x[0])
+        top = tiers[-1] if tiers else (0, 0)
+        counted = sorted((t for t in done if a <= acc[id(t)][0] < b), key=lambda t: t.deliver['ts'])
+        own = len(counted)
+        off = m.get('prog')
+        n = own if off is None else (off if (m.get('progTs') or 0) >= b else max(off, own))
+        got = max([w for k, w in tiers if n >= k] or [0])
+        need = top[0]
+        achieved_at = clock(counted[need - 1].deliver['ts']) if need and own >= need else None
+        work = sum(max(0, min(y, b) - max(x, a)) for x, y in shifts)
+        # 바쁜 시간(건 시작~완료의 합집합)을 시간대 안에서 빼면 빈손
+        busy, cur = 0, None
+        for x, y in sorted((max(t.start, a), min(t.deliver['ts'], b)) for t in done if t.start < b and t.deliver['ts'] > a):
+            if cur and x <= cur[1]:
+                cur[1] = max(cur[1], y)
+            else:
+                if cur:
+                    busy += cur[1] - cur[0]
+                cur = [x, y]
+        if cur:
+            busy += cur[1] - cur[0]
+        idle = max(0, work - busy)
+        slots = []
+        k = a
+        while k < b:
+            e = min(k + 30 * 60000, b)
+            slots.append({'from': clock(k), 'to': clock(e),
+                          'offers': sum(1 for x in evs if x['type'] == 'OFFER' and k <= x['ts'] < e),
+                          'rejects': sum(1 for x in evs if x['type'] == 'REJECT' and k <= x['ts'] < e),
+                          'accepted': sum(1 for t in done if k <= acc[id(t)][0] < e),
+                          'counted_total': sum(1 for t in counted if acc[id(t)][0] < e)})
+            k = e
+        hrs = (b - a) / H
+        pre = [t for t in done if a - 15 * 60000 <= acc[id(t)][0] < a]
+        out.append({
+            'app': m.get('app'), 'from': clock(a), 'to': clock(b), 'tiers': [list(x) for x in tiers],
+            'src': m.get('src'), 'official': off, 'official_seen': clock(m.get('progTs')) if m.get('progTs') else None,
+            'count': n, 'count_own': own, 'need': need, 'achieved': bool(got), 'bonus': got,
+            'achieved_at': achieved_at, 'short': max(0, need - n),
+            'need_per_h': round(need / hrs, 1) if hrs else None,
+            'did_per_h': round(own / (work / H), 1) if work >= 10 * 60000 else None,
+            'worked_min': mins(work), 'window_min': mins(b - a), 'idle_min': mins(idle),
+            'after_end': sum(1 for t in counted if t.deliver['ts'] > b),
+            'pre_window': [{'store': t.store, 'accept': clock(acc[id(t)][0])} for t in pre],
+            'basis': {k2: sum(1 for t in counted if acc[id(t)][1] == k2) for k2 in ('accept', 'fare', 'start')},
+            'trips': [{'no': t.no, 'store': t.store, 'accept': clock(acc[id(t)][0]), 'deliver': clock(t.deliver['ts']),
+                       'basis': acc[id(t)][1], 'pickup_dong': atlas.dong(*loc(data, t.arrive or t.pickup)) if (t.arrive or t.pickup) else None}
+                      for t in counted],
+            'slots30': slots,
+        })
+    return out
+
 # ---------- 하루 ----------
 def analyze_day(src, d, atlas, now, hint, deep=True):
     data = load_day(src, d)
@@ -507,6 +594,9 @@ def analyze_day(src, d, atlas, now, hint, deep=True):
         out['idle'] = [i for i in idles if i['min'] >= IDLE_MS / 60000]
         out['waits_by_store'] = group_waits(trows)
         out['dongs'] = dong_table(trows, idles)
+        if data.get('missions'):
+            data['platform'] = out['platform']
+            out['missions'] = mission_analysis(data, trips, atlas, now)
     return out, data
 
 

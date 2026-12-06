@@ -474,7 +474,7 @@ object Secretary {
         val bj = JSONObject(Money.prefsBoss(ctx) ?: "{}")
         val day = Money.dayKey(System.currentTimeMillis())
         val boss = if (bj.optString("day") == day) bj.optLong("bossG") else 0L
-        val net = Money.dayGross(ctx, day)
+        val net = Money.dayBoss(ctx, day)
         val extra = (net - boss) / 1000 * 1000
         if (boss > 0 && extra >= 5000) "오늘 보스를 넘긴 ${kw(extra)}, 내일 봉투에 들어갈 돈이에요. 오늘 밤은 집에 있는 걸로 버텨 봐요."
         else null

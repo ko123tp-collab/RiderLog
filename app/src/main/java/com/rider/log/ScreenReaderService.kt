@@ -61,8 +61,12 @@ class ScreenReaderService : AccessibilityService() {
         private val DOORCODE = Regex("(비번|비밀번호|현관|출입|도어|게이트|\\bpw\\b)", RegexOption.IGNORE_CASE)
         private val DIGITS = Regex("[#*]?\\d[\\d#*]{2,}")
 
+        /** 마이페이지 '○○○ 라이더님' 실명 */
+        private val NAME = Regex("\\S{1,10}\\s*(라이더님)")
+
         fun redact(s: String): String {
             var x = PHONE.replace(s, "[전화]")
+            x = NAME.replace(x, "[이름] $1")
             if (DOORCODE.containsMatchIn(x)) x = DIGITS.replace(x, "[비번]")
             return if (ADDRESS.containsMatchIn(x)) "[주소]" else x
         }
@@ -239,6 +243,8 @@ class ScreenReaderService : AccessibilityService() {
         return null
     }
 
+    private var doorNext = false
+
     private fun walk(node: AccessibilityNodeInfo, depth: Int, out: JSONArray, sig: StringBuilder, raw: ArrayList<Recognizer.N>) {
         if (out.length() >= MAX_NODES || depth > MAX_DEPTH) return
         val id = node.viewIdResourceName
@@ -256,7 +262,10 @@ class ScreenReaderService : AccessibilityService() {
             j.put("c", node.className?.toString()?.substringAfterLast('.') ?: "")
             if (id != null) j.put("id", id.substringAfter(":id/"))
             if (!text.isNullOrBlank()) {
-                val t = redact(text)
+                // '공동현관 비밀번호' 라벨과 번호가 따로 있는 화면: 라벨 바로 다음 글자의 숫자도 가림
+                var t = redact(text)
+                if (doorNext) t = DIGITS.replace(t, "[비번]")
+                doorNext = text.length <= 20 && DOORCODE.containsMatchIn(text)
                 j.put("t", t)
                 sig.append(t).append('|')
             }

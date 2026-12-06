@@ -793,7 +793,7 @@ object Money {
     fun startSprint(ctx: Context, target: Int, minutes: Int) {
         val now = System.currentTimeMillis()
         val j = JSONObject().put("day", dayKey(now)).put("start", now).put("end", now + minutes * 60_000L)
-            .put("base", dayGross(ctx, dayKey(now))).put("target", target)
+            .put("base", dayBoss(ctx, dayKey(now))).put("target", target)
         prefs(ctx).edit().putString("sprint", j.toString()).apply()
     }
 
@@ -810,6 +810,9 @@ object Money {
     }
 
     /** 실수령 기준 오늘 번 돈 = 배달료 × (1 − 차감률) − 건당 77원. 보스·탑·비서는 모두 이 기준 */
+    /** 보스·모험의 탑용 (실수령 + 미션 보상). 시급·수입 표시는 dayGross 그대로 */
+    fun dayBoss(ctx: Context, day: String): Long = dayGross(ctx, day) + Missions.bonusNet(ctx, day)
+
     fun dayGross(ctx: Context, day: String): Long {
         val raw = dayRaw(ctx, day)
         return maxOf(0L, Math.round(raw * (1 - feeRate(ctx))) - FEE_PER_CALL.toLong() * feeCount(ctx, day))
@@ -881,7 +884,8 @@ object Money {
     fun raid(ctx: Context): Raid {
         val now = System.currentTimeMillis()
         val today = dayKey(now)
-        val gross = dayGross(ctx, today)
+        val mBonus = Missions.bonusNet(ctx, today)
+        val gross = dayGross(ctx, today) + mBonus
         val n = dayCount(ctx, today)
         val j = try { JSONObject(prefs(ctx).getString("boss", null) ?: "{}") } catch (e: Exception) { JSONObject() }
         countGoal(j, today)?.let { ct ->
@@ -896,7 +900,7 @@ object Money {
         val boss = (if (weak) j.optInt("essG") else j.optInt("bossG")).toLong()
         val goal = maxOf(boss, (if (weak) j.optInt("essG") else j.optInt("goalG")).toLong())
         val hours = workMs(ctx, today) / 3600_000.0
-        val pace = if (hours >= 0.25 && gross > 0) gross / hours else 0.0
+        val pace = if (hours >= 0.25 && gross - mBonus > 0) (gross - mBonus) / hours else 0.0
         fun eta(left: Long): String {
             if (left <= 0) return ""
             if (pace <= 0) return ""
@@ -973,7 +977,7 @@ object Money {
         val weak = j.optBoolean("weak")
         val boss = (if (weak) j.optInt("essG") else j.optInt("bossG")).toLong()
         val goal = maxOf(boss, (if (weak) j.optInt("essG") else j.optInt("goalG")).toLong())
-        val gross = dayGross(ctx, today)
+        val gross = dayBoss(ctx, today)
         val saidKey = "said_$today"
         val said = (p.getString(saidKey, "") ?: "").split(',').filter { it.isNotEmpty() }.toMutableSet()
         val msgs = ArrayList<String>()
@@ -1009,7 +1013,7 @@ object Money {
         val log = try { JSONObject(p.getString("bossLog", "{}")) } catch (e: Exception) { return xp }
         for (k in log.keys()) {
             val e = log.optJSONObject(k) ?: continue
-            val g = if (e.optString("u") == "net") dayGross(ctx, k) else dayRaw(ctx, k)
+            val g = if (e.optString("u") == "net") dayBoss(ctx, k) else dayRaw(ctx, k)
             val boss = e.optInt("g")
             if (boss <= 0) continue
             if (g >= boss) xp += if (e.optBoolean("w")) 1000 else 5000

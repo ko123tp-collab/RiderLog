@@ -109,6 +109,7 @@ object Share {
             val o = JSONObject(db.dataJson(from, to))
             if (o.getJSONArray("events").length() == 0 && o.getJSONArray("shifts").length() == 0) continue
             val data = clean(o, gps, if (gps) JSONArray(db.trackJson(from, to)) else null)
+            Missions.between(ctx, from, to).let { if (it.length() > 0) data.put("missions", it) }
             val day = dayFmt.format(Date(from))
             val body = JSONObject()
                 .put("id", id)

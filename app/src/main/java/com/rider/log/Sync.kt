@@ -121,6 +121,7 @@ object Sync {
                 val e = evs.getJSONObject(i)
                 if (e.optString("type") in setOf("OFFER", "ACCEPT", "DELIVER")) e.remove("addr")
             }
+            Missions.between(ctx, from, to).let { if (it.length() > 0) o.put("missions", it) }
             if (put(ctx, repo, token, path, o.toString(1).toByteArray())) uploaded++
         }
 

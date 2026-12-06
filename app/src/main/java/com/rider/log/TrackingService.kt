@@ -383,6 +383,9 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
         override fun autoEvent(type: String, ts: Long, store: String?, amount: Int?, note: String?, addr: String?) =
             this@TrackingService.autoEvent(type, ts, store, amount, note, addr, app)
         override fun autoEndShift() = this@TrackingService.autoEndShift()
+        override fun mission(from: Long, to: Long, tiers: List<Pair<Int, Int>>, prog: Int?, ts: Long) {
+            try { Missions.upsert(this@TrackingService, app, from, to, tiers, prog, ts, "auto") } catch (e: Exception) {}
+        }
     }
 
     fun autoEvent(type: String, ts: Long, store: String?, amount: Int?, note: String?, addr: String?, app: String?) {
@@ -398,7 +401,8 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
                 if (ts < start || ts > System.currentTimeMillis() + 60_000L) return@post
                 if (db.hasDeliverLike(shiftId, ts, amount, store?.let { db.storeByName(it) }, 3 * 60_000L)) return@post
             }
-            val loc = lastLoc
+            // 보류했다가 나중에 정한 수락·거절은 그때 위치를 모르니 비워 둠
+            val loc = if ((type == "ACCEPT" || type == "REJECT") && System.currentTimeMillis() - ts > 60_000L) null else lastLoc
             var storeId: Long? = null
             if (store != null && (type == "ARRIVE" || type == "PICKUP" || type == "READY" || type == "DELIVER")) {
                 storeId = db.storeByName(store)
