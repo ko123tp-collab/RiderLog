@@ -37,6 +37,16 @@ section{border-bottom:1px solid var(--line)}
 .fig{position:relative;min-height:300px}.fig>svg{position:absolute;inset:0;width:100%;height:100%}
 .map{min-height:380px;background:var(--card);border-radius:16px}
 ul{padding-left:1.2em;margin:10px 0}li{margin:6px 0}
+/* 폰 가독성 (2026-12-07): 항목은 카드, 굵은 머리는 제목 줄, 문장마다 줄바꿈 */
+ul.cards{list-style:none;padding:0;margin:14px 0;display:grid;gap:10px}
+ul.cards>li{margin:0;background:var(--card);border-radius:14px;padding:12px 14px 13px;border-left:4px solid var(--or)}
+.ch{font-weight:800;font-size:16.5px;line-height:1.4;margin:0 0 5px;letter-spacing:-.2px}
+.cb{font-size:15.5px;line-height:1.65;color:light-dark(#3b3f47,#c9cdd5)}
+.cb b,.ch b{color:var(--ink);font-weight:800}
+.s{display:block}.s+.s{margin-top:5px}
+ul.sub{margin:8px 0 0;padding-left:1.1em;font-size:14.5px;color:var(--sub)}ul.sub li{margin:3px 0}
+.hero p.sum{font-size:16px;line-height:1.7;color:#d9dde7}.hero p.sum .s+.s{margin-top:6px}.hero p.sum b{color:#ffb27a}
+@media(max-width:720px){.band{padding:22px 16px}h2{font-size:21px}.cb{font-size:15px}.ch{font-size:16px}}
 .note{background:var(--or2);border-radius:14px;padding:14px 16px;margin:14px 0;font-size:15.5px}
 .note b{color:var(--or)}
 .grid2{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:28px;align-items:start}
