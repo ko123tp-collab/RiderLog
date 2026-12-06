@@ -143,7 +143,8 @@ class Recognizer {
     private val gunRe = Regex("^(\\d+)\\s*건$")
     private val slashRe = Regex("^/\\s*(\\d+)$")
     private val numRe = Regex("^(\\d+)$")
-    private val winRe = Regex("(오늘|내일|(\\d{1,2})월\\s*(\\d{1,2})일)\\s*(\\d{1,2}):(\\d{2})\\s*~\\s*(\\d{1,2}):(\\d{2})")
+    // '오늘 17:30 ~ 20:30', '12월 5일 23:30 ~ 12월 6일 02:30'
+    private val winRe = Regex("(오늘|내일|(\\d{1,2})월\\s*(\\d{1,2})일)\\s*(\\d{1,2}):(\\d{2})\\s*~\\s*(?:(\\d{1,2})월\\s*(\\d{1,2})일\\s*)?(\\d{1,2}):(\\d{2})")
 
     /** 미션 화면: [N건, 금액원]… [/N, 진행] 시간대 순서로 한 묶음씩 */
     private fun readMissions(texts: List<String>, now: Long, sink: Sink) {
@@ -152,6 +153,7 @@ class Recognizer {
         val progOk = texts.any { it == "진행 배달미션" }
         var tiers = ArrayList<Pair<Int, Int>>()
         var prog: Int? = null
+        var sawSlash = false
         val sig = StringBuilder()
         val found = ArrayList<() -> Unit>()
         var i = start + 1
@@ -160,8 +162,13 @@ class Recognizer {
             val g = gunRe.find(t)
             if (g != null && i + 1 < texts.size) {
                 val w = fare(texts[i + 1])
-                if (w != null) { tiers.add(g.groupValues[1].toInt() to w); i += 2; continue }
+                if (w != null) {
+                    // 앞 미션의 시간대를 못 읽고 다음 미션이 시작되면(진행 숫자까지 본 뒤) 새로 셈
+                    if (sawSlash) { tiers = ArrayList(); prog = null; sawSlash = false }
+                    tiers.add(g.groupValues[1].toInt() to w); i += 2; continue
+                }
             }
+            if (slashRe.matches(t)) sawSlash = true
             if (progOk && slashRe.matches(t) && i + 1 < texts.size) {
                 numRe.find(texts[i + 1])?.let { prog = it.groupValues[1].toInt() }
             }
@@ -180,13 +187,18 @@ class Recognizer {
                 c.set(java.util.Calendar.SECOND, 0); c.set(java.util.Calendar.MILLISECOND, 0)
                 c.set(java.util.Calendar.HOUR_OF_DAY, m.groupValues[4].toInt()); c.set(java.util.Calendar.MINUTE, m.groupValues[5].toInt())
                 val from = c.timeInMillis
-                c.set(java.util.Calendar.HOUR_OF_DAY, m.groupValues[6].toInt()); c.set(java.util.Calendar.MINUTE, m.groupValues[7].toInt())
+                if (m.groupValues[6].isNotEmpty()) {
+                    c.set(java.util.Calendar.MONTH, m.groupValues[6].toInt() - 1)
+                    c.set(java.util.Calendar.DAY_OF_MONTH, m.groupValues[7].toInt())
+                    if (c.timeInMillis < from - 24 * 3600_000L) c.add(java.util.Calendar.YEAR, 1)
+                }
+                c.set(java.util.Calendar.HOUR_OF_DAY, m.groupValues[8].toInt()); c.set(java.util.Calendar.MINUTE, m.groupValues[9].toInt())
                 var to = c.timeInMillis
                 if (to <= from) to += 24 * 3600_000L
                 val ti = tiers.sortedBy { it.first }; val pr = prog
                 sig.append(from).append(ti).append(pr).append(';')
                 found.add { sink.mission(from, to, ti, pr, now) }
-                tiers = ArrayList(); prog = null
+                tiers = ArrayList(); prog = null; sawSlash = false
             }
             i++
         }

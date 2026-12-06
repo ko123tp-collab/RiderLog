@@ -124,4 +124,23 @@ class RecognizerBaselineTest {
         r.onScreen(card, now + 1_000L, sink) // 같은 내용이면 다시 알리지 않음
         assertEquals(listOf("17:30|180|[(13, 32000)]|4"), got)
     }
+
+    @Test
+    fun 미션_목록_자정_넘는_시간대와_잘린_항목() {
+        val got = ArrayList<String>()
+        val sink = object : Recognizer.Sink {
+            override fun autoEvent(type: String, ts: Long, store: String?, amount: Int?, note: String?, addr: String?) {}
+            override fun autoEndShift() {}
+            override fun mission(from: Long, to: Long, tiers: List<Pair<Int, Int>>, prog: Int?, ts: Long) {
+                val c = java.util.Calendar.getInstance().apply { timeInMillis = from }
+                got.add("${c.get(java.util.Calendar.DAY_OF_MONTH)} ${c.get(java.util.Calendar.HOUR_OF_DAY)}:${c.get(java.util.Calendar.MINUTE)}|${(to - from) / 60_000}|$tiers|$prog")
+            }
+        }
+        val now = java.util.Calendar.getInstance().apply { set(2026, 11, 6, 13, 44, 0) }.timeInMillis
+        // 목록(종료 탭): 진행 숫자는 쓰지 않음, 시간대가 화면에 안 잡힌 항목(9건)은 다음 항목에 섞지 않음
+        val list = listOf("배달미션", "예정", "진행", "보상", "종료", "9건", "5,000원", "/9", "0",
+            "11건", "26,000원", "/11", "0", "12월 5일 23:30 ~ 12월 6일 02:30", "6건", "20,000원", "오늘 10:00 ~ 11:59").map { n(it) }
+        Recognizer().onScreen(list, now, sink)
+        assertEquals(listOf("5 23:30|180|[(11, 26000)]|null", "6 10:0|119|[(6, 20000)]|null"), got)
+    }
 }

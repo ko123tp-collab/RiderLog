@@ -58,6 +58,14 @@ object Missions {
         save(ctx, out)
     }
 
+    /** 그 근무일 미션 목록 (서버로 보내는 하루 기록의 'missions'. 2026-12-06 승인, 없으면 항목 자체를 안 넣음) */
+    fun between(ctx: Context, from: Long, to: Long): JSONArray {
+        val out = JSONArray()
+        val arr = all(ctx)
+        for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { if (it.optLong("from") in from until to) out.put(JSONObject(it.toString())) }
+        return out
+    }
+
     /** 화면(JS)이 기록으로 센 그날 보상 합계 (앱 금액 기준) */
     fun setBonus(ctx: Context, day: String, gross: Long) {
         prefs(ctx).edit().putLong("bonus_$day", maxOf(0L, gross)).apply()
