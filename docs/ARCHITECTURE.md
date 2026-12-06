@@ -23,7 +23,7 @@
    - 수신함(Worker, 코드 사본 `riderlog-app/tools/inbox.js.txt`): `riders/<id>/days/<day>.json`, `riders/<id>/profile.json`, `riders/<id>/capture/...`에 저장.
 3. 아침 분석(Claude 예약 작업, 비공개 저장소 `riderlog-data/docs/OPERATIONS.md` 참고)
    - 07:23 지인 리포트 → 숫자는 `tools/analyze.py`, 페이지는 `tools/report/render.py`(모양 `template.html` + 예약 작업이 쓰는 문장 `text.json`) → 비공개 `riderlog-reports/r/<해시>/<날짜>/index.html` + `list.json` (앱은 보안 수신함으로 읽음, 공개 게시는 12/4 S5로 중단)
-   - 07:27 마스터 브리핑(숫자는 `tools/analyze.py` JSON, 실패하면 원본 직접 계산) → Claude 앱 푸시 + `riderlog-data/lines/<오늘>.json`(맞춤 대사)
+   - 07:27 마스터 브리핑(숫자는 `tools/analyze.py` JSON, 실패하면 원본 직접 계산) → Claude 앱 푸시 + `riderlog-data/lines/<오늘>.json`(맞춤 대사) + `suggest/<오늘>.json`(오늘의 제안 하나, 다음 날 `--suggest`로 판정)
 4. 앱이 받는 것: 개인용 `Secretary.fetchDaily()`가 `lines/<오늘>.json`, 배포용 `Report.fetch()`가 `list.json`.
 5. 앱 업데이트: `MainActivity`가 `riderlog-app`의 최신 Release에서 `BuildConfig.APK_NAME` 파일을 찾음.
 
@@ -53,6 +53,8 @@
 | 시간대 수입 (분석·리포트) | 한 건의 배달비를 수락→완료 구간에 비례해 시간대에 나눔(`income_alloc`, `rate_alloc`). 추정 수락은 가게 도착 20분 전보다 앞서지 않게, 구간은 최대 90분. 근무 20분 미만 시간은 시급 없음(`short`). 하루 합계·앱 수입·보스·정산은 완료 기준 그대로 | `work_span()`, `market()` |
 | 배달 미션 | 미션 시간대 안에 **수락**한 건이 완료되면 1건(완료 시각 무관). 수락 기록이 없으면 60분 안 같은 금액 OFFER, 없으면 건 시작. 배민 화면 진행 숫자가 있으면 우선(끝난 뒤 본 숫자는 그대로, 진행 중엔 큰 쪽). 보상은 보스·탑(`Money.dayBoss`)에만, 수입·시급·CSV 제외. 실수령 3.3%만 | `missionState()`, `Missions.kt` |
 | 플랫폼 | 그날 OFFER amount가 대부분 비면 쿠팡이츠, 아니면 배민 | 리포트 규칙 |
+| 권 내 수락률 (`zone`) | 권역(비공개 `riderlog-data/config/zones.json`, 법정동 또는 구) 안에서 픽업·도착이 둘 다인 콜만 셈. 하나라도 밖이면 권 외, 배민 B마트·편의점·마트 제외, 모르면 unknown. 수락 ÷ (수락 + 거절 + 취소 의심), 취소 의심 = 수락했는데 픽업·완료 없음. 주간 = 수요일 근무일부터. 픽업은 수락 건 GPS → 가게 좌표 → 지점명(예 '양재점'), 도착은 수락 건 GPS → 콜 메모 '(○○동)'·지인 앱 `drop` | `tools/analyze.py` `offer_places`·`zone_counts`·`zone_rate` |
+| 실질 시급 (`values`) | 완료 건마다 배달료 ÷ (수락→완료 `work_span` + 끝난 뒤 다음 일까지 빈손, 묶음 중간 완료는 0, 운행 끝·90분 넘는 쉼은 제외). 도착 동네별 중앙값, 지난 60일 마스터·지인·배민·쿠팡·낮·밤 합산(건수 구분 표시) | `tools/analyze.py` `trip_values`·`value_table` |
 | 시급 원인 분해 | 근무시간 = 처리 시간(주문 시작~끝 구간의 합집합, 묶음 겹침 한 번) + 빈손 시간(나머지, 휴식 포함). 완료 1건당 빈손·처리 분과 단가를 기준(14일 유효일 합산 / 지난주 같은 요일)과 비교해 "그 항목만 기준이었다면" 시급과의 차이(원)로 순위. 항목 합 ≠ 전체 차이(나머지는 `residual_won`) | `tools/analyze.py` `diagnosis` |
 
 앱 기준과 다르게 계산해야 할 일이 생기면 새 기준을 만들지 말고 차이와 이유를 먼저 보고한다.
