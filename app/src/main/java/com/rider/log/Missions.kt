@@ -35,7 +35,8 @@ object Missions {
         for (i in 0 until arr.length()) if (arr.optJSONObject(i)?.optString("id") == id) { idx = i; break }
         val o = if (idx >= 0) arr.getJSONObject(idx) else JSONObject().put("id", id).put("app", app).put("from", from).put("to", to).put("src", src)
         if (tiers.isNotEmpty()) o.put("tiers", JSONArray().apply { tiers.sortedBy { it.first }.forEach { put(JSONArray().put(it.first).put(it.second)) } })
-        if (prog != null && ts >= o.optLong("progTs")) o.put("prog", prog).put("progTs", ts)
+        // 진행 건수는 줄지 않음 (옛 화면이 늦게 읽혀도 덮어쓰지 않게)
+        if (prog != null && ts >= o.optLong("progTs") && prog >= o.optInt("prog", 0)) o.put("prog", prog).put("progTs", ts)
         if (idx >= 0) arr.put(idx, o) else arr.put(o)
         save(ctx, arr)
     }

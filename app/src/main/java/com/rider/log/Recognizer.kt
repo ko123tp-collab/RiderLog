@@ -108,8 +108,9 @@ class Recognizer {
         return out
     }
 
-    /** 픽업지 다음 가게 이름 ('조리완료'·'깨지기 쉬움' 표시는 가게가 아님) */
-    private fun pickStore(nodes: List<N>): String? = afterList(nodes, "픽업지", 3).firstOrNull { it !in BADGES }
+    /** 콜 카드의 가게 이름 ('조리완료'·'깨지기 쉬움' 표시는 가게가 아님).
+     *  주문 상세를 미리 열어 본 화면이 카드와 같이 잡히면 카드가 뒤쪽이라 마지막 '픽업지'를 씀 */
+    private fun pickStore(nodes: List<N>): String? = afterAll(nodes, "픽업지").lastOrNull()
 
     private fun accept(store: String, ts: Long, amount: Int?, addr: String?, sink: Sink) {
         sink.autoEvent("ACCEPT", ts, store, amount, null, addr)
@@ -148,6 +149,7 @@ class Recognizer {
     private fun readMissions(texts: List<String>, now: Long, sink: Sink) {
         val start = texts.indexOfFirst { it.contains("배달미션") }
         if (start < 0) return
+        val progOk = texts.any { it == "진행 배달미션" }
         var tiers = ArrayList<Pair<Int, Int>>()
         var prog: Int? = null
         val sig = StringBuilder()
@@ -160,7 +162,7 @@ class Recognizer {
                 val w = fare(texts[i + 1])
                 if (w != null) { tiers.add(g.groupValues[1].toInt() to w); i += 2; continue }
             }
-            if (slashRe.matches(t) && i + 1 < texts.size) {
+            if (progOk && slashRe.matches(t) && i + 1 < texts.size) {
                 numRe.find(texts[i + 1])?.let { prog = it.groupValues[1].toInt() }
             }
             val m = winRe.find(t)
@@ -213,7 +215,7 @@ class Recognizer {
         // ---------- 콜 ----------
         if ("신규배차_카드" in ids) {
             val store = pickStore(nodes)
-            val amount = fare(after(nodes, "배달료"))
+            val amount = fare(afterAll(nodes, "배달료").lastOrNull())
             val sec = texts.firstNotNullOfOrNull { secRe.find(it)?.groupValues?.get(1)?.toIntOrNull() }
             val btn = textAfterId(nodes, "신규배차_수락버튼") ?: ""
             looksAddr(after(nodes, "전달지"))?.let { offerAddr = it }
@@ -228,9 +230,11 @@ class Recognizer {
                 val kind = texts.firstOrNull { it.startsWith("배민") } ?: ""
                 offerAddr = looksAddr(after(nodes, "전달지"))
                 sink.autoEvent("OFFER", now, store, amount, kind, offerAddr)
-                // 묶음 콜: 두 번째 픽업지부터 따로
-                val ss = afterAll(nodes, "픽업지"); val fs = afterAll(nodes, "배달료")
-                offerExtra = (1 until ss.size).mapNotNull { k -> ss[k]?.let { it to fare(fs.getOrNull(k)) } }
+                // 묶음 콜('N건 모두 수락'): 마지막 픽업지 말고 나머지도 따로
+                val bundle = texts.any { it.contains("모두 수락") }
+                val ss = if (bundle) afterAll(nodes, "픽업지") else emptyList()
+                val fs = afterAll(nodes, "배달료")
+                offerExtra = (0 until ss.size - 1).mapNotNull { k -> ss[k]?.takeIf { it != store }?.let { it to fare(fs.getOrNull(k)) } }
                 for ((s2, a2) in offerExtra) sink.autoEvent("OFFER", now, s2, a2, kind, null)
             }
             if (sec != null) offerLastSec = sec
@@ -260,19 +264,10 @@ class Recognizer {
             if (ci >= 0) for (k in ci + 1 until minOf(texts.size, ci + 4)) if (codeRe.matches(texts[k])) { code = texts[k]; break }
             if (code == null) after(nodes, "주문번호")?.let { if (codeRe.matches(it)) code = it }
             val c = code
-            // 수락 직후 뜨는 '신규배달' 화면: 그 가게 콜을 바로 수락으로 (2분 안에 사라진 콜)
-            if (texts.firstOrNull { it.isNotEmpty() } == "신규배달") pickStore(nodes)?.let { s ->
-                if (c != null) seenCodes.add(c)
-                if (!offerAccepted && offerKey?.substringBefore("|") == s) {
-                    offerAccepted = true
-                    accept(s, now, null, offerAddr, sink)
-                } else {
-                    val pi = pending.indexOfLast { it.store == s && now - it.ts < 120_000L }
-                    if (pi >= 0) { val p = pending.removeAt(pi); accept(p.store, p.ts, null, p.addr, sink) }
-                }
-            }
+            // 콜을 받기 전에 주문 상세를 미리 열어 본 화면(카드나 '배차 수락' 버튼이 보임)은 빼고 셈
+            val preview = "신규배차_카드" in ids || texts.any { it == "배차 수락" || it == "배차수락" }
             val fs = after(nodes, "가게명")
-            if (c != null && fs != null && seenCodes.add(c)) newOrder(fs, now, sink)
+            if (c != null && fs != null && !preview && seenCodes.add(c)) newOrder(fs, now, sink)
         }
 
         if (key != null) {
