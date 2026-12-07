@@ -3116,11 +3116,11 @@ function payBorrow(from, lack) {
 function loanCard(C) {
   const L = C.P.loans;
   if (!L || !L.open.length) return '';
-  let h = '<div class="card"><div class="row between"><h2 style="margin:0">🧾 갚을 돈</h2><b style="color:var(--bad)">' + num(L.open.reduce((a, l) => a + l.left, 0)) + '원</b></div><div class="muted" style="font-size:12px;margin:4px 0 2px">빌려준 금고로 돈이 들어오면 자동으로 갚아져요. 다음 정산 나눠 담기에 맨 먼저 들어가요.</div>';
+  let h = '<div class="card"><div class="row between"><h2 style="margin:0">🧾 갚을 돈</h2><b style="color:var(--bad)">' + num(L.open.reduce((a, l) => a + l.left, 0)) + '원</b></div><div class="muted" style="font-size:12px;margin:4px 0 2px">빌려준 금고로 돈이 들어오면 자동으로 갚아져요. 고정비·생활비·휴무 용돈 금고는 정산 나눠 담기 몫으로 채워지며 갚아지고, 저축에서 빌린 돈은 휴무 용돈 다음 순서로 갚아요.</div>';
   for (const l of L.open) {
     const f = POTS[l.from], t = POTS[l.to] || { app: '' + mgName() + '', icon: '🏦' }, mg = !POTS[l.to];
     h += '<div class="mrow"><div class="mic">' + f.icon + '</div><div style="flex:1;min-width:0"><div class="t">' + f.app + '에 갚을 돈</div><div class="s">' + t.app + '로 빌림 · ' + esc(l.note) + ' · ' + mWhen(l.ts) + '</div><div class="thin"><i style="width:' + (l.back / l.amount * 100).toFixed(0) + '%"></i></div></div><div style="text-align:right"><div class="mamt">' + num(l.left) + '원</div><div class="s">/ ' + num(l.amount) + '</div></div></div>' +
-      (mg ? '<div class="muted" style="font-size:12px;padding-bottom:8px">다음 정산이 들어오면 나눠 담기에서 이 금고에 먼저 갚아요.</div>' : '') + '<div class="row" style="justify-content:flex-end;padding-bottom:8px">' + (mg ? '' : '<button class="btn" onclick="repay(' + l.id + ')">' + t.app + ' 돈으로 바로 갚기</button>') + '<button class="btn" onclick="if(confirm(\'이 빚 기록을 지울까요? (금고 잔액은 그대로)\')){A.moneyLoanDelete(\'' + l.id + '\');render()}">✕</button></div>';
+      (mg ? '<div class="muted" style="font-size:12px;padding-bottom:8px">다음 정산이 들어오면 나눠 담기에서 이 금고 몫으로 채워지며 갚아져요.</div>' : '') + '<div class="row" style="justify-content:flex-end;padding-bottom:8px">' + (mg ? '' : '<button class="btn" onclick="repay(' + l.id + ')">' + t.app + ' 돈으로 바로 갚기</button>') + '<button class="btn" onclick="if(confirm(\'이 빚 기록을 지울까요? (금고 잔액은 그대로)\')){A.moneyLoanDelete(\'' + l.id + '\');render()}">✕</button></div>';
   }
   return h + '</div>';
 }
