@@ -124,13 +124,6 @@ function mPlan(M, today, horizon) {
   }
   occ.sort((a, b) => a.i - b.i);
   const L = loanState(M);
-  const left = {};
-  for (const p in POTS) left[p] = Math.max(0, (M.pots && M.pots[p]) || 0);
-  for (const o of occ) {
-    if (o.paid) { o.covered = o.amount; o.short = 0; continue; }
-    const c = Math.min(left[o.pot], o.amount);
-    left[o.pot] -= c; o.covered = c; o.short = o.amount - c;
-  }
   const wd = [];
   let w = 0;
   for (let i = 0; i <= horizon + 1; i++) { wd[i] = w; if (!mIsOff(M, key(addDays(today, i)))) w++; }
@@ -140,6 +133,33 @@ function mPlan(M, today, horizon) {
   const MS = mSet(M), emgDays = MS.emgDays, emgSpend = MS.emgSpend;
   const perMonth = Math.max(1, wd[horizon + 1] * 30 / (horizon + 1));
   const kE = Math.max(0.5, 1 - emgDays / perMonth);
+  const wdAll = Math.max(1, wd[horizon + 1] * kE);
+  // 고정비 쿠션(12/8 마스터 결정): 고정비 하루 몫 × cushionWork 일을 고정비 금고 안에 따로 묶어 둠.
+  // 쿠션은 고정비 납부 계산에 안 씀 → 평소엔 안 줄어듦. 쉬어서 정산이 비면 그만큼 쿠션이 대신 메우고(보스 그대로),
+  // 줄어든 쿠션은 보스를 넘긴 돈·안정선 차액으로 다시 채움.
+  // 쿠션 = 고정비 금고 − '지금부터 하루 평균 몫(rS)만 모아도 모든 마감을 맞추려면 지금 있어야 할 돈'.
+  const fx = occ.filter(o => o.pot === 'fixed' && !o.paid);   // 지난 마감인데 '냈어요'를 안 누른 것도 금고 돈을 먼저 쓰므로 포함
+  // 하루 평균 몫 rS: 반복 고정비(매월·매주)의 한 달 평균 ÷ 한 달 근무일(비상 휴무 뺀). 60일 창에 들고 나는 항목 때문에 흔들리지 않게.
+  let perMon = 0;
+  for (const b of M.bills) if (!b.paused) perMon += b.cycle === 'month' ? (b.variable ? lastAmount(M, b) : b.amount) : b.cycle === 'week' ? b.amount * 52 / 12 : 0;
+  const rS = perMon / Math.max(1, perMonth * kE);
+  let cumA = 0, needNow = 0;
+  for (const o of fx) {
+    cumA += o.amount;
+    const wdj = o.i <= 0 ? 0 : wd[o.i] * kE;   // 7일 안팎 구분 없이 같은 기준(쿠션이 하루 사이 출렁이지 않게)
+    needNow = Math.max(needNow, cumA - rS * wdj);
+  }
+  const fixedPot = Math.max(0, (M.pots && M.pots.fixed) || 0);
+  const cushTarget = Math.round(rS * MS.cushionWork);
+  const cushHave = Math.max(0, Math.min(cushTarget, fixedPot - needNow));
+  const left = {};
+  for (const p in POTS) left[p] = Math.max(0, (M.pots && M.pots[p]) || 0);
+  left.fixed = Math.max(0, fixedPot - cushHave);
+  for (const o of occ) {
+    if (o.paid) { o.covered = o.amount; o.short = 0; continue; }
+    const c = Math.min(left[o.pot], o.amount);
+    left[o.pot] -= c; o.covered = c; o.short = o.amount - c;
+  }
   const immediate = { fixed: 0, living: 0, off: 0 }, rate = { fixed: 0, living: 0, off: 0 };
   let cumF = 0, offShort = 0, offShort14 = 0, cushion = 0, bind = null, big = null;
   for (const o of occ) {
@@ -155,14 +175,7 @@ function mPlan(M, today, horizon) {
     const k = o.i <= 7 ? 1 : kE, r = cumF / (o.wd * k);
     if (r > rate.fixed) { rate.fixed = r; bind = { due: o.due, name: big.name, need: cumF, wd: o.wd, wdE: Math.round(o.wd * k * 10) / 10 }; }
   }
-  // 고정비 쿠션(12/7 마스터 결정): 30일치 고정비가 아니라 '갑자기 3~4일 쉬어도 목표가 튀지 않을' 만큼.
-  // 다음 7일 안에 낼 고정비를 빼고도 고정비 금고에 남은 돈이 '고정비 하루 몫 × cushionWork 일'이 될 때까지 채움.
-  let b7 = 0;
-  for (const o of occ) if (o.pot === 'fixed' && !o.paid && o.i >= 0 && o.i <= 7) b7 += o.amount;
-  const cushHave = Math.max(0, Math.max(0, (M.pots && M.pots.fixed) || 0) - b7);
-  const cushTarget = Math.round(rate.fixed * MS.cushionWork);
   cushion = Math.max(0, cushTarget - cushHave);
-  const wdAll = Math.max(1, wd[horizon + 1] * kE);
   rate.living = potOffM(M, 'living') ? 0 : s.living;
   // 휴무 용돈: 앞으로 휴무일 몫을 고르게 + 비상 휴무 날 쓸 돈 (한 달 emgDays × emgSpend)
   rate.off = potOffM(M, 'off') ? 0 : offShort / wdAll + emgDays * emgSpend / Math.max(1, perMonth - emgDays);
@@ -182,7 +195,7 @@ function mPlan(M, today, horizon) {
   const mTotal = mBills + s.living * mWork + s.offBase * mOff + s.workSpend * mWork;
   return {
     occ, immediate, rate, T, quest, wd, loans: L, today, bind, extra: planExtra(M), cut, over: Math.max(0, over),
-    cushion: { work: MS.cushionWork, target: cushTarget, have: cushHave, short: cushion }, offNeed: offShort14 + emgSpend, emg: { days: emgDays, spend: emgSpend, k: kE },
+    cushion: { work: MS.cushionWork, target: cushTarget, have: cushHave, short: cushion, need: needNow }, offNeed: offShort14 + emgSpend, emg: { days: emgDays, spend: emgSpend, k: kE },
     month: { days: mDays, work: mWork, off: mOff, bills: mBills, total: mTotal, perDay: mWork ? mTotal / mWork : null }
   };
 }
@@ -209,21 +222,23 @@ function makeMoves(M, P, amount, nDays, freeBefore) {
     if (m) m.amount += a; else out.push({ pot, amount: a, done: 0 });
     left -= a; return a;
   };
-  // 번 날(들)의 보스 몫: 그날 기준 계획(지금 금고 잔액으로 다시 계산)의 하루 몫 × 일수
-  let share = 0;
-  if (P.today) {
-    for (let k = 1; k <= n; k++) { const PY = mPlan(M, addDays(P.today, -k)); share += Math.ceil(PY.T / 1000) * 1000; }
-  } else share = Math.ceil(P.T / 1000) * 1000 * n;
-  share = Math.max(share, P.immediate.fixed + P.immediate.living + P.immediate.off);
-  // 1) 빌린 돈 갚기 (보스 몫에서 먼저)
-  for (const pot of ['fixed', 'living', 'off']) if (owed[pot] > 0) share -= put(pot, Math.min(owed[pot], Math.max(0, share)));
-  if (owed.cash > 0) share -= put('cash', Math.min(owed.cash, P.rate.cash * n, Math.max(0, share)));
-  // 2) 고정비 먼저 (12/5 마스터 결정): 오늘 마감분 + 평평한 하루 몫 × 일수
-  const R = P.rate;
-  const f0 = put('fixed', P.immediate.fixed + R.fixed * n);
-  // 3) 생활비(정산 들어온 날 몫) → 4) 휴무 용돈(휴무일 몫 + 비상 휴무 지출, 2주치까지). 덜 번 날은 여기서부터 덜 채워짐
-  if (R.living > 0) put('living', R.living * n);
-  if (R.off > 0) put('off', Math.min(R.off * n, P.offNeed != null ? P.offNeed : R.off * n));
+  // 12/8 마스터 결정: '돈을 번 날'의 보스 목록대로 나눈다. 입금된 날 계획을 새로 짜서 나누면
+  // 그 사이 마감이 '오늘 낼 돈'으로 바뀌며 고정비 몫이 커져, 보스만큼 벌어도 생활비·휴무 용돈이 0이 되던 문제.
+  // 번 날 = 입금 전날부터 거꾸로 근무일 n개 (휴무일은 건너뜀). 그날 계획은 지금 금고 잔액으로 다시 계산.
+  const plans = [];
+  if (P.today) for (let d = addDays(P.today, -1), g = 0; plans.length < n && g < 14; d = addDays(d, -1), g++) if (!mIsOff(M, key(d))) plans.push(mPlan(M, d));
+  while (plans.length < n) plans.push(P);
+  const sum = f => plans.reduce((a, PY) => a + f(PY), 0);
+  const won = a => Math.ceil(a / 1000) * 1000;
+  // 1) 고정비: 번 날 보스의 고정비 몫(그날 마감분 + 평평한 몫). 덜 번 날에도 이건 먼저 지킴
+  let f0 = put('fixed', sum(PY => won(PY.immediate.fixed + PY.rate.fixed)));
+  // 오늘 마감인 고정비가 그보다 크면 먼저 확보 (보통은 번 날 몫 안에 들어 있음)
+  if (P.immediate.fixed > f0) f0 += put('fixed', P.immediate.fixed - f0);
+  // 2) 생활비 → 3) 휴무 용돈(2주치까지) → 4) 저축에서 빌린 돈 갚기. 덜 번 날은 뒤에서부터(빌린 돈 → 휴무 용돈 → 생활비) 덜 채워짐
+  put('living', sum(PY => won(PY.rate.living)));
+  const offAmt = sum(PY => won(PY.rate.off));
+  put('off', Math.min(offAmt, P.offNeed != null ? won(P.offNeed) : offAmt));
+  if (owed.cash > 0) put('cash', Math.min(owed.cash, sum(PY => won(PY.rate.cash))));
   // 5) 남은 돈은 고정비 쿠션(갑자기 cushionWork 일 쉬어도 버틸 만큼)이 찰 때까지 고정비로
   if (P.cushion) put('fixed', P.cushion.short);
   // 6) 그래도 남은 돈 → 저축 (장비비: 5천 원 + 1만 원 미만 자투리, 상한까지)

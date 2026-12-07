@@ -490,11 +490,11 @@ function payBorrow(from, lack) {
 function loanCard(C) {
   const L = C.P.loans;
   if (!L || !L.open.length) return '';
-  let h = '<div class="card"><div class="row between"><h2 style="margin:0">🧾 갚을 돈</h2><b style="color:var(--bad)">' + num(L.open.reduce((a, l) => a + l.left, 0)) + '원</b></div><div class="muted" style="font-size:12px;margin:4px 0 2px">빌려준 금고로 돈이 들어오면 자동으로 갚아져요. 다음 정산 나눠 담기에 맨 먼저 들어가요.</div>';
+  let h = '<div class="card"><div class="row between"><h2 style="margin:0">🧾 갚을 돈</h2><b style="color:var(--bad)">' + num(L.open.reduce((a, l) => a + l.left, 0)) + '원</b></div><div class="muted" style="font-size:12px;margin:4px 0 2px">빌려준 금고로 돈이 들어오면 자동으로 갚아져요. 고정비·생활비·휴무 용돈 금고는 정산 나눠 담기 몫으로 채워지며 갚아지고, 저축에서 빌린 돈은 휴무 용돈 다음 순서로 갚아요.</div>';
   for (const l of L.open) {
     const f = POTS[l.from], t = POTS[l.to] || { app: '' + mgName() + '', icon: '🏦' }, mg = !POTS[l.to];
     h += '<div class="mrow"><div class="mic">' + f.icon + '</div><div style="flex:1;min-width:0"><div class="t">' + f.app + '에 갚을 돈</div><div class="s">' + t.app + '로 빌림 · ' + esc(l.note) + ' · ' + mWhen(l.ts) + '</div><div class="thin"><i style="width:' + (l.back / l.amount * 100).toFixed(0) + '%"></i></div></div><div style="text-align:right"><div class="mamt">' + num(l.left) + '원</div><div class="s">/ ' + num(l.amount) + '</div></div></div>' +
-      (mg ? '<div class="muted" style="font-size:12px;padding-bottom:8px">다음 정산이 들어오면 나눠 담기에서 이 금고에 먼저 갚아요.</div>' : '') + '<div class="row" style="justify-content:flex-end;padding-bottom:8px">' + (mg ? '' : '<button class="btn" onclick="repay(' + l.id + ')">' + t.app + ' 돈으로 바로 갚기</button>') + '<button class="btn" onclick="if(confirm(\'이 빚 기록을 지울까요? (금고 잔액은 그대로)\')){A.moneyLoanDelete(\'' + l.id + '\');render()}">✕</button></div>';
+      (mg ? '<div class="muted" style="font-size:12px;padding-bottom:8px">다음 정산이 들어오면 나눠 담기에서 이 금고 몫으로 채워지며 갚아져요.</div>' : '') + '<div class="row" style="justify-content:flex-end;padding-bottom:8px">' + (mg ? '' : '<button class="btn" onclick="repay(' + l.id + ')">' + t.app + ' 돈으로 바로 갚기</button>') + '<button class="btn" onclick="if(confirm(\'이 빚 기록을 지울까요? (금고 잔액은 그대로)\')){A.moneyLoanDelete(\'' + l.id + '\');render()}">✕</button></div>';
   }
   return h + '</div>';
 }
@@ -630,7 +630,7 @@ function moneyBills(C) {
   h += rowM('stableLine', '안정선 (하루 목표 바닥)', '필요한 돈이 이보다 적은 날도 이만큼은 목표로 잡고 남는 몫을 고정비 쿠션으로 쌓아요. 쿠션이 몰리는 고정비를 미리 막아 목표가 이 위로 잘 안 튀게 해요. 필요한 돈이 더 크면 깎지 않아요.', '원');
   h += rowM('emgDays', '비상 휴무 (한 달)', '날씨·컨디션·급한 일로 갑자기 쉴 수 있는 날. 미리 빼고 계산해서 쉬어도 목표가 튀지 않아요.', '일');
   h += rowM('emgSpend', '비상 휴무 날 쓰는 돈', '갑자기 쉰 날 쓸 돈. 휴무 용돈 금고에 같이 모아 둬요.', '원');
-  h += rowM('cushionWork', '고정비 쿠션', '갑자기 이만큼 쉬어도 목표가 튀지 않게, 다음 7일 고정비를 빼고도 고정비 통장에 이 일수만큼의 고정비 하루 몫이 남을 때까지 먼저 채우고 그다음부터 저축해요.', '일치');
+  h += rowM('cushionWork', '고정비 쿠션', '갑자기 이만큼 쉬어도 목표가 튀지 않게, 고정비 하루 몫 × 이 일수를 고정비 통장에 따로 묶어 둬요. 평소엔 고정비 내는 데 안 쓰고, 쉬어서 정산이 빈 만큼만 메운 뒤 보스를 넘겨 번 돈으로 다시 채워요. 쿠션이 다 차면 그다음부터 저축해요.', '일치');
   h += '</div>';
   return h;
 }
