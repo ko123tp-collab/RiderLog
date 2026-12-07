@@ -9,6 +9,8 @@ package com.rider.log
  *  - 2026-12-06 추가: 폰에 따라 '수락됨' 화면이 기록되지 않고 카드만 사라짐 → 바로 거절로 정하지 않고 보류.
  *    60분 안에 그 가게의 새 주문번호가 주문 화면에 뜨면 카드가 사라진 시각으로 수락, 안 뜨면 거절.
  *  - 묶음 콜('2건 모두 수락'): 픽업지마다 콜·수락·거절을 따로 남김
+ *    2026-12-08: 묶음 콜 카드는 #신규묶음배차_카드 + #신규배차_모두수락버튼 (11/28부터 이 카드를 못 읽고 있었음).
+ *    수락하면 확인 문구 없이 카드만 사라짐 → 보류 후 새 주문번호로 수락 확정
  *  - 미션: '진행 배달미션' 카드 / 마이페이지 배달미션 목록 → Sink.mission (건수·금액 단계, 시간대, 배민 진행 숫자)
  *  - 도착: #ai-mode-delivery-status-cta-button 글자가 '가게 도착' → '픽업 완료'로 바뀜
  *  - 조리완료: 가게 상태 '조리완료' 표시
@@ -225,11 +227,12 @@ class Recognizer {
         readMissions(texts, now, sink)
 
         // ---------- 콜 ----------
-        if ("신규배차_카드" in ids) {
+        val card = "신규배차_카드" in ids || "신규묶음배차_카드" in ids
+        if (card) {
             val store = pickStore(nodes)
             val amount = fare(afterAll(nodes, "배달료").lastOrNull())
             val sec = texts.firstNotNullOfOrNull { secRe.find(it)?.groupValues?.get(1)?.toIntOrNull() }
-            val btn = textAfterId(nodes, "신규배차_수락버튼") ?: ""
+            val btn = textAfterId(nodes, "신규배차_수락버튼") ?: textAfterId(nodes, "신규배차_모두수락버튼") ?: ""
             looksAddr(after(nodes, "전달지"))?.let { offerAddr = it }
             val key = (store ?: "?") + "|" + (amount ?: 0)
             // 수락 직후 화면은 금액 자리에 다른 글자가 나와서, 가게가 같으면 같은 콜로 봄
@@ -277,7 +280,7 @@ class Recognizer {
             if (code == null) after(nodes, "주문번호")?.let { if (codeRe.matches(it)) code = it }
             val c = code
             // 콜을 받기 전에 주문 상세를 미리 열어 본 화면(카드나 '배차 수락' 버튼이 보임)은 빼고 셈
-            val preview = "신규배차_카드" in ids || texts.any { it == "배차 수락" || it == "배차수락" }
+            val preview = card || texts.any { it == "배차 수락" || it == "배차수락" }
             val fs = after(nodes, "가게명")
             if (c != null && fs != null && !preview && seenCodes.add(c)) newOrder(fs, now, sink)
         }
