@@ -123,10 +123,10 @@ class RecognizerBaselineTest {
             120_000L to order("가짜피자", "D2D2", listOf(n("가게 도착")))
         ))
         assertEquals(listOf(
-            "OFFER|0|가짜피자|5060|배민배달|null",
+            "OFFER|0|가짜피자|5060|배민배달|[주소]",
             "OFFER|0|가짜치킨|5540|배민배달|null",
             "ACCEPT|2000|가짜치킨|null|null|null",
-            "ACCEPT|2000|가짜피자|null|null|null"
+            "ACCEPT|2000|가짜피자|null|null|[주소]"
         ).joinToString("\n"), out.joinToString("\n"))
     }
 
