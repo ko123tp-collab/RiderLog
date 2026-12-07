@@ -106,6 +106,30 @@ class RecognizerBaselineTest {
         ).joinToString("\n"), out.joinToString("\n"))
     }
 
+    // ---------- 2026-12-08: 묶음 콜 카드(#신규묶음배차_카드)도 콜로 읽음 ----------
+    private fun bundleCard(): List<Recognizer.N> = listOf(
+        id("신규배차_끄기버튼"), n("신규배차"),
+        id("신규묶음배차_카드"), n("배민배달"), n("조리완료"), n("픽업지"), n("가짜치킨"), n("전달지"), n("[주소]"), n("배달료"), n("5,540원"), n("프로모션"), n("기상"),
+        id("신규묶음배차_카드"), n("배민배달"), n("픽업지"), n("가짜피자"), n("전달지"), n("[주소]"), n("배달료"), n("5,060원"),
+        n("총 합계"), n("10,600원"), id("신규배차_모두거절버튼"), n("모두 거절"), id("신규배차_모두수락버튼"), n("2건 모두 수락"), n("31초")
+    )
+
+    @Test
+    fun 묶음_콜_카드는_가게마다_콜로_남기고_새_주문이_뜨면_수락() {
+        val out = run(listOf(
+            0L to bundleCard(),
+            2_000L to listOf(n("대기 중")),
+            60_000L to order("가짜치킨", "C1C1", listOf(n("가게 도착"))),
+            120_000L to order("가짜피자", "D2D2", listOf(n("가게 도착")))
+        ))
+        assertEquals(listOf(
+            "OFFER|0|가짜피자|5060|배민배달|[주소]",
+            "OFFER|0|가짜치킨|5540|배민배달|null",
+            "ACCEPT|2000|가짜치킨|null|null|null",
+            "ACCEPT|2000|가짜피자|null|null|[주소]"
+        ).joinToString("\n"), out.joinToString("\n"))
+    }
+
     @Test
     fun 진행_배달미션_카드를_읽는다() {
         val got = ArrayList<String>()
