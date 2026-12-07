@@ -1029,13 +1029,8 @@
     "target": "income",
     "moves": [
      {
-      "pot": "cash",
-      "amount": 25000,
-      "done": 0
-     },
-     {
       "pot": "fixed",
-      "amount": 53500,
+      "amount": 78500,
       "done": 0
      }
     ]
@@ -1051,13 +1046,8 @@
     "tx": 1,
     "moves": [
      {
-      "pot": "cash",
-      "amount": 25000,
-      "done": 0
-     },
-     {
       "pot": "fixed",
-      "amount": 53500,
+      "amount": 78500,
       "done": 0
      }
     ]
@@ -2085,13 +2075,8 @@
     "target": "income",
     "moves": [
      {
-      "pot": "cash",
-      "amount": 25000,
-      "done": 0
-     },
-     {
       "pot": "fixed",
-      "amount": 53500,
+      "amount": 78500,
       "done": 0
      }
     ]
@@ -2107,13 +2092,8 @@
     "tx": 1,
     "moves": [
      {
-      "pot": "cash",
-      "amount": 25000,
-      "done": 0
-     },
-     {
       "pot": "fixed",
-      "amount": 53500,
+      "amount": 78500,
       "done": 0
      }
     ]
@@ -3162,13 +3142,8 @@
     "target": "income",
     "moves": [
      {
-      "pot": "cash",
-      "amount": 25000,
-      "done": 0
-     },
-     {
       "pot": "fixed",
-      "amount": 53500,
+      "amount": 78500,
       "done": 0
      }
     ]
@@ -3184,13 +3159,8 @@
     "tx": 1,
     "moves": [
      {
-      "pot": "cash",
-      "amount": 25000,
-      "done": 0
-     },
-     {
       "pot": "fixed",
-      "amount": 53500,
+      "amount": 78500,
       "done": 0
      }
     ]
@@ -4227,13 +4197,18 @@
     "target": "income",
     "moves": [
      {
-      "pot": "cash",
-      "amount": 25000,
+      "pot": "fixed",
+      "amount": 56000,
       "done": 0
      },
      {
-      "pot": "fixed",
-      "amount": 53500,
+      "pot": "living",
+      "amount": 20000,
+      "done": 0
+     },
+     {
+      "pot": "off",
+      "amount": 2500,
       "done": 0
      }
     ]
@@ -4249,13 +4224,18 @@
     "tx": 1,
     "moves": [
      {
-      "pot": "cash",
-      "amount": 25000,
+      "pot": "fixed",
+      "amount": 56000,
       "done": 0
      },
      {
-      "pot": "fixed",
-      "amount": 53500,
+      "pot": "living",
+      "amount": 20000,
+      "done": 0
+     },
+     {
+      "pot": "off",
+      "amount": 2500,
       "done": 0
      }
     ]
@@ -5316,13 +5296,13 @@
     "target": "income",
     "moves": [
      {
-      "pot": "cash",
-      "amount": 25000,
+      "pot": "fixed",
+      "amount": 69000,
       "done": 0
      },
      {
-      "pot": "fixed",
-      "amount": 53500,
+      "pot": "living",
+      "amount": 9500,
       "done": 0
      }
     ]
@@ -5338,13 +5318,13 @@
     "tx": 1,
     "moves": [
      {
-      "pot": "cash",
-      "amount": 25000,
+      "pot": "fixed",
+      "amount": 69000,
       "done": 0
      },
      {
-      "pot": "fixed",
-      "amount": 53500,
+      "pot": "living",
+      "amount": 9500,
       "done": 0
      }
     ]

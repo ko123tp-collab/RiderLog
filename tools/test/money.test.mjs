@@ -147,3 +147,26 @@ test('보스 바닥 = 안정선(기본 11만), 남는 몫은 고정비 쿠션(�
   const s = makePage({ now, mm: base }).json('moneyCtx().boss');
   assert.ok(s < 110000);
 });
+
+test('정산은 번 날 보스 목록대로 나눔: 보스만큼 벌면 생활비·휴무 용돈까지 채워지고, 덜 번 날은 휴무 용돈 → 생활비 순으로 줄임 (12/8)', () => {
+  const now = seoul(2026, 12, 4, 15, 0);   // 12/3(목) 근무분이 12/4(금) 오후에 들어옴
+  const base = makePage({ now }).json('window._mm');
+  // 입금 날이 마감인 고정비 (번 날엔 하루 몫에 녹아 있다가, 입금 날엔 '오늘 낼 돈'이 됨)
+  base.bills.push({ id: 91, name: '가짜 범칙금', amount: 90000, cycle: 'once', day: null, date: '2026-12-04', paused: false });
+  const r = makePage({ now, mm: base }).json(`(() => {
+    const C = moneyCtx(), M = C.M, PY = mPlan(M, addDays(C.P.today, -1)), won = a => Math.ceil(a / 1000) * 1000;
+    const need = { fixed: won(PY.immediate.fixed + PY.rate.fixed), living: won(PY.rate.living), off: won(PY.rate.off) };
+    const all = M.settings.workSpend + need.fixed + need.living + need.off;
+    return { need, imm: C.P.immediate.fixed, full: makeMoves(M, C.P, all, 1, 0), short: makeMoves(M, C.P, all - need.off - 5000, 1, 0) };
+  })()`);
+  const got = (mv, pot) => (mv.find(m => m.pot === pot) || { amount: 0 }).amount;
+  assert.ok(r.imm > 0);                              // 입금 날엔 범칙금이 '오늘 낼 돈'
+  assert.ok(r.need.fixed >= r.imm);                  // 번 날 고정비 몫 안에 오늘 마감분이 들어 있음
+  assert.equal(got(r.full, 'fixed'), r.need.fixed);
+  assert.equal(got(r.full, 'living'), r.need.living);
+  assert.equal(got(r.full, 'off'), r.need.off);
+  // 휴무 용돈만큼 + 5천 원 덜 벌면: 고정비 그대로, 휴무 용돈 0, 생활비 5천 원 덜
+  assert.equal(got(r.short, 'fixed'), r.need.fixed);
+  assert.equal(got(r.short, 'off'), 0);
+  assert.equal(got(r.short, 'living'), r.need.living - 5000);
+});
