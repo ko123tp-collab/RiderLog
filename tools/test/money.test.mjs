@@ -170,3 +170,22 @@ test('정산은 번 날 보스 목록대로 나눔: 보스만큼 벌면 생활�
   assert.equal(got(r.short, 'off'), 0);
   assert.equal(got(r.short, 'living'), r.need.living - 5000);
 });
+
+test('고정비 쿠션은 따로 묶어 둠: 고정비 계산에 안 쓰고, 정산이 비면(쉰 날) 쿠션이 메워 고정비 몫이 그대로 (12/8)', () => {
+  const now = seoul(2026, 12, 10, 15, 0);
+  const base = makePage({ now }).json('window._mm');
+  const at = fixed => {
+    const M = JSON.parse(JSON.stringify(base));
+    M.potLog.unshift({ id: 900, ts: now - 3600000, pot: 'fixed', amount: fixed - ((makePage({ now, mm: base }).json('moneyCtx().M.pots.fixed')) || 0), note: '시험', tx: null });
+    return makePage({ now, mm: M }).json('(() => { const P = moneyCtx().P; return { rate: P.rate.fixed, cush: P.cushion }; })()');
+  };
+  const z = at(0);
+  assert.ok(z.cush.target > 40000);
+  const half = Math.round(z.cush.need + z.cush.target / 2);
+  const a = at(half), b = at(half - 20000), full = at(Math.round(z.cush.need + z.cush.target));
+  assert.ok(Math.abs(a.cush.have - z.cush.target / 2) < 2);        // 일정에 필요한 돈을 넘는 만큼이 쿠션
+  assert.ok(Math.abs(b.cush.have - (a.cush.have - 20000)) < 2);   // 2만 원 빈 만큼 쿠션이 줄고
+  assert.ok(Math.abs(b.rate - a.rate) < 1);                       // 고정비 하루 몫은 그대로
+  assert.ok(Math.abs(full.rate - a.rate) < 1);                    // 쿠션이 차 있어도 고정비 몫을 깎는 데 안 씀
+  assert.ok(Math.abs(full.cush.short) < 2);
+});
