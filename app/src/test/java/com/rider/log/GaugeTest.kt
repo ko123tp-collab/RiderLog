@@ -25,6 +25,13 @@ class GaugeTest {
     }
 
     @Test
+    fun 오른쪽_아이콘은_빼고_잼() {
+        val r = IntArray(1000) { if (it < 200) dark else if (it in 840..980) 0xFF7A2E00.toInt() else light }
+        assertNull(Gauge.ratio(r))                       // 아이콘까지 훑으면 모양이 깨짐
+        assertEquals(0.20, Gauge.ratio(r, 830)!!, 0.01)  // 아이콘 앞까지만
+    }
+
+    @Test
     fun 대비가_없거나_모양이_다르면_못_잼() {
         assertNull(Gauge.ratio(IntArray(1000) { light }))
         assertNull(Gauge.ratio(IntArray(1000) { if (it < 300) light else dark })) // 왼쪽이 연하면 게이지가 아님

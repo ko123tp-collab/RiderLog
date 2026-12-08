@@ -34,8 +34,12 @@ class ScreenReaderService : AccessibilityService() {
 
     companion object {
         const val READ_GAP_MS = 200L
-        /** 배너가 미끄러져 들어오는 동안 찍지 않게 잠깐 기다림 */
-        const val SHOT_DELAY_MS = 400L
+        /** 배너가 미끄러져 들어오는 동안 찍지 않게 잠깐 기다림 (12/9 실기기: 0.5초 넘게 움직임) */
+        const val SHOT_DELAY_MS = 900L
+        /** 다 내려온 배너 카드 높이(약 147px)의 하한 — 이보다 낮으면 아직 움직이는 중 */
+        const val BANNER_MIN_H = 110
+        /** 첫 촬영 뒤 다시 찍는 최대 횟수 */
+        const val SHOT_TRIES = 3
         const val PREFS = "capture"
         const val BAEMIN = "com.woowahan.bros"
         const val COUPANG = "com.coupang.mobile.eats.courier"
@@ -154,7 +158,7 @@ class ScreenReaderService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         // 화면 촬영은 안드로이드 11(API 30)+. 그 아래는 onShot이 없어 인식기가 대체 규칙(처음 본 시각)을 씀
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) recognizer.onShot = { handler.postDelayed({ shoot(false) }, SHOT_DELAY_MS) }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) recognizer.onShot = { handler.postDelayed({ shoot(0) }, SHOT_DELAY_MS) }
         try { registerReceiver(screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF)) } catch (e: Exception) {}
     }
 
@@ -185,41 +189,55 @@ class ScreenReaderService : AccessibilityService() {
         handler.postDelayed(tickRun, 1000L)
     }
 
-    /** 배너 게이지 촬영 (API 30+). 간격 제한이면 1초 뒤 한 번만 다시, 그 밖의 실패(보안 창 등)는 대체 규칙 */
+    /**
+     * 배너 게이지 촬영 (API 30+). 2026-12-09 실기기: 배너는 위에서 미끄러져 내려오며 0.5초 넘게 움직임(처음엔 높이 0~55px, 다 뜨면 약 147px)
+     * → 다 내려온 뒤(높이 110px 이상, 찍기 전후 위치가 같을 때)만 잼. 아니면 다시(최대 3번 더), 간격 제한도 1초 뒤 다시. 그 밖의 실패는 대체 규칙
+     */
     @android.annotation.TargetApi(Build.VERSION_CODES.R)
-    private fun shoot(retry: Boolean) {
+    private fun shoot(tries: Int) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return gauge(null, System.currentTimeMillis(), "sdk")
+        fun again(why: String, wait: Long) {
+            if (tries < SHOT_TRIES) handler.postDelayed({ shoot(tries + 1) }, wait) else gauge(null, System.currentTimeMillis(), why)
+        }
+        val b0 = bannerBounds() ?: return again("nobanner", 400L)
+        if (b0.first.height() < BANNER_MIN_H) return again("short", 400L)
         val asked = System.currentTimeMillis()
         try {
             takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : AccessibilityService.TakeScreenshotCallback {
                 override fun onSuccess(res: AccessibilityService.ScreenshotResult) {
                     var sec: Double? = null
                     var info: JSONObject? = null
+                    var why = "measure"
                     val shotTs = wallOf(res.timestamp, asked)
+                    val hb = res.hardwareBuffer
                     try {
-                        val hb = res.hardwareBuffer
-                        try {
-                            val card = bannerBounds()
-                            if (card != null) {
-                                // 하드웨어 비트맵은 바로 못 읽어서 소프트웨어로 복사, 쓰고 즉시 버림 (저장·전송 안 함)
-                                val hw = Bitmap.wrapHardwareBuffer(hb, res.colorSpace)
-                                val bmp = hw?.copy(Bitmap.Config.ARGB_8888, false)
-                                hw?.recycle()
-                                if (bmp != null) {
-                                    try {
-                                        val m = Gauge.measure(bmp, card)
-                                        if (m != null) { sec = m.ratio * Recognizer.OFFER_WINDOW_MS / 1000.0; info = m.json(card).put("sec", sec) }
-                                    } finally { bmp.recycle() }
-                                }
-                            }
-                        } finally { hb.close() }
+                        val b1 = bannerBounds()
+                        val card = b0.first
+                        if (b1 == null || kotlin.math.abs(b1.first.top - card.top) > 8 || kotlin.math.abs(b1.first.height() - card.height()) > 8) {
+                            why = "moving"
+                        } else {
+                            // 하드웨어 비트맵은 바로 못 읽어서 소프트웨어로 복사, 쓰고 즉시 버림 (저장·전송 안 함)
+                            val hw = Bitmap.wrapHardwareBuffer(hb, res.colorSpace)
+                            val bmp = hw?.copy(Bitmap.Config.ARGB_8888, false)
+                            hw?.recycle()
+                            if (bmp == null) why = "bitmap"
+                            else try {
+                                val (m, dbg) = Gauge.measure(bmp, card, b0.second)
+                                info = dbg
+                                if (m != null) { sec = m.ratio * Recognizer.OFFER_WINDOW_MS / 1000.0; dbg.put("sec", sec) }
+                            } finally { bmp.recycle() }
+                        }
                     } catch (e: Exception) {
+                        why = "error:" + e.javaClass.simpleName
+                    } finally {
+                        try { hb.close() } catch (e: Exception) {}
                     }
-                    gauge(sec, shotTs, if (sec == null) "measure" else null, info)
+                    if (sec == null && why == "moving") return again("moving", 1000L)
+                    gauge(sec, shotTs, if (sec == null) why else null, info)
                 }
 
                 override fun onFailure(code: Int) {
-                    if (code == AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT && !retry) handler.postDelayed({ shoot(true) }, 1000L)
+                    if (code == AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT) again("code$code", 1000L)
                     else gauge(null, System.currentTimeMillis(), "code$code")
                 }
             })
@@ -244,16 +262,15 @@ class ScreenReaderService : AccessibilityService() {
         return now
     }
 
-    /** 지금 배민 화면의 배너 카드 좌표 (배너는 화면 위·중간 등 위치가 바뀌므로 매번 노드에서) */
-    private fun bannerBounds(): Rect? {
+    /** 지금 배민 화면의 배너 카드 좌표와 오른쪽 아이콘 좌표 (배너는 화면 위·중간 등 위치가 바뀌므로 매번 노드에서) */
+    private fun bannerBounds(): Pair<Rect, Rect?>? {
         val root = findRoot(BAEMIN) ?: return null
-        for (vid in listOf("ai-mode-notification-card-0", "ai-mode-notification-item-0", "신규배차_주황색_토스트바")) {
-            val n = try { root.findAccessibilityNodeInfosByViewId("$BAEMIN:id/$vid").firstOrNull() } catch (e: Exception) { null } ?: continue
-            val r = Rect()
-            n.getBoundsInScreen(r)
-            if (r.width() > 50 && r.height() > 10) return r
+        fun rectOf(vid: String): Rect? {
+            val n = try { root.findAccessibilityNodeInfosByViewId("$BAEMIN:id/$vid").firstOrNull() } catch (e: Exception) { null } ?: return null
+            return Rect().also { n.getBoundsInScreen(it) }
         }
-        return null
+        val card = listOf("ai-mode-notification-card-0", "ai-mode-notification-item-0").firstNotNullOfOrNull { v -> rectOf(v)?.takeIf { it.width() > 50 } } ?: return null
+        return card to rectOf("신규배차_주황색_토스트바_아이콘")?.takeIf { it.width() > 0 }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -443,23 +460,25 @@ class ScreenReaderService : AccessibilityService() {
  * 배민은 다크 모드가 없지만 고정 색값 대신 '밝기가 확 바뀌는 지점'을 찾는다.
  */
 object Gauge {
-    class M(val x: Int, val width: Int, val ratio: Double) {
-        fun json(card: Rect): JSONObject = JSONObject().put("x", x).put("w", width).put("ratio", Math.round(ratio * 1000) / 1000.0)
-            .put("b", "${card.left},${card.top},${card.right},${card.bottom}")
+    class M(val x: Int, val width: Int, val ratio: Double)
+
+    /** 한 줄 훑은 결과: 밝기 최저·최고, 모양 맞음 비율(fit), 자르는 점(k, 줄 안 위치) */
+    class Scan(val lo: Double, val hi: Double, val fit: Double, val k: Int) {
+        fun json(): JSONObject = JSONObject().put("lo", Math.round(lo)).put("hi", Math.round(hi)).put("fit", Math.round(fit * 100) / 100.0).put("k", k)
     }
 
-    /** 한 줄 픽셀(ARGB, 카드 왼쪽 끝~오른쪽 끝)에서 전환 비율. 대비가 약하거나 '왼쪽 진함·오른쪽 연함' 모양이 아니면 null */
-    fun ratio(row: IntArray): Double? {
+    /** 한 줄 픽셀(ARGB, 카드 왼쪽 끝~오른쪽 끝)을 end(아이콘 앞)까지 훑음 */
+    fun scan(row: IntArray, end: Int = row.size): Scan? {
         val w = row.size
         if (w < 40) return null
         val lum = DoubleArray(w) { val p = row[it]; 0.299 * ((p shr 16) and 255) + 0.587 * ((p shr 8) and 255) + 0.114 * (p and 255) }
         val m = maxOf(3, w / 25) // 둥근 모서리
-        val a = m; val b = w - m
+        val a = m; val b = minOf(w - m, end)
+        if (b - a < 20) return null
         val sm = DoubleArray(w)
         for (i in a until b) { var s = 0.0; var c = 0; for (k in maxOf(a, i - 2)..minOf(b - 1, i + 2)) { s += lum[k]; c++ }; sm[i] = s / c }
         var lo = Double.MAX_VALUE; var hi = -1.0
         for (i in a until b) { lo = minOf(lo, sm[i]); hi = maxOf(hi, sm[i]) }
-        if (hi - lo < 25) return null
         val thr = (lo + hi) / 2
         // 왼쪽은 진함(밝기 < thr), 오른쪽은 연함이 가장 잘 맞는 자르는 점
         val n = b - a
@@ -472,20 +491,38 @@ object Gauge {
             if (score > best) { best = score; bestK = k }
             if (k < b) { if (sm[k] < thr) darkRight-- else lightLeft++ }
         }
-        if (best < n * 0.9) return null
-        return bestK.toDouble() / w
+        return Scan(lo, hi, best.toDouble() / n, bestK)
     }
 
-    fun measure(bmp: Bitmap, card: Rect): M? {
+    /** 전환 비율. 대비가 약하거나 '왼쪽 진함·오른쪽 연함' 모양이 아니면 null */
+    fun ratio(row: IntArray, end: Int = row.size): Double? {
+        val s = scan(row, end) ?: return null
+        if (s.hi - s.lo < 25 || s.fit < 0.9) return null
+        return s.k.toDouble() / row.size
+    }
+
+    /** 카드 위·아래 가장자리 안쪽 두 줄, 아이콘 앞까지. 측정값(M)과 화면 기록용 숫자(픽셀 없음) */
+    fun measure(bmp: Bitmap, card: Rect, icon: Rect?): Pair<M?, JSONObject> {
+        val dbg = JSONObject().put("b", "${card.left},${card.top},${card.right},${card.bottom}")
         val l = maxOf(0, card.left); val r = minOf(bmp.width, card.right)
         val w = r - l
-        if (w < 40) return null
+        if (w < 40) return null to dbg.put("why", "width")
+        val end = if (icon != null && icon.left in (l + 1) until r) icon.left - l - 8 else w
+        dbg.put("end", end)
         val inset = maxOf(3, card.height() / 8)
         val ys = listOf(card.top + inset, card.bottom - 1 - inset).filter { it in 0 until bmp.height }
-        val got = ys.mapNotNull { y -> val row = IntArray(w); bmp.getPixels(row, 0, w, l, y, w, 1); ratio(row) }
-        if (got.isEmpty()) return null
-        if (got.size == 2 && kotlin.math.abs(got[0] - got[1]) > 0.05) return null
+        val rows = JSONArray()
+        val got = ArrayList<Double>()
+        for (y in ys) {
+            val row = IntArray(w); bmp.getPixels(row, 0, w, l, y, w, 1)
+            scan(row, end)?.let { rows.put(it.json().put("y", y)) }
+            ratio(row, end)?.let { got.add(it) }
+        }
+        dbg.put("rows", rows)
+        if (got.isEmpty()) return null to dbg.put("why", "shape")
+        if (got.size == 2 && kotlin.math.abs(got[0] - got[1]) > 0.05) return null to dbg.put("why", "rows")
         val ratio = got.average()
-        return M(l + (ratio * w).toInt(), w, ratio)
+        dbg.put("x", l + (ratio * w).toInt()).put("w", w).put("ratio", Math.round(ratio * 1000) / 1000.0)
+        return M(l + (ratio * w).toInt(), w, ratio) to dbg
     }
 }

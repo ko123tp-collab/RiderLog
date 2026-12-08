@@ -272,8 +272,9 @@ class Recognizer {
             val btn = textAfterId(nodes, "신규배차_수락버튼") ?: textAfterId(nodes, "신규배차_모두수락버튼") ?: ""
             looksAddr(after(nodes, "전달지"))?.let { offerAddr = it }
             val key = (store ?: "?") + "|" + (amount ?: 0)
-            // 수락 직후 화면은 금액 자리에 다른 글자가 나와서, 가게가 같으면 같은 콜로 봄
-            val same = offerKey != null && offerKey?.substringBefore("|") == store
+            // 수락 직후 화면은 금액 자리에 다른 글자가 나와서, 가게가 같으면 같은 콜로 봄.
+            // 묶음 콜은 '모두 수락'을 누르면 카드가 접히며 첫 카드만 남아 마지막 픽업지가 바뀜 → 같은 묶음의 가게면 같은 콜 (2026-12-09 실기기)
+            val same = offerKey != null && (offerKey?.substringBefore("|") == store || offerExtra.any { it.first == store })
             if (!same && store != null) {
                 finishOffer(texts, now, sink)
                 offerKey = key
@@ -550,7 +551,7 @@ class Recognizer {
         /** 배너가 이만큼 안 보이다 다시 보이면 다시 잰다 (짧은 깜빡임은 무시) */
         const val GONE_MS = 3_000L
         /** 첫 촬영 결과를 이만큼 기다려도 안 오면 메모 없이 NOTIFY */
-        const val SHOT_WAIT_MS = 4_000L
+        const val SHOT_WAIT_MS = 6_000L
         private val BADGES = setOf("조리완료", "깨지기 쉬움", "B마트", "배민배달")
         private val STOPS = setOf("배민배달", "총 합계", "거절", "모두 거절", "픽업지", "전달지", "배달료")
     }
