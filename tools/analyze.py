@@ -1501,7 +1501,7 @@ def zone_counts(offers, zone, platform):
         if o['decision'] is None:
             c['no_decision'] += 1; continue
         # 00:00~05:59:59(KST) 콜은 수락률에 안 들어감 (배민·쿠팡, 2026-12-09 마스터)
-        if kst(o['ts']).hour < 6:
+        if o.get('ts') is not None and kst(o['ts']).hour < 6:
             c['night_free'] += 1; continue
         k = 'exempt' if (platform == 'baemin' and o['exempt']) else zone_class(o['pick'], o['drop'], zone)
         c[k + {'ACCEPT': '_accept', 'REJECT': '_reject', 'CANCEL': '_cancel'}[o['decision']]] += 1
