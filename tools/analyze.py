@@ -1622,6 +1622,9 @@ def offer_tags(e):
     return r
 
 
+DONE_JUST_S = 5   # 2026-12-09: 2분 → 5초
+
+
 def state_at(evs, trips, ts):
     """콜이 온 순간 상태: 빈손 / 완료 직후 / 픽업 직후 / 가게 가는 중 / 가게에서 대기 / 전달 가는 중"""
     carrying = sum(1 for t in trips if (t.accept or t.arrive or t.pickup) is not None
@@ -1635,7 +1638,9 @@ def state_at(evs, trips, ts):
             last = x
     ago = (ts - last['ts']) / 1000 if last else None
     if carrying == 0:
-        st = '완료 직후' if last and last['type'] == 'DELIVER' and ago <= 120 else '빈손'
+        # 완료 직후 = 완료를 누른 뒤 5초 안 (2026-12-09 마스터: 완료를 누르면 그 상태를 기준으로 콜이 들어옴,
+        # 거의 동시에 들어온 콜은 완료 전·후 어느 쪽 배정인지 가릴 수 없는 구간). 그 뒤는 빈손
+        st = '완료 직후' if last and last['type'] == 'DELIVER' and ago <= DONE_JUST_S else '빈손'
     elif last and last['type'] == 'PICKUP' and ago <= 90:
         st = '픽업 직후'
     elif last and last['type'] in ('ARRIVE', 'READY'):
@@ -1906,7 +1911,7 @@ def dispatch_report(src, d, data, atlas, now, zone, values, hint, days=LEG_HIST_
            'hist': hs,
            'rows': [{k: r[k] for k in ('time', 'store', 'fare', 'state', 'carrying', 'state_open', 'arrive_s', 'open', 'wait_s', 'ready', 'surge',
                                        'bundle_n', 'sec', 'zone', 'drop', 'drop_value', 'decision', 'min_to_mission')} for r in today],
-           'note': '배차 연구: 콜이 온 순간 상태(빈손·완료 직후·픽업 직후·가게 가는 중·가게에서 대기·전달 가는 중)와 여는 방식(바로 뜸 / 배너 보고 30초 안·이상 확인), '
+           'note': '배차 연구: 콜이 온 순간 상태(빈손·완료 직후(완료 뒤 5초 안, 거의 동시라 완료 전·후 배정을 못 가림)·픽업 직후·가게 가는 중·가게에서 대기·전달 가는 중)와 여는 방식(바로 뜸 / 배너 보고 30초 안·이상 확인), '
                    '콜 표시(조리완료=음식이 이미 다 돼 떠돌던 콜일 가능성, 할증, 묶음)·권 내외·도착 동네 실질 시급(drop_value, 표본 5건 이상)·결정. '
                    'hist = 오늘 포함 최근 ' + str(days + 1) + '일. 표시(#)는 앱 1.0.111부터라 그 전 날은 여는 방식·묶음·할증이 비어 있음. '
                    '12/7 근무일까지는 배민 묶음 콜이 인식 안 돼 그 전 콜 수·수락이 적게 잡힘. 흘림(LAPSE)은 수락률에 안 들어감. '
@@ -2078,7 +2083,7 @@ def main():
     day, data = analyze_day(src, d, atlas, now, hint)
     base = baseline(src, d, atlas, now, hint)
     bsum, same_b = base.pop('_bsum'), base.pop('_same')
-    out = {'version': 9, 'who': who, 'generated': datetime.now(KST).isoformat(timespec='seconds'),
+    out = {'version': 10, 'who': who, 'generated': datetime.now(KST).isoformat(timespec='seconds'),
            **day, 'baseline': base}
     if data is not None and day['summary']['deliver']:
         tb = budget(data, build_trips(data), day['summary'], now)

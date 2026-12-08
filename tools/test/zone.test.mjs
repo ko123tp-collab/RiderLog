@@ -101,7 +101,7 @@ t0 = int(A.datetime(2026, 12, 9, 20, 0, tzinfo=A.KST).timestamp() * 1000)
 E = lambda dt, ty, note=None, amount=None, store=None: {'id': dt, 'ts': t0 + dt, 'type': ty, 'note': note, 'amount': amount, 'store': store}
 evs = [E(0, 'ACCEPT', None, 4000, 1), E(120000, 'PICKUP', None, None, 1),
        E(300000, 'NOTIFY', '+2초', 1), E(310000, 'DELIVER', None, 4000, 1),
-       E(320000, 'OFFER', '가짜국수 · 배민1건 #대기20초 #18초', 5000, 2),      # 콜은 298초에 뜸(전달 중), 연 건 완료 뒤
+       E(313000, 'OFFER', '가짜국수 · 배민1건 #대기13초 #18초', 5000, 2),      # 콜은 291초에 뜸(전달 중), 연 건 완료 3초 뒤
        E(900000, 'NOTIFY', '+5초', 2), E(930000, 'LAPSE', None, 2)]           # 흘린 콜은 895초에 뜸
 data = {'events': evs, 'store_map': {1: {'id': 1, 'name': '가짜치킨'}}, 'shifts': [{'start': t0, 'end': t0 + 3600000}], 'points': [], 'missions': [], 'km': {}}
 atlas = A.Atlas(${JSON.stringify(path.join(ROOT, 'app/src/main/assets/atlas/atlas.json'))})
@@ -109,14 +109,16 @@ rows = A.dispatch_rows(data, atlas, None, {}, [])
 lr, cr = A.lapse_rows(data, atlas, rows, True)
 sm = A.lapse_summary(lr, cr)
 print(json.dumps({'r': [(r['state'], r['carrying'], r['state_open'], r['arrive_s']) for r in rows],
-  'l': [(r['arrive_time'], r['n']) for r in lr], 'orders': sm['all']['lapse_orders']}, ensure_ascii=False))
+  'l': [(r['arrive_time'], r['n']) for r in lr], 'orders': sm['all']['lapse_orders'],
+  's': [A.state_at(evs, A.build_trips(data), t0 + 310000 + d)[0] for d in (5000, 6000)]}, ensure_ascii=False))
 `;
 
 test('상태는 콜이 온 순간 기준·흘림 배너 건수 합', () => {
   const r = spawnSync('python3', ['-I', '-B', '-c', ARRIVAL], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
   const j = JSON.parse(r.stdout);
-  assert.deepEqual(j.r, [['전달 가는 중', 1, '완료 직후', 22]]); // 카드 남은 18초 → 22초 전에 뜬 콜
+  assert.deepEqual(j.r, [['전달 가는 중', 1, '완료 직후', 22]]); // 카드 남은 18초 → 22초 전에 뜬 콜, 연 건 완료 3초 뒤(5초 안 = 완료 직후)
   assert.deepEqual(j.l, [['20:14:55', 2]]);                        // NOTIFY 900초 − 5초
   assert.equal(j.orders, 2);
+  assert.deepEqual(j.s, ['완료 직후', '빈손']);                     // 완료 뒤 5초 안 / 6초
 });
