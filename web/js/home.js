@@ -40,6 +40,23 @@ function rpgStageText() {
   return sm ? sm.label + ' ' + sm.biome : (raw ? '이어 하기' : '시작하기');
 }
 
+/* 이번 주 권 내 수락률 (2026-12-09): 건수 프로모션 조건(배민 80%)이라 운행 화면에 늘 보이게. 계산은 앱(AcceptRate.kt) */
+function accLine() {
+  let j; try { j = JSON.parse(A.acceptLive ? A.acceptLive() : '{}'); } catch (e) { return ''; }
+  if (!j || !('zone' in j)) return '';
+  const small = t => '<div class="muted" style="font-size:12px;margin-top:8px">' + t + '</div>';
+  if (!j.zone) return '<div class="muted" style="font-size:12px;margin-top:8px" onclick="setTab(\'settings\')">설정 → 내 권역을 고르면 이번 주 권 내 수락률이 여기 보여요 ›</div>';
+  if (j.rate == null) return small('이번 주 권 내 수락률 · 아직 권 내 콜 결정이 없어요 (' + esc(j.zone) + ')');
+  const t = j.target / 100, n = j.inAccept + j.inReject + j.inCancel, bad = j.rate < j.target;
+  const need = bad ? Math.ceil((t * n - j.inAccept) / (1 - t) - 1e-9) : 0;
+  const msg = bad ? '목표까지 권 내 콜 ' + need + '번 연속 수락 필요' : '앞으로 권 내 콜 ' + j.spare + '번 더 거절해도 ' + j.target + '% 유지';
+  return '<div style="margin-top:12px;padding:10px 12px;border-radius:12px;background:var(--card2)">' +
+    '<div class="row between"><b>이번 주 권 내 수락률</b><b style="font-size:22px;color:var(' + (bad ? '--bad' : '--ok') + ')">' + j.rate + '%</b></div>' +
+    '<div style="font-size:13px;margin-top:4px">' + msg + '</div>' +
+    '<div class="muted" style="font-size:11px;margin-top:4px">목표 ' + j.target + '% · 수락 ' + j.inAccept + ' · 거절 ' + j.inReject + (j.inCancel ? ' · 취소 의심 ' + j.inCancel : '') +
+    ' · 수요일 06시부터 · 권 밖·마트' + (j.nightFree != null && /배민/.test(j.zone) ? '·새벽 0~6시' : '') + ' 콜 제외' + (j.unknown ? ' · 판정 못 한 콜 ' + j.unknown : '') + (j.waiting ? ' · 결정 대기 ' + j.waiting : '') + '</div></div>';
+}
+
 /* ================= 화면: 홈 ================= */
 function renderHome() {
   const running = A.isRunning();
@@ -71,7 +88,8 @@ function renderHome() {
   h += '<div class="grid" style="margin-top:12px">' + stat('오늘 완료', s.c.DELIVER + '건') +
     (dispMode() === 'gross' ? stat('앱 금액', won(s.income), netNow != null ? '실수령 ' + num(Math.round(netNow)) : '')
       : stat('실수령', won(netNow != null ? Math.round(netNow) : s.income) + info, netNow != null ? '배민 앱 ' + num(s.income) : '')) + stat('근무', hmShort(s.work)) + '</div>' + promoLine +
-    '<div class="muted" style="margin-top:8px;font-size:12px" onclick="st.recView=\'day\';st.day=workDate(Date.now());setTab(\'rec\')">시간당 ' + one(s.perHour) + '건 · 수락률 ' + pct(s.acceptRate) + ' · 주행 ' + kmf(s.km) + ' · 자세히 ›</div></div>';
+    accLine() +
+    '<div class="muted" style="margin-top:8px;font-size:12px" onclick="st.recView=\'day\';st.day=workDate(Date.now());setTab(\'rec\')">시간당 ' + one(s.perHour) + '건 · 주행 ' + kmf(s.km) + ' · 자세히 ›</div></div>';
   h += moneyHomeCard();
   h += gameCard();
   h += setupHint();

@@ -501,6 +501,19 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun getHome(): String = Adventure.homeJson(this@MainActivity).toString()
 
+        /** 이번 주 권 내 수락률·오늘 시간당 완료 (2026-12-09) */
+        @JavascriptInterface
+        fun acceptLive(): String = try { AcceptRate.live(this@MainActivity).toString() } catch (e: Exception) { "{}" }
+
+        @JavascriptInterface
+        fun zones(): String = org.json.JSONArray(AcceptRate.ZONES.map { it.name }).toString()
+
+        @JavascriptInterface
+        fun getZone(): String = AcceptRate.zone(this@MainActivity)?.name ?: ""
+
+        @JavascriptInterface
+        fun setZone(name: String) = AcceptRate.setZone(this@MainActivity, name)
+
         @JavascriptInterface
         fun setHome(lat: String, lng: String) {
             val a = lat.toDoubleOrNull() ?: return; val b = lng.toDoubleOrNull() ?: return
