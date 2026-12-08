@@ -209,6 +209,25 @@ def build_data(a, day):
             'offerWord': PLATFORM.get(plat, PLATFORM['baemin'])[1]}
 
 
+def lapse_tbl(lp, e):
+    """흘림 행 (2026-12-09 v113, 배민·새 앱 기록 날만): 상황별 흘림 수, 흘린 뒤 다음 콜까지·단가 vs 같은 상황에서 확인한 뒤"""
+    if not lp or not lp.get('by_state'):
+        return ''
+
+    def sec(v):
+        return '–' if v is None else (f'{v}초' if v < 60 else f'{v // 60}분 {v % 60}초')
+
+    def won(v):
+        return '–' if v is None else f'{v:,}원'
+    a = lp.get('all') or {}
+    est = f' (그중 {a["lapse_est"]}번은 시간 막대를 못 읽어 추정)' if a.get('lapse_est') else ''
+    rows = ''.join(f"<tr><td>{e(r['k'])}</td><td>{e(r['lapse'])}</td><td>{sec(r['after_lapse_next_s_med'])}</td><td>{won(r['after_lapse_next_fare_avg'])}</td>"
+                   f"<td>{sec(r['after_confirm_next_s_med'])}</td><td>{won(r['after_confirm_next_fare_avg'])}</td></tr>" for r in lp['by_state'])
+    return (f'<p class="lead">흘린 콜은 {e(a.get("lapse"))}번이에요{est}. 흘린 뒤 다음 콜이 오기까지와 그다음 콜 단가를, 같은 상황에서 콜을 확인한 뒤와 나란히 놓았어요.</p>'
+            '<table><thead><tr><th>그때 상태</th><th>흘림</th><th>흘린 뒤 다음 콜까지</th><th>그 콜 단가</th><th>확인한 뒤 다음 콜까지</th><th>그 콜 단가</th></tr></thead>'
+            f'<tbody>{rows}</tbody></table>')
+
+
 def render(a, day, text):
     D = build_data(a, day)
     s = a.get('summary') or {}
@@ -324,6 +343,7 @@ def render(a, day, text):
   <p class="lead">{D["offerWord"]}이 왔을 때 마스터가 어떤 상태였는지로 나눠 봤어요. 조리완료는 음식이 이미 다 돼 있던 콜(떠돌던 콜일 가능성), 권 밖은 수락률에 안 들어가는 콜이에요.
   알림 배너 {e(bn.get("notify"))}번 중 흘린 것 {e(bn.get("lapse"))}번, 열어 본 것 {e(bn.get("opened"))}번이에요.</p>
   <table><thead><tr><th>그때 상태</th><th>콜</th><th>수락</th><th>권 밖</th><th>조리완료</th><th>묶음</th></tr></thead><tbody>{rows}</tbody></table>
+  {lapse_tbl(dsp.get("lapse"), e)}
   {ul(t.get("items"))}''')
 
     for x in text.get('extra') or []:

@@ -11,8 +11,10 @@ package com.rider.log
  *  - 묶음 콜('2건 모두 수락'): 픽업지마다 콜·수락·거절을 따로 남김
  *    2026-12-08: 묶음 콜 카드는 #신규묶음배차_카드 + #신규배차_모두수락버튼 (11/28부터 이 카드를 못 읽고 있었음).
  *    수락하면 확인 문구 없이 카드만 사라짐 → 보류 후 새 주문번호로 수락 확정
- *  - 2026-12-08 배차 연구용: 콜 알림 배너('신규배달 N건을 수락해주세요') 뜸 NOTIFY / 안 열고 사라짐 LAPSE(흘림, 메모=떠 있던 초),
- *    배차 켜기·끄기 DISPATCH_ON/OFF, 콜 메모 끝에 표시(#바로·#대기N초, #조리완료, #할증:기상, #묶음N, #N초).
+ *  - 2026-12-08 배차 연구용: 콜 알림 배너('신규배달 N건을 수락해주세요') 뜸 NOTIFY / 배차 켜기·끄기 DISPATCH_ON/OFF,
+ *    콜 메모 끝에 표시(#바로·#대기N초, #조리완료, #할증:기상, #묶음N, #N초).
+ *  - 2026-12-09 v113 흘림 판정: 콜 하나 = 40초(배너·카드 한 시계). 배너 게이지(화면 촬영)·카드 남은 초로 콜 시작 시각을 구해
+ *    같은 콜/새 콜을 가르고, 끝날 때까지 카드가 안 열린 콜만 LAPSE(메모 없음). NOTIFY 메모 '+N초' = 처음 볼 때 이미 지난 초(없으면 추정)
  *    묶음 콜은 카드마다 자기 전달지를 붙임
  *  - 미션: '진행 배달미션' 카드 / 마이페이지 배달미션 목록 → Sink.mission (건수·금액 단계, 시간대, 배민 진행 숫자)
  *  - 도착: #ai-mode-delivery-status-cta-button 글자가 '가게 도착' → '픽업 완료'로 바뀜
@@ -43,11 +45,27 @@ class Recognizer {
     // 배차 연구 (2026-12-08)
     private val bannerRe = Regex("신규배달\\s*(\\d+)\\s*건을\\s*수락해주세요")
     private val bundleNRe = Regex("(\\d+)\\s*건\\s*모두\\s*수락")
-    private var bannerStart = 0L
-    private var bannerN = 0
+    /**
+     * 콜 하나 (2026-12-09 v113): 배너와 콜 카드는 한 시계 — 시작 + OFFER_WINDOW_MS 에 끝난다.
+     * seen = 배너를 처음 본 시각, start = 콜이 실제로 뜬 시각(게이지·카드 남은 초로 맞춤),
+     * est = 시작 시각을 못 재고 처음 본 시각으로 둔 콜(대체 규칙), closed = 카드를 열었다 닫음(결정함)
+     */
+    private class Call(var start: Long, val seen: Long, val n: Int, var est: Boolean) {
+        var opened = false
+        var closed = false
+        var notified = false
+        val end get() = start + OFFER_WINDOW_MS
+    }
+    private var call: Call? = null
+    private var bannerVisible = false
     private var bannerGone = 0L
-    private var bannerOpened = false
-    private var openWaitMs = -1L
+    private var away = false
+    private var shotCall: Call? = null
+    private var shotFirst = false
+    private var shotAt = 0L
+
+    /** 화면 한 장 찍기 요청 (서비스가 넣음, 안드로이드 11 미만·시험에서는 null → 대체 규칙). 결과는 onGauge로 */
+    var onShot: (() -> Unit)? = null
     private var dispatchOn: Boolean? = null
     private var offerRejected = false
     private var lastMissionSig = ""
@@ -266,8 +284,8 @@ class Recognizer {
                 val bundleN = texts.firstNotNullOfOrNull { bundleNRe.find(it)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { n -> n > 0 } }
                 val bundle = bundleN != null || texts.any { it.contains("모두 수락") }
                 val cards = cardParts(nodes)
-                val head = if (openWaitMs >= 0) "#대기${openWaitMs / 1000}초" else "#바로"
-                openWaitMs = -1L
+                val wait = openCall(sec, now, sink)
+                val head = if (wait >= 0) "#대기${wait / 1000}초" else "#바로"
                 fun tags(c: CardPart?) = listOfNotNull(
                     head,
                     if (c?.ready == true) "#조리완료" else null,
@@ -283,7 +301,6 @@ class Recognizer {
                 offerExtra = extraCards.map { Triple(it.store!!, it.fare, it.addr) }
                 for (c in extraCards) sink.autoEvent("OFFER", now, c.store, c.fare, "배민묶음, 전달지, ${c.addr ?: "?"} ${tags(c)}", c.addr)
             }
-            openWaitMs = -1L // 같은 콜 화면이 다시 잡힌 경우: 대기 시간은 처음 연 콜에만
             if (sec != null) offerLastSec = sec
             if (!offerAccepted && texts.any { it == "거절됨" }) offerRejected = true
             if (!offerAccepted && (btn.contains("수락됨") || texts.any { it.contains("배달리스트에 추가되었습니다") })) {
@@ -376,32 +393,130 @@ class Recognizer {
         }
     }
 
-    /** 콜 알림 배너: 뜨면 NOTIFY, 카드가 열리면 그때까지 걸린 시간을 콜 메모(#대기N초)로, 안 열고 3초 넘게 사라지면 LAPSE(흘림) */
+    /**
+     * 콜 알림 배너 (2026-12-09 v113 콜 단위 추적).
+     *  - 처음 본 배너 = 새 콜: 화면 한 장으로 게이지를 재서 시작 시각을 맞춘 뒤 NOTIFY(메모 '+N초' = 처음 볼 때 이미 지난 초, 못 재면 메모 없음 = 추정)
+     *  - 다른 앱·화면 꺼짐에서 돌아왔거나 3초 넘게 안 보이다 다시 보이면 한 장 더 찍어 같은 콜인지 판정(시작 시각 ±6초)
+     *  - 흘림(LAPSE)은 화면이 아니라 시계로: 콜 끝 + 2초가 지나도록 카드가 안 열렸으면 끝 시각으로 확정 (tick)
+     */
     private fun trackBanner(n: Int?, card: Boolean, now: Long, sink: Sink) {
-        if (n != null) {
-            if (bannerStart == 0L) { bannerStart = now; bannerN = n; bannerOpened = false; sink.autoEvent("NOTIFY", now, null, n, null, null) }
-            else bannerN = maxOf(bannerN, n)
-            bannerGone = 0L
-        }
-        if (bannerStart == 0L) return
-        if (card) {
-            if (!bannerOpened) { bannerOpened = true; openWaitMs = now - bannerStart }
-            if (n == null) endBanner()
+        tick(now, sink)
+        if (n == null) {
+            if (bannerVisible) { bannerVisible = false; bannerGone = now }
             return
         }
-        if (n == null) {
-            if (bannerGone == 0L) bannerGone = now
-            else if (now - bannerGone >= 3_000L) {
-                if (!bannerOpened) sink.autoEvent("LAPSE", bannerGone, null, bannerN, "${(bannerGone - bannerStart) / 1000}초", null)
-                endBanner()
-            }
-        }
+        val c = call
+        // 결정한(열고 닫은) 콜 뒤에 보이는 배너는 깜빡임 시간과 상관없이 다시 잰다
+        val back = away || (!bannerVisible && (c?.closed == true || (bannerGone > 0 && now - bannerGone >= GONE_MS)))
+        bannerVisible = true
+        away = false
+        if (c == null) { newCall(now, n, sink); return }
+        if (!back) return
+        val shot = onShot
+        if (shot != null) { shotCall = c; shotFirst = false; shotAt = now; shot() } else returnFallback(c, now, n, sink)
     }
 
-    private fun endBanner() { bannerStart = 0L; bannerN = 0; bannerGone = 0L; bannerOpened = false }
+    private fun newCall(now: Long, n: Int, sink: Sink) {
+        val c = Call(now, now, n, true)
+        call = c
+        val shot = onShot
+        if (shot != null) { shotCall = c; shotFirst = true; shotAt = now; shot() } else notifyCall(c, null, sink)
+    }
+
+    private fun notifyCall(c: Call, memo: String?, sink: Sink) {
+        if (c.notified) return
+        c.notified = true
+        sink.autoEvent("NOTIFY", c.seen, null, c.n, memo, null)
+    }
+
+    private fun lapse(c: Call, ts: Long, sink: Sink) {
+        notifyCall(c, null, sink)
+        sink.autoEvent("LAPSE", ts, null, c.n, null, null)
+    }
+
+    /** 다시 본 배너를 못 쟀을 때: 끝난 콜은 tick이 이미 정리. 열고 닫은(결정한) 콜의 배너는 다시 안 뜨므로 새 콜, 아니면 같은 콜 */
+    private fun returnFallback(c: Call, now: Long, n: Int, sink: Sink) {
+        if (c.opened && c.closed) newCall(now, n, sink)
+    }
+
+    /** 카드 남은 초·게이지로 구한 시작 시각이 추적 중인 콜과 같은 콜인가. 추정 콜은 시작이 처음 본 시각보다 앞일 수 있음 */
+    private fun sameCall(c: Call, start: Long): Boolean =
+        if (c.est) start <= c.start + SAME_MS else kotlin.math.abs(start - c.start) <= SAME_MS
+
+    /**
+     * 촬영 결과 (서비스가 부름): elapsedSec = 게이지로 잰 지난 초(못 재면 null), shotTs = 실제로 찍힌 시각.
+     */
+    fun onGauge(elapsedSec: Double?, shotTs: Long, sink: Sink) {
+        val c = shotCall ?: return
+        shotCall = null
+        if (c !== call) return // 그사이 카드가 열려 다른 콜로 바뀜
+        if (shotFirst) {
+            if (elapsedSec != null && !c.opened) {
+                c.start = shotTs - (elapsedSec * 1000).toLong()
+                c.est = false
+                notifyCall(c, "+${maxOf(0L, (c.seen - c.start + 500) / 1000)}초", sink)
+            } else notifyCall(c, null, sink)
+            return
+        }
+        if (elapsedSec == null) { returnFallback(c, shotAt, c.n, sink); return }
+        val s2 = shotTs - (elapsedSec * 1000).toLong()
+        if (!(c.opened && c.closed) && sameCall(c, s2)) {
+            if (c.est && !c.opened) { c.start = s2; c.est = false }
+            return
+        }
+        // 다른 콜: 앞 콜은 (안 열었으면) 흘림, 지금 배너는 새 콜
+        if (!c.opened) lapse(c, minOf(c.end, maxOf(s2, c.seen)), sink)
+        val nc = Call(s2, shotAt, c.n, false)
+        call = nc
+        notifyCall(nc, "+${maxOf(0L, (shotAt - s2 + 500) / 1000)}초", sink)
+    }
+
+    /** 새 콜 카드가 열렸을 때: 추적 중인 콜이면 '확인'(배너 본 뒤 걸린 ms 반환), 아니면 앞 콜은 흘림·이 카드는 새 콜(-1 = #바로) */
+    private fun openCall(sec: Int?, now: Long, sink: Sink): Long {
+        tick(now, sink)
+        val c = call
+        if (sec == null) {
+            if (c == null) return -1L
+            notifyCall(c, null, sink)
+            c.opened = true; c.closed = false
+            return now - c.seen
+        }
+        val cs = now - (OFFER_WINDOW_MS - sec * 1000L)
+        if (c != null && sameCall(c, cs)) {
+            notifyCall(c, null, sink)
+            c.start = cs; c.est = false; c.opened = true; c.closed = false
+            if (shotCall === c) shotCall = null
+            return now - c.seen
+        }
+        if (c != null && !c.opened) lapse(c, minOf(c.end, maxOf(cs, c.seen)), sink)
+        call = Call(cs, now, 0, false).also { it.opened = true; it.notified = true }
+        shotCall = null
+        return -1L
+    }
+
+    /** 1초마다(추적 중일 때만) + 화면 이벤트 때 따라잡기: 끝난 콜 정리, 안 열었으면 흘림. 끝난 콜이 있었으면 true */
+    fun tick(now: Long, sink: Sink): Boolean {
+        val c = call ?: return false
+        if (!c.notified && shotCall === c && now - c.seen > SHOT_WAIT_MS) { shotCall = null; notifyCall(c, null, sink) }
+        if (now <= c.end + LAPSE_GRACE_MS) return false
+        if (!c.opened) lapse(c, c.end, sink)
+        call = null
+        if (shotCall === c) shotCall = null
+        return true
+    }
+
+    /** 추적 중인 콜이 있음 (서비스가 1초 tick을 돌릴지) */
+    fun tracking(): Boolean = call != null
+
+    /** 배민 화면을 떠남(다른 앱·화면 꺼짐): 돌아와 배너가 보이면 같은 콜인지 다시 잰다 */
+    fun onAway() {
+        away = true
+        if (bannerVisible) { bannerVisible = false; bannerGone = 0L }
+    }
 
     private fun finishOffer(texts: List<String>, now: Long, sink: Sink) {
         if (offerKey == null) return
+        call?.closed = true
         val store = offerKey?.substringBefore("|")
         val all = listOfNotNull(store?.takeIf { it != "?" }) + offerExtra.map { it.first }
         if (!offerAccepted) {
@@ -426,6 +541,16 @@ class Recognizer {
 
     companion object {
         const val PENDING_MS = 60 * 60_000L
+        /** 콜 하나의 유효 시간 — 배너·카드 공통 (화면 기록 실측 11/28~12/9: 배너 본 뒤 지난 초 + 카드 남은 초 중앙값 39.5초, 253건). 30초로 바꾸지 않음 */
+        const val OFFER_WINDOW_MS = 40_000L
+        /** 콜 끝 뒤 이만큼 더 기다렸다 흘림 확정 */
+        const val LAPSE_GRACE_MS = 2_000L
+        /** 같은 콜 판정 허용치 (게이지 ±3초 + 카드 초 반올림 여유) */
+        const val SAME_MS = 6_000L
+        /** 배너가 이만큼 안 보이다 다시 보이면 다시 잰다 (짧은 깜빡임은 무시) */
+        const val GONE_MS = 3_000L
+        /** 첫 촬영 결과를 이만큼 기다려도 안 오면 메모 없이 NOTIFY */
+        const val SHOT_WAIT_MS = 4_000L
         private val BADGES = setOf("조리완료", "깨지기 쉬움", "B마트", "배민배달")
         private val STOPS = setOf("배민배달", "총 합계", "거절", "모두 거절", "픽업지", "전달지", "배달료")
     }
