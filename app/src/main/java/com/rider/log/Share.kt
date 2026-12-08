@@ -136,6 +136,11 @@ object Share {
 
     internal const val LATE = "늦게 봄"
     private val tagRe = Regex("#(바로|대기\\d+초|조리완료|할증:[가-힣A-Za-z0-9]{1,8}|묶음\\d+|\\d+초)(?=\\s|$)")
+    private val notifyRe = Regex("^\\+\\d{1,3}초$")
+
+    /** 배너 NOTIFY 메모 중 보내도 되는 모양만 ('+N초'·'추정'). 그 밖은 null */
+    internal fun notifyNote(note: String): String? = note.takeIf { it == "추정" || notifyRe.matches(it) }
+
     /** 콜 메모 끝의 배차 연구 표시만 꺼냄 (정해진 모양만 — 다른 글자는 안 보냄) */
     internal fun offerTags(note: String): List<String> = tagRe.findAll(note).map { it.groupValues[1] }.toList()
 
@@ -170,8 +175,10 @@ object Share {
             }
             // 배차 연구 표시(#바로·#대기N초·#조리완료·#할증·#묶음N·#N초)만 — 주소·메모는 안 보냄 (2026-12-08). 흘림 초는 v113부터 안 보냄
             if (e.optString("type") == "OFFER") offerTags(e.optString("note", "")).takeIf { it.isNotEmpty() }?.let { n.put("tags", JSONArray(it)) }
-            // 흘림은 '늦게 봄'(남은 3초 미만에 처음 봄) 표시만 보냄 (2026-12-09 v115). 그 밖의 LAPSE·NOTIFY 메모는 안 보냄
+            // 흘림은 '늦게 봄'(남은 3초 미만에 처음 봄) 표시만 보냄 (2026-12-09 v115)
             if (e.optString("type") == "LAPSE" && e.optString("note", "") == LATE) n.put("note", LATE)
+            // 배너 NOTIFY는 '+N초'(알림 뒤 N초 만에 봄)·'추정'만 — 콜이 온 순간을 거꾸로 계산하는 데 씀 (2026-12-09 v116)
+            if (e.optString("type") == "NOTIFY") notifyNote(e.optString("note", ""))?.let { n.put("note", it) }
             if (!e.isNull("store")) used.add(e.getLong("store"))
             evs.put(n)
         }

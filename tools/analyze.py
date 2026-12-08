@@ -1647,6 +1647,34 @@ def state_at(evs, trips, ts):
     return st, carrying
 
 
+def notify_before(evs, ts, span=2 * 40000):
+    """ts 앞(포함) span 안의 마지막 배너 NOTIFY"""
+    return next((x for x in reversed(evs) if x['type'] == 'NOTIFY' and ts - span <= x['ts'] <= ts), None)
+
+
+def notify_lag_ms(nt):
+    """NOTIFY 메모 '+N초' = 콜이 뜬 뒤 N초 만에 배너를 봄 (1.0.115~ '[신규]' 알림 기준). 없으면 0"""
+    m = NOTIFY_RE.match(str(nt.get('note') or '')) if nt else None
+    return int(m.group(1)) * 1000 if m else 0
+
+
+def offer_arrival(evs, e, tg):
+    """콜이 실제로 뜬 시각 (2026-12-09 마스터: 분석 기준은 '콜이 온 순간'의 상태 — 배너가 떠 있는 동안 완료를 눌러도 배정된 콜은 안 바뀜).
+    카드 남은 초가 있으면 콜 시계(40초)로 거꾸로, 없으면 #대기N초 + 배너 NOTIFY '+N초', 둘 다 없으면 카드를 연 시각"""
+    if tg.get('sec') is not None and 0 <= tg['sec'] <= OFFER_WINDOW_MS // 1000:
+        return e['ts'] - (OFFER_WINDOW_MS - tg['sec'] * 1000)
+    if tg.get('wait_s') is not None:
+        seen = e['ts'] - tg['wait_s'] * 1000
+        return seen - notify_lag_ms(notify_before(evs, seen + 1000))
+    return e['ts']
+
+
+def lapse_arrival(evs, e):
+    """흘린 콜이 뜬 시각: 그 콜의 배너 NOTIFY(처음 본 시각) − '+N초'. NOTIFY가 없으면 콜 끝(LAPSE) − 40초"""
+    nt = notify_before(evs, e['ts'])
+    return nt['ts'] - notify_lag_ms(nt) if nt else e['ts'] - OFFER_WINDOW_MS
+
+
 def _rate_tbl(rows, key):
     g = {}
     for r in rows:
@@ -1684,7 +1712,9 @@ def dispatch_rows(data, atlas, zone, dvals, missions):
             continue
         o = places.get(e['ts']) or {}
         tg = offer_tags(e)
-        st, car = state_at(evs, trips, e['ts'])
+        arr = offer_arrival(evs, e, tg)
+        st, car = state_at(evs, trips, arr)          # 콜이 온 순간 (분석 기준)
+        st_open = state_at(evs, trips, e['ts'])[0]   # 카드를 연 순간 (참고)
         drop = o.get('drop')
         dong = None if drop is None else ('격자 밖' if drop.get('out') else drop.get('dong'))
         zc = None
@@ -1693,7 +1723,8 @@ def dispatch_rows(data, atlas, zone, dvals, missions):
             zc = {'in': 'in', 'out': 'out'}.get(zc, zc)
         nxt = next((x for x in starts if x >= e['ts']), None)
         rows.append({'ts': e['ts'], 'time': clock(e['ts']), 'store': o.get('store'), 'fare': e.get('amount'),
-                     'state': st, 'carrying': car, **tg, 'zone': zc, 'drop': dong,
+                     'state': st, 'carrying': car, 'state_open': st_open, 'arrive_s': round((e['ts'] - arr) / 1000),
+                     **tg, 'zone': zc, 'drop': dong,
                      'drop_value': (dvals or {}).get(dong), 'decision': o.get('decision'),
                      'min_to_mission': round((nxt - e['ts']) / 60000) if nxt else None})
     return rows
@@ -1750,6 +1781,11 @@ def lapse_ok(data):
             or any(e['type'] == 'NOTIFY' and (NOTIFY_RE.match(str(e.get('note') or '')) or e.get('note') == '추정') for e in evs))
 
 
+def lapse_note_ok(data):
+    """NOTIFY 메모('+N초'·'추정')가 들어 있는 기록인가 (지인 앱 1.0.116~)"""
+    return any(e['type'] == 'NOTIFY' and e.get('note') for e in data['events'])
+
+
 def call_arrivals(evs):
     """콜이 온 시각: 배너(NOTIFY 처음 본 시각 − '+N초'('[신규]' 알림 기준)) + 배너 없이 바로 뜬 콜(OFFER #바로)"""
     out = set()
@@ -1796,14 +1832,16 @@ def lapse_rows(data, atlas, rows, master):
     for e in evs:
         if e['type'] != 'LAPSE':
             continue
-        st, car = state_at(evs, trips, e['ts'])
-        lat, lng = loc(data, e)
+        t_arr = lapse_arrival(evs, e)
+        st, car = state_at(evs, trips, t_arr)   # 콜이 온 순간 (분석 기준)
+        p = pos_at(data.get('points') or [], t_arr)
+        lat, lng = p if p else loc(data, e)
         dong = atlas.dong(lat, lng) if lat is not None else None
-        est = None
-        if master:
-            nt = next((x for x in reversed(evs) if x['type'] == 'NOTIFY' and e['ts'] - 2 * OFFER_WINDOW_MS <= x['ts'] <= e['ts']), None)
-            est = None if nt is None else nt.get('note') == '추정'
-        lr.append({'ts': e['ts'], 'time': clock(e['ts']), 'state': st, 'carrying': car, 'dong': dong, 'est': est,
+        nt = notify_before(evs, e['ts'])
+        # 추정 = 다른 화면에서 돌아와 봤는데 '[신규]' 알림이 없던 콜 (지인은 앱 1.0.116부터 메모가 옴)
+        est = None if nt is None or not (master or lapse_note_ok(data)) else nt.get('note') == '추정'
+        lr.append({'ts': e['ts'], 'time': clock(e['ts']), 'arrive_time': clock(t_arr), 'state': st, 'carrying': car,
+                   'state_end': state_at(evs, trips, e['ts'])[0], 'dong': dong, 'est': est, 'n': e.get('amount') or 1,
                    'late': e.get('note') == LATE,
                    'next_banner_s': nxt_arrival(e['ts'], False), 'next': nxt_call(e['ts'])})
     cr = []
@@ -1823,7 +1861,7 @@ def lapse_summary(lr, cr):
 
     def block(L, C):
         K = [r for r in L if not r.get('late')]
-        return {'lapse': len(L), 'lapse_late': sum(1 for r in L if r.get('late')),
+        return {'lapse': len(L), 'lapse_orders': sum(r.get('n') or 1 for r in L), 'lapse_late': sum(1 for r in L if r.get('late')),
                 'lapse_est': sum(1 for r in L if r['est']) if any(r['est'] is not None for r in L) else None,
                 'after_lapse_next_s_med': _med(r['next_banner_s'] for r in K if r['next_banner_s'] is not None),
                 'after_lapse_next_fare_avg': avg(r['next']['fare'] for r in K if r['next']),
@@ -1866,7 +1904,7 @@ def dispatch_report(src, d, data, atlas, now, zone, values, hint, days=LEG_HIST_
     hs['lapse'] = lapse_summary(hl, hc) if hl or hc else None
     out = {'today': td,
            'hist': hs,
-           'rows': [{k: r[k] for k in ('time', 'store', 'fare', 'state', 'carrying', 'open', 'wait_s', 'ready', 'surge',
+           'rows': [{k: r[k] for k in ('time', 'store', 'fare', 'state', 'carrying', 'state_open', 'arrive_s', 'open', 'wait_s', 'ready', 'surge',
                                        'bundle_n', 'sec', 'zone', 'drop', 'drop_value', 'decision', 'min_to_mission')} for r in today],
            'note': '배차 연구: 콜이 온 순간 상태(빈손·완료 직후·픽업 직후·가게 가는 중·가게에서 대기·전달 가는 중)와 여는 방식(바로 뜸 / 배너 보고 30초 안·이상 확인), '
                    '콜 표시(조리완료=음식이 이미 다 돼 떠돌던 콜일 가능성, 할증, 묶음)·권 내외·도착 동네 실질 시급(drop_value, 표본 5건 이상)·결정. '
@@ -1874,6 +1912,8 @@ def dispatch_report(src, d, data, atlas, now, zone, values, hint, days=LEG_HIST_
                    '12/7 근무일까지는 배민 묶음 콜이 인식 안 돼 그 전 콜 수·수락이 적게 잡힘. 흘림(LAPSE)은 수락률에 안 들어감. '
                    'lapse(앱 1.0.113~ 날만, 그 전은 null): 흘림 = 배너를 보고도 콜이 끝날 때까지 안 누름(본 적 없는 배너는 기록 안 함). '
                    '콜 시작 = 배민 보던 중이면 배너를 처음 본 시각, 다른 화면이었으면 배민 \'[신규]\' 알림 시각(1.0.115~). '
+                   '상태(state)는 모두 **콜이 온 순간** 기준(카드 남은 초·#대기N초·NOTIFY \'+N초\'로 거꾸로 계산, v9) — 콜 rows의 state_open = 카드를 연 순간, arrive_s = 콜이 뜬 뒤 연 데까지 초. '
+                   '흘림 rows의 arrive_time·dong도 콜이 온 순간, state_end = 콜 끝 순간(참고), n = 배너의 \'N건\'. lapse = 흘림 횟수, lapse_orders = 흘린 배너에 보인 건수 합(놓친 주문 수라고 단정하지 말 것). '
                    'by_state마다 흘림 수·늦게 봄(lapse_late: 남은 3초 미만에 처음 봐 사실상 판단 불가, 흘린 뒤 비교에서 뺌)·'
                    '추정(lapse_est: 다른 화면에서 돌아와 봤는데 알림이 없어 처음 본 시각으로 판정, 마스터만)·흘린 뒤 다음 배너까지 중앙값(초)·다음 확인 콜 단가 vs '
                    '같은 상태에서 확인한 뒤 다음 배너까지·다음 콜 단가. 배차 끈 구간·운행 끝을 넘는 건 비교에서 뺌. '
@@ -2038,7 +2078,7 @@ def main():
     day, data = analyze_day(src, d, atlas, now, hint)
     base = baseline(src, d, atlas, now, hint)
     bsum, same_b = base.pop('_bsum'), base.pop('_same')
-    out = {'version': 8, 'who': who, 'generated': datetime.now(KST).isoformat(timespec='seconds'),
+    out = {'version': 9, 'who': who, 'generated': datetime.now(KST).isoformat(timespec='seconds'),
            **day, 'baseline': base}
     if data is not None and day['summary']['deliver']:
         tb = budget(data, build_trips(data), day['summary'], now)

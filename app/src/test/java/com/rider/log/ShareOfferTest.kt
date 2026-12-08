@@ -28,4 +28,12 @@ class ShareOfferTest {
         assertEquals(listOf("바로", "25초"), Share.offerTags("가짜치킨 · 배민1건 #바로 #25초"))
         assertEquals(emptyList<String>(), Share.offerTags("가짜치킨 · 배민배달, 픽업지, 가짜치킨"))
     }
+
+    @Test
+    fun 배너_메모는_정해진_모양만() {
+        assertEquals("+12초", Share.notifyNote("+12초"))
+        assertEquals("추정", Share.notifyNote("추정"))
+        assertEquals(null, Share.notifyNote(""))
+        assertEquals(null, Share.notifyNote("가짜로 12 +3초"))
+    }
 }
