@@ -485,6 +485,11 @@ function renderSettings() {
     '</div><div class="muted" style="font-size:12px;margin-top:6px">지금처럼: 홈은 실수령, 기록은 배달 앱 금액(세전)</div></div>';
   h += '</div>';
   h += '<div class="sec">운행</div><div class="card list" style="padding-top:4px;padding-bottom:4px">';
+  if (A.zones) {   // 내 권역 (2026-12-09): 이번 주 권 내 수락률 계산용
+    const zs = JSON.parse(A.zones()), cur = A.getZone();
+    h += '<div style="padding:10px 0"><div class="tt" style="font-weight:700;margin-bottom:4px">내 권역</div><div class="ds" style="margin-bottom:8px">이번 주 권 내 수락률을 운행 화면·알림줄에 보여 줄 때 써요. 픽업지·도착지가 둘 다 이 권역 안인 콜만 수락률에 들어가요.</div><div class="seg" style="margin:0;flex-wrap:wrap">' +
+      zs.concat(['']).map(z => '<button class="' + (cur === z ? 'on' : '') + '" onclick="A.setZone(\'' + z + '\');render()">' + (z ? esc(z) : '안 씀') + '</button>').join('') + '</div></div>';
+  }
   h += item('후면 단속 카메라', camSummary(), '<button class="btn" onclick="setTab(\'cams\')">열기</button>');
   h += item('배터리 최적화 제외', '삼성 폰은 이걸 해야 운행 중 기록이 끊기지 않아요.', '<button class="btn" onclick="A.openBatterySettings()">열기</button>');
   h += '</div>';

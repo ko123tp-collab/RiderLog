@@ -1454,15 +1454,22 @@ def offer_places(data, atlas):
             names.setdefault(s['name'], (s['lat'], s['lng']))
     evs = data['events']
     out = []
+    used = set()
+
+    def nm(x):
+        return store_name(data, x.get('store')) or x.get('shop') or (str(x.get('note') or '').split(' · ')[0] or None)
     for i, e in enumerate(evs):
         if e['type'] != 'OFFER':
             continue
+        # 결정: 같은 가게의 수락·거절이 2분 안 (묶음 콜은 가게마다 따로 — 앱 AcceptRate.kt와 같은 규칙, 2026-12-09)
         dec = None
-        for x in evs[i + 1:]:
-            if x['ts'] - e['ts'] > 90000 or x['type'] == 'OFFER':
+        en = nm(e)
+        for j in range(i + 1, len(evs)):
+            x = evs[j]
+            if x['ts'] - e['ts'] > 120000:
                 break
-            if x['type'] in ('ACCEPT', 'REJECT'):
-                dec = x['type']; break
+            if x['type'] in ('ACCEPT', 'REJECT') and j not in used and (nm(x) is None or en is None or nm(x) == en):
+                dec = x['type']; used.add(j); break
         note = str(e.get('note') or '')
         # 지인 앱(1.0.104~)은 메모 대신 shop(가게 이름)·drop(도착 동)·dropGu만 보냄
         store = store_name(data, e.get('store')) or e.get('shop') or (note.split(' · ')[0] if note else None)
@@ -1496,10 +1503,13 @@ def offer_places(data, atlas):
 def zone_counts(offers, zone, platform):
     c = {'in_accept': 0, 'in_reject': 0, 'in_cancel': 0, 'out_accept': 0, 'out_reject': 0, 'out_cancel': 0,
          'exempt_accept': 0, 'exempt_reject': 0, 'exempt_cancel': 0,
-         'unknown_accept': 0, 'unknown_reject': 0, 'unknown_cancel': 0, 'no_decision': 0}
+         'unknown_accept': 0, 'unknown_reject': 0, 'unknown_cancel': 0, 'no_decision': 0, 'night_free': 0}
     for o in offers:
         if o['decision'] is None:
             c['no_decision'] += 1; continue
+        # 00:00~05:59:59(KST) 콜은 수락률에 안 들어감 (배민, 2026-12-09 마스터. 쿠팡은 확인 전이라 그대로 셈)
+        if platform == 'baemin' and o.get('ts') is not None and kst(o['ts']).hour < 6:
+            c['night_free'] += 1; continue
         k = 'exempt' if (platform == 'baemin' and o['exempt']) else zone_class(o['pick'], o['drop'], zone)
         c[k + {'ACCEPT': '_accept', 'REJECT': '_reject', 'CANCEL': '_cancel'}[o['decision']]] += 1
     return c
@@ -1542,7 +1552,7 @@ def zone_report(src, d, data, atlas, now, zcfg, who, platform):
             'today': {**tc, **zone_rate(tc, target)}, 'week': {**wc, **zone_rate(wc, target)},
             'rejects_today': [row(o) for o in today if o['decision'] == 'REJECT'],
             'cancels_today': [row(o) for o in today if o['decision'] == 'CANCEL'],
-            'note': '수락률은 권 내 콜만(배민은 B마트·편의점·마트 제외), 취소도 안 받은 것으로 셈. cancel = 수락했는데 가게 픽업·완료가 없는 건(취소 의심, 인식 누락일 수도). unknown = 픽업지·도착지를 몰라 판정 못 함'}
+            'note': '수락률은 권 내 콜만(배민은 B마트·편의점·마트 제외), 배민은 00:00~05:59 콜은 빼고(night_free), 취소도 안 받은 것으로 셈. cancel = 수락했는데 가게 픽업·완료가 없는 건(취소 의심, 인식 누락일 수도). unknown = 픽업지·도착지를 몰라 판정 못 함'}
 
 
 # ---------- 배차 연구 (2026-12-08) ----------

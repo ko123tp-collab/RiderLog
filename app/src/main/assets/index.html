@@ -1058,6 +1058,11 @@ function renderSettings() {
     '</div><div class="muted" style="font-size:12px;margin-top:6px">지금처럼: 홈은 실수령, 기록은 배달 앱 금액(세전)</div></div>';
   h += '</div>';
   h += '<div class="sec">운행</div><div class="card list" style="padding-top:4px;padding-bottom:4px">';
+  if (A.zones) {   // 내 권역 (2026-12-09): 이번 주 권 내 수락률 계산용
+    const zs = JSON.parse(A.zones()), cur = A.getZone();
+    h += '<div style="padding:10px 0"><div class="tt" style="font-weight:700;margin-bottom:4px">내 권역</div><div class="ds" style="margin-bottom:8px">이번 주 권 내 수락률을 운행 화면·알림줄에 보여 줄 때 써요. 픽업지·도착지가 둘 다 이 권역 안인 콜만 수락률에 들어가요.</div><div class="seg" style="margin:0;flex-wrap:wrap">' +
+      zs.concat(['']).map(z => '<button class="' + (cur === z ? 'on' : '') + '" onclick="A.setZone(\'' + z + '\');render()">' + (z ? esc(z) : '안 씀') + '</button>').join('') + '</div></div>';
+  }
   h += item('후면 단속 카메라', camSummary(), '<button class="btn" onclick="setTab(\'cams\')">열기</button>');
   h += item('배터리 최적화 제외', '삼성 폰은 이걸 해야 운행 중 기록이 끊기지 않아요.', '<button class="btn" onclick="A.openBatterySettings()">열기</button>');
   h += '</div>';
@@ -1578,6 +1583,23 @@ function rpgStageText() {
   return sm ? sm.label + ' ' + sm.biome : (raw ? '이어 하기' : '시작하기');
 }
 
+/* 이번 주 권 내 수락률 (2026-12-09): 건수 프로모션 조건(배민 80%)이라 운행 화면에 늘 보이게. 계산은 앱(AcceptRate.kt) */
+function accLine() {
+  let j; try { j = JSON.parse(A.acceptLive ? A.acceptLive() : '{}'); } catch (e) { return ''; }
+  if (!j || !('zone' in j)) return '';
+  const small = t => '<div class="muted" style="font-size:12px;margin-top:8px">' + t + '</div>';
+  if (!j.zone) return '<div class="muted" style="font-size:12px;margin-top:8px" onclick="setTab(\'settings\')">설정 → 내 권역을 고르면 이번 주 권 내 수락률이 여기 보여요 ›</div>';
+  if (j.rate == null) return small('이번 주 권 내 수락률 · 아직 권 내 콜 결정이 없어요 (' + esc(j.zone) + ')');
+  const t = j.target / 100, n = j.inAccept + j.inReject + j.inCancel, bad = j.rate < j.target;
+  const need = bad ? Math.ceil((t * n - j.inAccept) / (1 - t) - 1e-9) : 0;
+  const msg = bad ? '목표까지 권 내 콜 ' + need + '번 연속 수락 필요' : '앞으로 권 내 콜 ' + j.spare + '번 더 거절해도 ' + j.target + '% 유지';
+  return '<div style="margin-top:12px;padding:10px 12px;border-radius:12px;background:var(--card2)">' +
+    '<div class="row between"><b>이번 주 권 내 수락률</b><b style="font-size:22px;color:var(' + (bad ? '--bad' : '--ok') + ')">' + j.rate + '%</b></div>' +
+    '<div style="font-size:13px;margin-top:4px">' + msg + '</div>' +
+    '<div class="muted" style="font-size:11px;margin-top:4px">목표 ' + j.target + '% · 수락 ' + j.inAccept + ' · 거절 ' + j.inReject + (j.inCancel ? ' · 취소 의심 ' + j.inCancel : '') +
+    ' · 수요일 06시부터 · 권 밖·마트' + (j.nightFree != null && /배민/.test(j.zone) ? '·새벽 0~6시' : '') + ' 콜 제외' + (j.unknown ? ' · 판정 못 한 콜 ' + j.unknown : '') + (j.waiting ? ' · 결정 대기 ' + j.waiting : '') + '</div></div>';
+}
+
 /* ================= 화면: 홈 ================= */
 function renderHome() {
   const running = A.isRunning();
@@ -1609,7 +1631,8 @@ function renderHome() {
   h += '<div class="grid" style="margin-top:12px">' + stat('오늘 완료', s.c.DELIVER + '건') +
     (dispMode() === 'gross' ? stat('앱 금액', won(s.income), netNow != null ? '실수령 ' + num(Math.round(netNow)) : '')
       : stat('실수령', won(netNow != null ? Math.round(netNow) : s.income) + info, netNow != null ? '배민 앱 ' + num(s.income) : '')) + stat('근무', hmShort(s.work)) + '</div>' + promoLine +
-    '<div class="muted" style="margin-top:8px;font-size:12px" onclick="st.recView=\'day\';st.day=workDate(Date.now());setTab(\'rec\')">시간당 ' + one(s.perHour) + '건 · 수락률 ' + pct(s.acceptRate) + ' · 주행 ' + kmf(s.km) + ' · 자세히 ›</div></div>';
+    accLine() +
+    '<div class="muted" style="margin-top:8px;font-size:12px" onclick="st.recView=\'day\';st.day=workDate(Date.now());setTab(\'rec\')">시간당 ' + one(s.perHour) + '건 · 주행 ' + kmf(s.km) + ' · 자세히 ›</div></div>';
   h += moneyHomeCard();
   h += gameCard();
   h += setupHint();
@@ -3701,6 +3724,10 @@ function mockMoney() {
     moneyMoveDone: (tx, i) => { const p = M.plans.find(x => x.tx === +tx); const m = p.moves[+i]; m.done = 2; addPot(m.pot, m.amount, '직접 옮김 체크'); if (m.save) { if (m.gear) addPot('pkgear', m.gear, ''); M.saveLog = M.saveLog || []; M.saveLog.push({ d: key(workDate(Date.now())), a: m.amount - (m.gear || 0), g: m.gear || 0, ok: true, ts: Date.now() }); } },
     appInfo: () => JSON.stringify({ share: !!window._share, pkg: 'demo', version: 1 }),
     getHome: () => JSON.stringify(window._home || {}),
+    acceptLive: () => JSON.stringify({ zone: '배민 강남A', target: 80, rate: 84.2, spare: 2, inAccept: 32, inReject: 6, inCancel: 0, outAccept: 9, outReject: 14, unknown: 3, exempt: 2, nightFree: 11, waiting: 0, todayDone: 18, workMin: 260, perHour: 4.2 }),
+    zones: () => JSON.stringify(['배민 강남A', '배민 서초A']),
+    getZone: () => '배민 강남A',
+    setZone: () => {},
     setHome: (a, b) => { window._home = { lat: +a, lng: +b }; },
     speakOn: () => window._spk !== false,
     setSpeakOn: (v) => { window._spk = v; },

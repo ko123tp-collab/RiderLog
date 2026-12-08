@@ -267,6 +267,8 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         val r = try { Money.raid(this) } catch (e: Exception) { null }
+        // 이번 주 권 내 수락률·시간당 완료 (2026-12-09): 알림 머리줄에 늘 보이게
+        val acc = try { AcceptRate.line(AcceptRate.live(this)) } catch (e: Exception) { "" }
         val b = Notification.Builder(this, CHANNEL)
             .setContentTitle(r?.title ?: "Rider Log · 운행 중")
             .setContentText(r?.text ?: "이동 경로와 배달 기록을 저장하고 있어요")
@@ -274,6 +276,7 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
             .setContentIntent(intent)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+        if (acc.isNotEmpty()) b.setSubText(acc)
         try {
             val st = PendingIntent.getService(
                 this, 3, Intent(this, TrackingService::class.java).setAction(ACTION_STATUS),
@@ -283,7 +286,7 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
         } catch (e: Exception) {
         }
         if (r != null) {
-            b.setStyle(Notification.BigTextStyle().bigText(r.big))
+            b.setStyle(Notification.BigTextStyle().bigText(if (acc.isNotEmpty()) r.big + "\n" + acc else r.big))
             if (r.max > 0) b.setProgress(r.max, r.prog.coerceIn(0, r.max), false)
         }
         return b.build()
