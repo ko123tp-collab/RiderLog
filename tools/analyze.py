@@ -1545,6 +1545,168 @@ def zone_report(src, d, data, atlas, now, zcfg, who, platform):
             'note': '수락률은 권 내 콜만(배민은 B마트·편의점·마트 제외), 취소도 안 받은 것으로 셈. cancel = 수락했는데 가게 픽업·완료가 없는 건(취소 의심, 인식 누락일 수도). unknown = 픽업지·도착지를 몰라 판정 못 함'}
 
 
+# ---------- 배차 연구 (2026-12-08) ----------
+# 콜이 온 순간의 상태·여는 방식(바로 / 배너에서 흘리다 열기)·콜 표시(조리완료·할증·묶음)·결정을 콜마다 붙이고,
+# 상태별·여는 방식별·미션 직전 표로 묶는다. 표시(#…)는 앱 1.0.111부터(그 전 날은 조리완료만 메모 글자로).
+TAG_RE = re.compile(r'#(바로|대기\d+초|조리완료|할증:\S+|묶음\d+|\d+초)(?=\s|$)')
+
+
+def offer_tags(e):
+    tags = list(e.get('tags') or []) or TAG_RE.findall(str(e.get('note') or ''))
+    note = str(e.get('note') or '')
+    r = {'open': None, 'wait_s': None, 'ready': None, 'surge': None, 'bundle_n': None, 'sec': None, 'tagged': bool(tags)}
+    for t in tags:
+        if t == '바로':
+            r['open'] = 'direct'
+        elif t.startswith('대기'):
+            r['open'] = 'banner'; r['wait_s'] = int(re.sub(r'\D', '', t) or 0)
+        elif t == '조리완료':
+            r['ready'] = True
+        elif t.startswith('할증:'):
+            r['surge'] = t[3:]
+        elif t.startswith('묶음'):
+            r['bundle_n'] = int(re.sub(r'\D', '', t) or 0) or None
+        elif t.endswith('초'):
+            r['sec'] = int(t[:-1])
+    if r['ready'] is None and '픽업지' in note:   # 옛 기록: 메모에 카드 글자가 통째로 있음
+        r['ready'] = '조리완료' in note
+    if tags and r['ready'] is None:
+        r['ready'] = False
+    return r
+
+
+def state_at(evs, trips, ts):
+    """콜이 온 순간 상태: 빈손 / 완료 직후 / 픽업 직후 / 가게 가는 중 / 가게에서 대기 / 전달 가는 중"""
+    carrying = sum(1 for t in trips if (t.accept or t.arrive or t.pickup) is not None
+                   and min(x['ts'] for x in (t.accept, t.arrive, t.pickup) if x is not None) <= ts
+                   and (t.deliver is None or t.deliver['ts'] > ts))
+    last = None
+    for x in evs:
+        if x['ts'] >= ts:
+            break
+        if x['type'] in ('ACCEPT', 'ARRIVE', 'READY', 'PICKUP', 'DELIVER'):
+            last = x
+    ago = (ts - last['ts']) / 1000 if last else None
+    if carrying == 0:
+        st = '완료 직후' if last and last['type'] == 'DELIVER' and ago <= 120 else '빈손'
+    elif last and last['type'] == 'PICKUP' and ago <= 90:
+        st = '픽업 직후'
+    elif last and last['type'] in ('ARRIVE', 'READY'):
+        st = '가게에서 대기'
+    elif last and last['type'] == 'ACCEPT':
+        st = '가게 가는 중'
+    else:
+        st = '전달 가는 중'
+    return st, carrying
+
+
+def _rate_tbl(rows, key):
+    g = {}
+    for r in rows:
+        k = key(r)
+        if k is not None:
+            g.setdefault(k, []).append(r)
+    out = []
+    for k, v in g.items():
+        dec = [r for r in v if r['decision'] in ('ACCEPT', 'REJECT', 'CANCEL')]
+        fares = [r['fare'] for r in v if r['fare']]
+        vals = [r['drop_value'] for r in v if r['drop_value']]
+        known_b = [r for r in v if r['bundle_n'] is not None or r['tagged']]
+        known_r = [r for r in v if r['ready'] is not None]
+        zc = [r for r in v if r['zone'] in ('in', 'out')]
+        out.append({'k': k, 'n': len(v),
+                    'accept_pct': round(sum(1 for r in dec if r['decision'] == 'ACCEPT') / len(dec) * 100) if dec else None,
+                    'fare_avg': round(sum(fares) / len(fares)) if fares else None,
+                    'bundle_pct': round(sum(1 for r in known_b if r['bundle_n']) / len(known_b) * 100) if known_b else None,
+                    'ready_pct': round(sum(1 for r in known_r if r['ready']) / len(known_r) * 100) if known_r else None,
+                    'out_zone_pct': round(sum(1 for r in zc if r['zone'] == 'out') / len(zc) * 100) if zc else None,
+                    'drop_value_med': round(_med(vals)) if vals else None})
+    out.sort(key=lambda x: -x['n'])
+    return out
+
+
+def dispatch_rows(data, atlas, zone, dvals, missions):
+    """콜마다 한 줄 (배차 연구)"""
+    evs = data['events']
+    trips = build_trips(data)
+    places = {o['ts']: o for o in offer_places(data, atlas)}
+    starts = sorted({m['from_ts'] for m in (missions or []) if m.get('from_ts')})
+    rows = []
+    for e in evs:
+        if e['type'] != 'OFFER':
+            continue
+        o = places.get(e['ts']) or {}
+        tg = offer_tags(e)
+        st, car = state_at(evs, trips, e['ts'])
+        drop = o.get('drop')
+        dong = None if drop is None else ('격자 밖' if drop.get('out') else drop.get('dong'))
+        zc = None
+        if zone and o:
+            zc = zone_class(o.get('pick'), drop, zone)
+            zc = {'in': 'in', 'out': 'out'}.get(zc, zc)
+        nxt = next((x for x in starts if x >= e['ts']), None)
+        rows.append({'ts': e['ts'], 'time': clock(e['ts']), 'store': o.get('store'), 'fare': e.get('amount'),
+                     'state': st, 'carrying': car, **tg, 'zone': zc, 'drop': dong,
+                     'drop_value': (dvals or {}).get(dong), 'decision': o.get('decision'),
+                     'min_to_mission': round((nxt - e['ts']) / 60000) if nxt else None})
+    return rows
+
+
+def dispatch_summary(rows, data):
+    evs = data['events']
+    notify = [e for e in evs if e['type'] == 'NOTIFY']
+    lapse = [e for e in evs if e['type'] == 'LAPSE']
+    lsec = [int(re.sub(r'\D', '', str(e.get('note') or '')) or 0) for e in lapse]
+    tagged = [r for r in rows if r['tagged']]
+    banner = [r for r in tagged if r['open'] == 'banner']
+
+    def wait_band(r):
+        if not r['tagged']:
+            return None
+        if r['open'] == 'direct':
+            return '바로 뜸'
+        w = r['wait_s'] or 0
+        return '흘리다 엶 30초 미만' if w < 30 else ('흘리다 엶 30~90초' if w < 90 else '흘리다 엶 90초 이상')
+
+    def mission_band(r):
+        m = r['min_to_mission']
+        return None if m is None else ('미션 30분 전 안' if m <= 30 else '미션 30분 전 밖')
+    return {
+        'offers': len(rows), 'tagged': len(tagged),
+        'banner': {'notify': len(notify), 'lapse': len(lapse), 'opened': len(banner),
+                   'lapse_sec_med': _med(lsec), 'open_wait_med': _med(r['wait_s'] for r in banner)},
+        'dispatch_toggles': [{'time': clock(e['ts']), 'on': e['type'] == 'DISPATCH_ON'} for e in evs if e['type'] in ('DISPATCH_ON', 'DISPATCH_OFF')],
+        'by_state': _rate_tbl(rows, lambda r: r['state']),
+        'by_open': _rate_tbl(rows, wait_band),
+        'by_mission': _rate_tbl(rows, mission_band),
+        'by_ready': _rate_tbl(rows, lambda r: None if r['ready'] is None else ('조리완료 표시' if r['ready'] else '조리 중')),
+        'by_surge': _rate_tbl([r for r in tagged], lambda r: r['surge'] or '할증 없음'),
+    }
+
+
+def dispatch_report(src, d, data, atlas, now, zone, values, hint, days=LEG_HIST_DAYS):
+    dvals = {x['drop_dong']: x['eff_rate_med'] for x in (values or {}).get('by_drop_dong', []) if x['n'] >= 5}
+
+    def miss(x, dd):
+        return [{'from_ts': m['from']} for m in (x.get('missions') or []) if isinstance(m.get('from'), (int, float))]
+    today = dispatch_rows(data, atlas, zone, dvals, miss(data, d)) if data is not None else []
+    hist = list(today)
+    for i in range(1, days + 1):
+        dd = d - timedelta(days=i)
+        x = load_day(src, dd)
+        if x is not None:
+            hist += dispatch_rows(x, atlas, zone, dvals, miss(x, dd))
+    out = {'today': dispatch_summary(today, data) if data is not None else None,
+           'hist': dispatch_summary(hist, {'events': []}),
+           'rows': [{k: r[k] for k in ('time', 'store', 'fare', 'state', 'carrying', 'open', 'wait_s', 'ready', 'surge',
+                                       'bundle_n', 'sec', 'zone', 'drop', 'drop_value', 'decision', 'min_to_mission')} for r in today],
+           'note': '배차 연구: 콜이 온 순간 상태(빈손·완료 직후·픽업 직후·가게 가는 중·가게에서 대기·전달 가는 중)와 여는 방식(바로 뜸 / 배너에서 흘리다 엶), '
+                   '콜 표시(조리완료=음식이 이미 다 돼 떠돌던 콜일 가능성, 할증, 묶음)·권 내외·도착 동네 실질 시급(drop_value, 표본 5건 이상)·결정. '
+                   'hist = 오늘 포함 최근 ' + str(days + 1) + '일. 표시(#)는 앱 1.0.111부터라 그 전 날은 여는 방식·묶음·할증이 비어 있음. '
+                   '12/7 근무일까지는 배민 묶음 콜이 인식 안 돼 그 전 콜 수·수락이 적게 잡힘. 흘림(LAPSE)은 수락률에 안 들어감.'}
+    return out
+
+
 def trip_values(data, atlas, now, who, platform, d):
     """완료한 건마다 '실질 시급' 재료: 배달료, 매달린 시간(수락→완료), 끝난 뒤 다음 일까지 대기.
     실질 시급 = 배달료 ÷ (매달린 시간 + 끝난 뒤 빈손 대기). 묶음 중간 완료는 대기 0."""
@@ -1702,7 +1864,7 @@ def main():
     day, data = analyze_day(src, d, atlas, now, hint)
     base = baseline(src, d, atlas, now, hint)
     bsum, same_b = base.pop('_bsum'), base.pop('_same')
-    out = {'version': 5, 'who': who, 'generated': datetime.now(KST).isoformat(timespec='seconds'),
+    out = {'version': 6, 'who': who, 'generated': datetime.now(KST).isoformat(timespec='seconds'),
            **day, 'baseline': base}
     if data is not None and day['summary']['deliver']:
         tb = budget(data, build_trips(data), day['summary'], now)
@@ -1736,6 +1898,12 @@ def main():
             out['zone'] = zr
         zn = (zcfg.get('zones') or {}).get((zcfg.get('riders') or {}).get(who) or '')
         out['values'] = value_table(pooled_values(src, d, atlas, now, hint, zcfg, a.pool_share), zn)
+    # 배차 연구 (2026-12-08): 마스터는 기본, 지인은 --zones가 있을 때(권 내외 판정)
+    try:
+        zn2 = (zcfg.get('zones') or {}).get((zcfg.get('riders') or {}).get(who) or '') if zcfg else None
+        out['dispatch'] = dispatch_report(src, d, data, atlas, now, zn2, out.get('values'), hint)
+    except Exception as ex:   # 연구용 표가 실패해도 나머지 분석은 그대로
+        out['dispatch'] = {'error': str(ex)[:200]}
     if a.suggest:
         out['suggest_check'] = check_suggestion(read_json(a.suggest), data, atlas, now)
     if src['kind'] == 'share':

@@ -134,6 +134,12 @@ object Share {
     private val dropDongRe = Regex("\\(([가-힣0-9]+동)\\)")
     private val dropGuRe = Regex("서울\\s+(\\S+구)\\s")
 
+    private val tagRe = Regex("#(바로|대기\\d+초|조리완료|할증:[가-힣A-Za-z0-9]{1,8}|묶음\\d+|\\d+초)(?=\\s|$)")
+    private val lapseRe = Regex("^\\d+초$")
+
+    /** 콜 메모 끝의 배차 연구 표시만 꺼냄 (정해진 모양만 — 다른 글자는 안 보냄) */
+    internal fun offerTags(note: String): List<String> = tagRe.findAll(note).map { it.groupValues[1] }.toList()
+
     /** 배민 콜 화면 메모 → (가게 이름, 도착 구, 도착 동). 전달지가 없으면 null */
     internal fun offerPlace(note: String): Triple<String?, String?, String>? {
         if (!note.contains("전달지")) return null
@@ -163,6 +169,9 @@ object Share {
                 if (gu != null) n.put("dropGu", gu)
                 n.put("drop", dong)
             }
+            // 배차 연구 표시(#바로·#대기N초·#조리완료·#할증·#묶음N·#N초)와 흘림 시간만 — 주소·메모는 안 보냄 (2026-12-08)
+            if (e.optString("type") == "OFFER") offerTags(e.optString("note", "")).takeIf { it.isNotEmpty() }?.let { n.put("tags", JSONArray(it)) }
+            if (e.optString("type") == "LAPSE") e.optString("note", "").takeIf { lapseRe.matches(it) }?.let { n.put("note", it) }
             if (!e.isNull("store")) used.add(e.getLong("store"))
             evs.put(n)
         }

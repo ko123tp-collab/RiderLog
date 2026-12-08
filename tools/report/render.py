@@ -14,6 +14,7 @@ text.json (모든 문장은 일반 글자. **굵게** 만 쓸 수 있고, 나머
    "zones":  {"h2": "...", "note": "..."},
    "trips":  {"h2": "...", "items": ["..."]},
    "idle":   {"h2": "...", "items": ["..."]},
+   "dispatch": {"h2": "...", "items": ["..."]},                 # 선택: 콜이 온 상황별 표(자동)에 붙일 말
    "extra":  [{"h2": "...", "items": ["..."], "note": "..."}],   # 선택: 그날 더 할 말
    "tips":   ["시간 + 장소 + 행동", ...],
    "record": {"items": ["..." 또는 {"text": "...", "sub": ["..."]}], "question": "..."},
@@ -309,6 +310,20 @@ def render(a, day, text):
         sec(f'''<h2>{rich(t.get("h2", f"빈손 시간은 평균 {avg:.1f}분"))}</h2>
   <p class="lead">배달을 다 끝내고 다음 가게에 도착하기까지 걸린 시간이에요(평균 {avg:.1f}분). 9분 이상인 구간을 진하게 표시했어요.</p>
   <div class="fig" id="idleFig" style="min-height:260px"><svg id="idleSvg" role="img" aria-label="빈손 시간 막대 그래프"></svg></div>
+  {ul(t.get("items"))}''')
+
+    # 배차 연구 표 (2026-12-08): 앱 1.0.111부터 콜 표시가 붙은 날, 표시 붙은 콜이 3건 이상이면 자동으로
+    dsp = (a.get('dispatch') or {}).get('today') or {}
+    if (dsp.get('tagged') or 0) >= 3 and dsp.get('by_state'):
+        t = text.get('dispatch') or {}
+        e = lambda v, suf='': '–' if v is None else html.escape(str(v)) + suf
+        rows = ''.join(f"<tr><td>{e(r['k'])}</td><td>{e(r['n'])}</td><td>{e(r['accept_pct'], '%')}</td><td>{e(r['out_zone_pct'], '%')}</td>"
+                       f"<td>{e(r['ready_pct'], '%')}</td><td>{e(r['bundle_pct'], '%')}</td></tr>" for r in dsp['by_state'])
+        bn = dsp.get('banner') or {}
+        sec(f'''<h2>{rich(t.get("h2", "콜이 온 상황별"))}</h2>
+  <p class="lead">{D["offerWord"]}이 왔을 때 마스터가 어떤 상태였는지로 나눠 봤어요. 조리완료는 음식이 이미 다 돼 있던 콜(떠돌던 콜일 가능성), 권 밖은 수락률에 안 들어가는 콜이에요.
+  알림 배너 {e(bn.get("notify"))}번 중 흘린 것 {e(bn.get("lapse"))}번, 열어 본 것 {e(bn.get("opened"))}번이에요.</p>
+  <table><thead><tr><th>그때 상태</th><th>콜</th><th>수락</th><th>권 밖</th><th>조리완료</th><th>묶음</th></tr></thead><tbody>{rows}</tbody></table>
   {ul(t.get("items"))}''')
 
     for x in text.get('extra') or []:
