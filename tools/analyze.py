@@ -291,6 +291,8 @@ def load_day(src, d):
     evs = [e for e in raw.get('events', []) if frm <= e['ts'] < to]
     evs.sort(key=lambda e: (e['ts'], e.get('id', 0)))
     extra = {'promo': raw['promo']} if 'promo' in raw else {}
+    if 'gauge' in raw:   # 지인 앱 1.0.113~: 게이지 오차 하루 요약
+        extra['gauge'] = raw['gauge']
     return {**extra, 'shifts': raw.get('shifts', []), 'events': evs, 'km': raw.get('km') or {},
             'points': sorted(raw.get('points') or [], key=lambda p: p[0]),
             'store_map': {s['id']: s for s in stores}, 'from': frm, 'to': to, 'missions': missions}
@@ -606,15 +608,45 @@ def split_hours(a, b, fn):
         k = e
 
 
+def dispatch_off_spans(evs, shifts):
+    """배차 끔 → 켬 구간 (2026-12-09 v113). 켬이 없으면 그 운행 끝까지만"""
+    out = []
+    for i, e in enumerate(evs):
+        if e['type'] != 'DISPATCH_OFF' or (out and e['ts'] < out[-1][1]):
+            continue
+        sh = next(((x, y) for x, y in shifts if x <= e['ts'] < y), None)
+        if sh is None:
+            continue
+        end = next((x['ts'] for x in evs[i + 1:] if x['type'] == 'DISPATCH_ON'), sh[1])
+        out.append((e['ts'], min(end, sh[1])))
+    return out
+
+
+def minus_spans(a, b, spans):
+    """[a, b)에서 spans를 뺀 조각들"""
+    out = []
+    cur = a
+    for p, q in sorted(spans):
+        if q <= cur or p >= b:
+            continue
+        if p > cur:
+            out.append((cur, p))
+        cur = max(cur, q)
+    if cur < b:
+        out.append((cur, b))
+    return out
+
+
 def market(data, trips, atlas, now, platform):
     evs = data['events']
     shifts = [(x['start'], now if x.get('end') is None else x['end']) for x in data['shifts']]
+    offs = dispatch_off_spans(evs, shifts)   # 배차 끈 시간은 빈손·대기 표본에서 뺌 (콜이 안 오는 게 당연한 시간)
     done = [t for t in trips if t.deliver]
     spans = [(t,) + work_span(t, evs) for t in done]
     hours = {}
 
     def hk(k):
-        return hours.setdefault(k, {'hour': k, 'work_min': 0.0, 'free_min': 0.0, 'offers': 0, 'fares': [],
+        return hours.setdefault(k, {'hour': k, 'work_min': 0.0, 'free_min': 0.0, 'off_min': 0.0, 'offers': 0, 'fares': [],
                                     'waits': [], 'income_alloc': 0.0, 'deliver_alloc': 0.0, 'deliver_done': 0,
                                     'est_income': 0.0})
     for x, y in shifts:
@@ -626,16 +658,21 @@ def market(data, trips, atlas, now, platform):
             busy[-1][1] = max(busy[-1][1], b)
         else:
             busy.append([a, b])
+    def add_free(a, b):
+        for p0, q0 in minus_spans(a, b, offs):
+            split_hours(p0, q0, lambda k, p, q: hk(k).__setitem__('free_min', hk(k)['free_min'] + (q - p) / 60000))
     for x, y in shifts:
         cur = x
         for a, b in busy:
             if b <= cur or a >= y:
                 continue
             if a > cur:
-                split_hours(cur, min(a, y), lambda k, p, q: hk(k).__setitem__('free_min', hk(k)['free_min'] + (q - p) / 60000))
+                add_free(cur, min(a, y))
             cur = max(cur, b)
         if cur < y:
-            split_hours(cur, y, lambda k, p, q: hk(k).__setitem__('free_min', hk(k)['free_min'] + (q - p) / 60000))
+            add_free(cur, y)
+    for p0, q0 in offs:
+        split_hours(p0, q0, lambda k, p, q: hk(k).__setitem__('off_min', hk(k)['off_min'] + (q - p) / 60000))
     for e in evs:
         if e['type'] == 'OFFER' and any(x <= e['ts'] < y for x, y in shifts):
             h = hk(hour_key(e['ts']))
@@ -667,6 +704,8 @@ def market(data, trips, atlas, now, platform):
         f0, f1 = busy[i][1], busy[i + 1][0]
         if not any(x <= f0 and f1 <= y for x, y in shifts) or f1 - f0 > WAIT_CAP_MS:
             continue
+        if any(p < f1 and f0 < q for p, q in offs):   # 그사이 배차를 껐으면 대기 표본 아님
+            continue
         w = round((f1 - f0) / 60000, 1)
         hk(hour_key(f0))['waits'].append(w)
         t = ends.get(f0)
@@ -684,7 +723,7 @@ def market(data, trips, atlas, now, platform):
         ws = sorted(h['waits'])
         out_h.append({
             'hour': k, 'work_min': round(wm, 1), 'short': wm < 20,
-            'free_min': round(fm, 1), 'free_pct': round(fm / wm * 100) if wm >= 1 else None,
+            'free_min': round(fm, 1), 'off_min': round(h['off_min'], 1), 'free_pct': round(fm / wm * 100) if wm >= 1 else None,
             'offers': h['offers'], 'offers_per_free_h': round(h['offers'] / (fm / 60), 1) if fm >= 15 else None,
             'fare_avg': round(sum(h['fares']) / len(h['fares'])) if h['fares'] else None,
             'wait_next_med': ws[len(ws) // 2] if ws else None, 'wait_n': len(ws), 'waits': ws,
@@ -1666,7 +1705,6 @@ def dispatch_summary(rows, data):
     evs = data['events']
     notify = [e for e in evs if e['type'] == 'NOTIFY']
     lapse = [e for e in evs if e['type'] == 'LAPSE']
-    lsec = [int(re.sub(r'\D', '', str(e.get('note') or '')) or 0) for e in lapse]
     tagged = [r for r in rows if r['tagged']]
     banner = [r for r in tagged if r['open'] == 'banner']
 
@@ -1675,8 +1713,8 @@ def dispatch_summary(rows, data):
             return None
         if r['open'] == 'direct':
             return '바로 뜸'
-        w = r['wait_s'] or 0
-        return '흘리다 엶 30초 미만' if w < 30 else ('흘리다 엶 30~90초' if w < 90 else '흘리다 엶 90초 이상')
+        w = r['wait_s'] or 0   # '흘림'은 안 연 콜에만 쓰는 말 (2026-12-09) — 연 콜은 '확인'
+        return '배너 보고 30초 안 확인' if w < 30 else '배너 보고 30초 이상 확인'
 
     def mission_band(r):
         m = r['min_to_mission']
@@ -1684,7 +1722,7 @@ def dispatch_summary(rows, data):
     return {
         'offers': len(rows), 'tagged': len(tagged),
         'banner': {'notify': len(notify), 'lapse': len(lapse), 'opened': len(banner),
-                   'lapse_sec_med': _med(lsec), 'open_wait_med': _med(r['wait_s'] for r in banner)},
+                   'open_wait_med': _med(r['wait_s'] for r in banner)},
         'dispatch_toggles': [{'time': clock(e['ts']), 'on': e['type'] == 'DISPATCH_ON'} for e in evs if e['type'] in ('DISPATCH_ON', 'DISPATCH_OFF')],
         'by_state': _rate_tbl(rows, lambda r: r['state']),
         'by_open': _rate_tbl(rows, wait_band),
@@ -1694,26 +1732,166 @@ def dispatch_summary(rows, data):
     }
 
 
+# ---------- 흘림 분석 (2026-12-09 v113) ----------
+# 흘림 = 배민 앱에서 배너를 보고도 콜이 끝날 때까지 안 누른 것(LAPSE, 앱이 콜 끝 시각으로 기록, 메모 없음).
+# 흘림마다 그때 상태·위치·다음 배너까지·다음에 확인한 콜을 붙이고, 같은 상태에서 '확인한 뒤 다음 배너까지'와 비교한다.
+# 흘린 콜을 받았을 때의 결과는 관측할 수 없으니 해석은 경향까지만.
+NOTIFY_RE = re.compile(r'^\+(\d+)초$')
+OFFER_WINDOW_MS = 40000
+
+
+def lapse_ok(data):
+    """새 판정(1.0.113~) 기록이 있는 날인가: 메모 없는 LAPSE, '+N초' NOTIFY, 지인 gauge 요약 중 하나"""
+    evs = data['events']
+    return ('gauge' in data or any(e['type'] == 'LAPSE' and not e.get('note') for e in evs)
+            or any(e['type'] == 'NOTIFY' and NOTIFY_RE.match(str(e.get('note') or '')) for e in evs))
+
+
+def call_arrivals(evs):
+    """콜이 온 시각: 배너(NOTIFY 처음 본 시각 − '+N초') + 배너 없이 바로 뜬 콜(OFFER #바로)"""
+    out = set()
+    for e in evs:
+        if e['type'] == 'NOTIFY':
+            m = NOTIFY_RE.match(str(e.get('note') or ''))
+            out.add(e['ts'] - (int(m.group(1)) * 1000 if m else 0))
+        elif e['type'] == 'OFFER' and offer_tags(e)['open'] == 'direct':
+            out.add(e['ts'])
+    return sorted(out)
+
+
+def gauge_check(data, master):
+    """게이지 오차: 배너로 잰 시작 vs 카드 남은 초로 구한 시작 (마스터는 기록으로 계산, 지인은 앱이 보낸 하루 요약)"""
+    if not master:
+        g = data.get('gauge')
+        return {'err_avg': g.get('err'), 'n': g.get('n')} if isinstance(g, dict) else None
+    evs = data['events']
+    errs = []
+    for i, e in enumerate(evs):
+        m = NOTIFY_RE.match(str(e.get('note') or '')) if e['type'] == 'NOTIFY' else None
+        if not m:
+            continue
+        for o in evs[i + 1:]:
+            if o['ts'] - e['ts'] > 45000 or o['type'] == 'NOTIFY':
+                break
+            if o['type'] != 'OFFER':
+                continue
+            tg = offer_tags(o)
+            if tg['open'] == 'banner' and tg['sec'] is not None:
+                errs.append(abs((e['ts'] - int(m.group(1)) * 1000) - (o['ts'] - (OFFER_WINDOW_MS - tg['sec'] * 1000))) / 1000)
+            break
+    return {'err_avg': round(sum(errs) / len(errs), 1) if errs else None, 'n': len(errs)}
+
+
+def lapse_rows(data, atlas, rows, master):
+    """흘림마다 한 줄 + 비교용 '확인한 콜' 줄. rows = dispatch_rows (확인한 콜, 묶음은 가게마다)"""
+    evs = data['events']
+    trips = build_trips(data)
+    shifts = [(x['start'], x['end'] if x.get('end') is not None else max([e['ts'] for e in evs] or [x['start']]) + 1)
+              for x in data['shifts']]
+    offs = dispatch_off_spans(evs, shifts)
+    arr = call_arrivals(evs)
+    calls = {}
+    for r in rows:   # 묶음은 같은 시각 카드들 → 콜 하나
+        calls.setdefault(r['ts'], []).append(r)
+    cts = sorted(calls)
+
+    def nxt_arrival(ts, strict):
+        sh = next(((x, y) for x, y in shifts if x <= ts < y), None)
+        a = next((x for x in arr if (x > ts if strict else x >= ts)), None)
+        if a is None or sh is None or a >= sh[1] or any(p < a and ts < q for p, q in offs):
+            return None   # 운행이 끝났거나 그사이 배차를 껐으면 비교 안 함
+        return round((a - ts) / 1000)
+
+    def nxt_call(ts):
+        t = next((x for x in cts if x > ts), None)
+        if t is None:
+            return None
+        v = calls[t]
+        fares = [r['fare'] for r in v if r['fare']]
+        return {'time': clock(t), 'min_after': round((t - ts) / 60000, 1), 'fare': sum(fares) if fares else None,
+                'bundle_n': v[0]['bundle_n'], 'ready': v[0]['ready'], 'zone': v[0]['zone'],
+                'decision': 'ACCEPT' if any(r['decision'] == 'ACCEPT' for r in v) else v[0]['decision'],
+                'stores': [r['store'] for r in v]}
+    lr = []
+    for e in evs:
+        if e['type'] != 'LAPSE':
+            continue
+        st, car = state_at(evs, trips, e['ts'])
+        lat, lng = loc(data, e)
+        dong = atlas.dong(lat, lng) if lat is not None else None
+        est = None
+        if master:
+            nt = next((x for x in reversed(evs) if x['type'] == 'NOTIFY' and e['ts'] - 2 * OFFER_WINDOW_MS <= x['ts'] <= e['ts']), None)
+            est = None if nt is None else not NOTIFY_RE.match(str(nt.get('note') or ''))
+        lr.append({'ts': e['ts'], 'time': clock(e['ts']), 'state': st, 'carrying': car, 'dong': dong, 'est': est,
+                   'next_banner_s': nxt_arrival(e['ts'], False), 'next': nxt_call(e['ts'])})
+    cr = []
+    for t in cts:
+        v = calls[t]
+        n = nxt_call(t)
+        cr.append({'ts': t, 'state': v[0]['state'], 'next_banner_s': nxt_arrival(t, True), 'next_fare': n['fare'] if n else None})
+    return lr, cr
+
+
+def lapse_summary(lr, cr):
+    """상태별: 흘림 횟수(추정 건수 따로) · 흘린 뒤 다음 배너까지 · 다음 확인 콜 단가 vs 같은 상태에서 확인한 뒤"""
+    def avg(v):
+        v = [x for x in v if x is not None]
+        return round(sum(v) / len(v)) if v else None
+
+    def block(L, C):
+        return {'lapse': len(L), 'lapse_est': sum(1 for r in L if r['est']) if any(r['est'] is not None for r in L) else None,
+                'after_lapse_next_s_med': _med(r['next_banner_s'] for r in L if r['next_banner_s'] is not None),
+                'after_lapse_next_fare_avg': avg(r['next']['fare'] for r in L if r['next']),
+                'confirm_n': len(C),
+                'after_confirm_next_s_med': _med(r['next_banner_s'] for r in C if r['next_banner_s'] is not None),
+                'after_confirm_next_fare_avg': avg(r['next_fare'] for r in C)}
+    states = sorted({r['state'] for r in lr}, key=lambda k: -sum(1 for r in lr if r['state'] == k))
+    return {'all': block(lr, cr),
+            'by_state': [dict(k=k, **block([r for r in lr if r['state'] == k], [r for r in cr if r['state'] == k])) for k in states]}
+
+
 def dispatch_report(src, d, data, atlas, now, zone, values, hint, days=LEG_HIST_DAYS):
     dvals = {x['drop_dong']: x['eff_rate_med'] for x in (values or {}).get('by_drop_dong', []) if x['n'] >= 5}
+    master = src['kind'] == 'master'
 
     def miss(x, dd):
         return [{'from_ts': m['from']} for m in (x.get('missions') or []) if isinstance(m.get('from'), (int, float))]
+
+    def lapses(x, rows):
+        """배민·새 판정(1.0.113~) 날만. 그 전 날·쿠팡(배너 인식 없음)은 None (리포트에서 흘림 행 생략)"""
+        return lapse_rows(x, atlas, rows, master) if lapse_ok(x) and platform_of(x, hint) == 'baemin' else None
     today = dispatch_rows(data, atlas, zone, dvals, miss(data, d)) if data is not None else []
+    tl = lapses(data, today) if data is not None else None
     hist = list(today)
+    hl, hc = list(tl[0]) if tl else [], list(tl[1]) if tl else []
     for i in range(1, days + 1):
         dd = d - timedelta(days=i)
         x = load_day(src, dd)
         if x is not None:
-            hist += dispatch_rows(x, atlas, zone, dvals, miss(x, dd))
-    out = {'today': dispatch_summary(today, data) if data is not None else None,
-           'hist': dispatch_summary(hist, {'events': []}),
+            r = dispatch_rows(x, atlas, zone, dvals, miss(x, dd))
+            hist += r
+            lx = lapses(x, r)
+            if lx:
+                hl += lx[0]; hc += lx[1]
+    td = dispatch_summary(today, data) if data is not None else None
+    if td is not None:
+        td['lapse'] = None if tl is None else {**lapse_summary(*tl), 'gauge': gauge_check(data, master),
+                                                'rows': [{k: v for k, v in r.items() if k != 'ts'} for r in tl[0]]}
+    hs = dispatch_summary(hist, {'events': []})
+    hs['lapse'] = lapse_summary(hl, hc) if hl or hc else None
+    out = {'today': td,
+           'hist': hs,
            'rows': [{k: r[k] for k in ('time', 'store', 'fare', 'state', 'carrying', 'open', 'wait_s', 'ready', 'surge',
                                        'bundle_n', 'sec', 'zone', 'drop', 'drop_value', 'decision', 'min_to_mission')} for r in today],
-           'note': '배차 연구: 콜이 온 순간 상태(빈손·완료 직후·픽업 직후·가게 가는 중·가게에서 대기·전달 가는 중)와 여는 방식(바로 뜸 / 배너에서 흘리다 엶), '
+           'note': '배차 연구: 콜이 온 순간 상태(빈손·완료 직후·픽업 직후·가게 가는 중·가게에서 대기·전달 가는 중)와 여는 방식(바로 뜸 / 배너 보고 30초 안·이상 확인), '
                    '콜 표시(조리완료=음식이 이미 다 돼 떠돌던 콜일 가능성, 할증, 묶음)·권 내외·도착 동네 실질 시급(drop_value, 표본 5건 이상)·결정. '
                    'hist = 오늘 포함 최근 ' + str(days + 1) + '일. 표시(#)는 앱 1.0.111부터라 그 전 날은 여는 방식·묶음·할증이 비어 있음. '
-                   '12/7 근무일까지는 배민 묶음 콜이 인식 안 돼 그 전 콜 수·수락이 적게 잡힘. 흘림(LAPSE)은 수락률에 안 들어감.'}
+                   '12/7 근무일까지는 배민 묶음 콜이 인식 안 돼 그 전 콜 수·수락이 적게 잡힘. 흘림(LAPSE)은 수락률에 안 들어감. '
+                   'lapse(앱 1.0.113~ 날만, 그 전은 null): 흘림 = 배너를 보고도 콜이 끝날 때까지 안 누름(본 적 없는 배너는 기록 안 함). '
+                   'by_state마다 흘림 수·추정 건수(lapse_est: 게이지를 못 재 처음 본 시각으로 판정, 마스터만)·흘린 뒤 다음 배너까지 중앙값(초)·다음 확인 콜 단가 vs '
+                   '같은 상태에서 확인한 뒤 다음 배너까지·다음 콜 단가. 배차 끈 구간·운행 끝을 넘는 건 비교에서 뺌. '
+                   '흘린 콜을 받았을 때의 결과는 알 수 없으니 단정하지 말 것. gauge = 게이지 오차(초, 평균)·건수, 정확도 확인용.'}
     return out
 
 
@@ -1874,7 +2052,7 @@ def main():
     day, data = analyze_day(src, d, atlas, now, hint)
     base = baseline(src, d, atlas, now, hint)
     bsum, same_b = base.pop('_bsum'), base.pop('_same')
-    out = {'version': 6, 'who': who, 'generated': datetime.now(KST).isoformat(timespec='seconds'),
+    out = {'version': 7, 'who': who, 'generated': datetime.now(KST).isoformat(timespec='seconds'),
            **day, 'baseline': base}
     if data is not None and day['summary']['deliver']:
         tb = budget(data, build_trips(data), day['summary'], now)
