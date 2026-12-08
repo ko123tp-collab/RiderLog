@@ -223,7 +223,8 @@ def lapse_tbl(lp, e):
     est = f' (그중 {a["lapse_late"]}번은 거의 끝날 때 봐서 판단할 시간이 없었어요)' if a.get('lapse_late') else ''
     rows = ''.join(f"<tr><td>{e(r['k'])}</td><td>{e(r['lapse'])}</td><td>{sec(r['after_lapse_next_s_med'])}</td><td>{won(r['after_lapse_next_fare_avg'])}</td>"
                    f"<td>{sec(r['after_confirm_next_s_med'])}</td><td>{won(r['after_confirm_next_fare_avg'])}</td></tr>" for r in lp['by_state'])
-    return (f'<p class="lead">흘린 콜은 {e(a.get("lapse"))}번이에요{est}. 흘린 뒤 다음 콜이 오기까지와 그다음 콜 단가를, 같은 상황에서 콜을 확인한 뒤와 나란히 놓았어요.</p>'
+    orders = f' 흘린 배너에 보인 건수를 합치면 {e(a["lapse_orders"])}건이에요.' if (a.get('lapse_orders') or 0) > (a.get('lapse') or 0) else ''
+    return (f'<p class="lead">흘린 콜은 {e(a.get("lapse"))}번이에요{est}.{orders} 상황은 콜이 들어온 순간 기준이에요. 흘린 뒤 다음 콜이 오기까지와 그다음 콜 단가를, 같은 상황에서 콜을 확인한 뒤와 나란히 놓았어요.</p>'
             '<table><thead><tr><th>그때 상태</th><th>흘림</th><th>흘린 뒤 다음 콜까지</th><th>그 콜 단가</th><th>확인한 뒤 다음 콜까지</th><th>그 콜 단가</th></tr></thead>'
             f'<tbody>{rows}</tbody></table>')
 

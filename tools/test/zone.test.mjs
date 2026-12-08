@@ -91,3 +91,32 @@ test('흘림은 수락률 밖·흘림별 다음 콜·배차 끔 제외', () => {
   assert.equal(j.all.after_lapse_next_s_med, 61); // 늦게 봄(48초)은 비교에서 빠짐
   assert.deepEqual(j.hour, [[50, 10]]);         // 60분 중 배차 끈 10분은 빈손에서 뺌
 });
+
+// 상태는 '콜이 온 순간' 기준 (2026-12-09 v116, 마스터: 배너가 떠 있는 동안 완료를 눌러도 배정된 콜은 안 바뀜)
+const ARRIVAL = `
+import json, sys
+sys.path.insert(0, ${JSON.stringify(path.join(ROOT, 'tools'))})
+import analyze as A
+t0 = int(A.datetime(2026, 12, 9, 20, 0, tzinfo=A.KST).timestamp() * 1000)
+E = lambda dt, ty, note=None, amount=None, store=None: {'id': dt, 'ts': t0 + dt, 'type': ty, 'note': note, 'amount': amount, 'store': store}
+evs = [E(0, 'ACCEPT', None, 4000, 1), E(120000, 'PICKUP', None, None, 1),
+       E(300000, 'NOTIFY', '+2초', 1), E(310000, 'DELIVER', None, 4000, 1),
+       E(320000, 'OFFER', '가짜국수 · 배민1건 #대기20초 #18초', 5000, 2),      # 콜은 298초에 뜸(전달 중), 연 건 완료 뒤
+       E(900000, 'NOTIFY', '+5초', 2), E(930000, 'LAPSE', None, 2)]           # 흘린 콜은 895초에 뜸
+data = {'events': evs, 'store_map': {1: {'id': 1, 'name': '가짜치킨'}}, 'shifts': [{'start': t0, 'end': t0 + 3600000}], 'points': [], 'missions': [], 'km': {}}
+atlas = A.Atlas(${JSON.stringify(path.join(ROOT, 'app/src/main/assets/atlas/atlas.json'))})
+rows = A.dispatch_rows(data, atlas, None, {}, [])
+lr, cr = A.lapse_rows(data, atlas, rows, True)
+sm = A.lapse_summary(lr, cr)
+print(json.dumps({'r': [(r['state'], r['carrying'], r['state_open'], r['arrive_s']) for r in rows],
+  'l': [(r['arrive_time'], r['n']) for r in lr], 'orders': sm['all']['lapse_orders']}, ensure_ascii=False))
+`;
+
+test('상태는 콜이 온 순간 기준·흘림 배너 건수 합', () => {
+  const r = spawnSync('python3', ['-I', '-B', '-c', ARRIVAL], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  const j = JSON.parse(r.stdout);
+  assert.deepEqual(j.r, [['전달 가는 중', 1, '완료 직후', 22]]); // 카드 남은 18초 → 22초 전에 뜬 콜
+  assert.deepEqual(j.l, [['20:14:55', 2]]);                        // NOTIFY 900초 − 5초
+  assert.equal(j.orders, 2);
+});
