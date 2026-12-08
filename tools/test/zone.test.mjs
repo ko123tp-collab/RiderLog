@@ -110,15 +110,15 @@ lr, cr = A.lapse_rows(data, atlas, rows, True)
 sm = A.lapse_summary(lr, cr)
 print(json.dumps({'r': [(r['state'], r['carrying'], r['state_open'], r['arrive_s']) for r in rows],
   'l': [(r['arrive_time'], r['n']) for r in lr], 'orders': sm['all']['lapse_orders'],
-  's': [A.state_at(evs, A.build_trips(data), t0 + 310000 + d)[0] for d in (5000, 6000)]}, ensure_ascii=False))
+  's': [A.state_at(evs, A.build_trips(data), t0 + b + d)[0] for b in (310000, 120000) for d in (20000, 21000)]}, ensure_ascii=False))
 `;
 
 test('상태는 콜이 온 순간 기준·흘림 배너 건수 합', () => {
   const r = spawnSync('python3', ['-I', '-B', '-c', ARRIVAL], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
   const j = JSON.parse(r.stdout);
-  assert.deepEqual(j.r, [['전달 가는 중', 1, '완료 직후', 22]]); // 카드 남은 18초 → 22초 전에 뜬 콜, 연 건 완료 3초 뒤(5초 안 = 완료 직후)
+  assert.deepEqual(j.r, [['전달 가는 중', 1, '완료 직후', 22]]); // 카드 남은 18초 → 22초 전에 뜬 콜, 연 건 완료 3초 뒤(20초 안 = 완료 직후)
   assert.deepEqual(j.l, [['20:14:55', 2]]);                        // NOTIFY 900초 − 5초
   assert.equal(j.orders, 2);
-  assert.deepEqual(j.s, ['완료 직후', '빈손']);                     // 완료 뒤 5초 안 / 6초
+  assert.deepEqual(j.s, ['완료 직후', '빈손', '픽업 직후', '전달 가는 중']); // 완료·픽업 뒤 20초 안 / 21초
 });
