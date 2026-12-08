@@ -162,24 +162,23 @@ class RecognizerBaselineTest {
 
     private val banner = listOf(id("신규배차_주황색_토스트바"), id("ai-mode-notification-card-0"), n("신규배달 1건을 수락해주세요"))
 
-    /** 촬영(게이지)까지 흉내 내는 진행: 화면·자리 비움·게이지 결과·tick을 시각 순서대로 */
+    /** '[신규]' 알림까지 흉내 내는 진행: 화면·자리 비움·알림·tick을 시각 순서대로 (2026-12-09 v115, 게이지 촬영 대신) */
     private sealed class Step(val dt: Long) {
         class Screen(dt: Long, val nodes: List<Recognizer.N>) : Step(dt)
         class Away(dt: Long) : Step(dt)
-        class Gauge(dt: Long, val sec: Double?) : Step(dt)
+        class Push(dt: Long) : Step(dt)
         class Tick(dt: Long) : Step(dt)
     }
 
-    private fun play(shots: Boolean, steps: List<Step>): List<String> {
+    private fun play(steps: List<Step>): List<String> {
         val r = Recognizer()
         val s = Rec()
         val t0 = 1_764_849_600_000L
         s.t0 = t0
-        if (shots) r.onShot = {}
         for (st in steps) when (st) {
             is Step.Screen -> r.onScreen(st.nodes, t0 + st.dt, s)
             is Step.Away -> r.onAway()
-            is Step.Gauge -> r.onGauge(st.sec, t0 + st.dt, s)
+            is Step.Push -> r.onPush(t0 + st.dt)
             is Step.Tick -> r.tick(t0 + st.dt, s)
         }
         return s.out
@@ -187,15 +186,17 @@ class RecognizerBaselineTest {
 
     @Test
     fun 다른_앱_갔다_와서_새_배너() {
-        val out = play(true, listOf(
-            Step.Screen(0L, banner), Step.Gauge(400L, 1.0),        // 시작 -0.6초
+        // 배민 보는 중 뜬 배너(메모 없음) → 다른 앱 → 17초에 새 '[신규]' 알림 → 20초에 돌아와 봄: 앞 콜은 알림 시각에 흘림, 새 콜
+        val out = play(listOf(
+            Step.Screen(0L, banner),
             Step.Away(5_000L),
-            Step.Screen(20_000L, banner), Step.Gauge(20_400L, 3.0), // 시작 17.4초 → 다른 콜
+            Step.Push(17_000L),
+            Step.Screen(20_000L, banner),
             Step.Screen(25_000L, callCard("가짜국수", "5,000원", "32초", "배차수락", null))
         ))
         assertEquals(listOf(
-            "NOTIFY|0|null|1|+1초|null",
-            "LAPSE|17400|null|1|null|null",
+            "NOTIFY|0|null|1|null|null",
+            "LAPSE|17000|null|1|null|null",
             "NOTIFY|20000|null|1|+3초|null",
             "OFFER|25000|가짜국수|5000|배민1건 #대기5초 #32초|null"
         ).joinToString("\n"), out.joinToString("\n"))
@@ -203,23 +204,24 @@ class RecognizerBaselineTest {
 
     @Test
     fun 같은_배너로_돌아와_열면_확인() {
-        val out = play(true, listOf(
-            Step.Screen(0L, banner), Step.Gauge(400L, 1.0),
+        // 돌아왔는데 새 알림이 없으면 같은 콜
+        val out = play(listOf(
+            Step.Screen(0L, banner),
             Step.Away(5_000L),
-            Step.Screen(15_000L, banner), Step.Gauge(15_400L, 15.8), // 시작 -0.4초 → 같은 콜
+            Step.Screen(15_000L, banner),
             Step.Screen(20_000L, callCard("가짜국수", "5,000원", "19초", "배차수락", null)),
             Step.Tick(60_000L)
         ))
         assertEquals(listOf(
-            "NOTIFY|0|null|1|+1초|null",
+            "NOTIFY|0|null|1|null|null",
             "OFFER|20000|가짜국수|5000|배민1건 #대기20초 #19초|null"
         ).joinToString("\n"), out.joinToString("\n"))
     }
 
     @Test
     fun 카드_남은_초로_앞_콜_흘림_새_콜() {
-        // 촬영 불가(대체 규칙): 돌아왔을 때 40초 안이라 같은 콜로 뒀지만, 카드 남은 초로 보면 30초에 뜬 다른 콜
-        val out = play(false, listOf(
+        // 알림 없음(푸시 꺼짐): 돌아왔을 때 같은 콜로 뒀지만, 카드 남은 초로 보면 30초에 뜬 다른 콜
+        val out = play(listOf(
             Step.Screen(0L, banner),
             Step.Away(5_000L),
             Step.Screen(30_000L, banner),
@@ -234,15 +236,83 @@ class RecognizerBaselineTest {
 
     @Test
     fun 화면_변화_없이_타이머로_흘림_확정() {
-        val out = play(true, listOf(
-            Step.Screen(0L, banner), Step.Gauge(500L, 10.0), // 시작 -9.5초, 끝 30.5초
+        val out = play(listOf(
+            Step.Push(-10_000L), Step.Away(-9_000L),
+            Step.Screen(0L, banner), // 시작 -10초, 끝 30초
             Step.Tick(31_000L),
             Step.Tick(33_000L)
         ))
         assertEquals(listOf(
             "NOTIFY|0|null|1|+10초|null",
-            "LAPSE|30500|null|1|null|null"
+            "LAPSE|30000|null|1|null|null"
         ).joinToString("\n"), out.joinToString("\n"))
+    }
+
+    // ---------- 2026-12-09 v115: '[신규]' 알림 기준 ----------
+    @Test
+    fun 알림_뒤_30초에_본_배너는_알림부터_40초() {
+        val out = play(listOf(
+            Step.Away(-1_000L),
+            Step.Push(0L), Step.Push(400L), Step.Push(900L), // 겹쳐 온 알림은 첫 알림 하나
+            Step.Screen(30_000L, banner),
+            Step.Tick(41_000L),
+            Step.Tick(42_500L)
+        ))
+        assertEquals(listOf(
+            "NOTIFY|30000|null|1|+30초|null",
+            "LAPSE|40000|null|1|null|null"
+        ).joinToString("\n"), out.joinToString("\n"))
+    }
+
+    @Test
+    fun 남은_3초_미만에_본_배너를_흘리면_늦게_봄() {
+        val out = play(listOf(
+            Step.Away(-1_000L),
+            Step.Push(0L),
+            Step.Screen(38_000L, banner),
+            Step.Tick(42_500L)
+        ))
+        assertEquals(listOf(
+            "NOTIFY|38000|null|1|+38초|null",
+            "LAPSE|40000|null|1|늦게 봄|null"
+        ).joinToString("\n"), out.joinToString("\n"))
+    }
+
+    @Test
+    fun 돌아왔는데_알림_없는_새_배너는_추정() {
+        val out = play(listOf(
+            Step.Away(0L),
+            Step.Screen(10_000L, banner),
+            Step.Tick(52_500L)
+        ))
+        assertEquals(listOf(
+            "NOTIFY|10000|null|1|추정|null",
+            "LAPSE|50000|null|1|null|null"
+        ).joinToString("\n"), out.joinToString("\n"))
+    }
+
+    @Test
+    fun 배민_보는_중_뜬_배너는_메모_없음() {
+        val out = play(listOf(
+            Step.Screen(0L, banner),
+            Step.Screen(3_000L, callCard("가짜국수", "5,000원", "37초", "배차수락", null))
+        ))
+        assertEquals(listOf(
+            "NOTIFY|0|null|1|null|null",
+            "OFFER|3000|가짜국수|5000|배민1건 #대기3초 #37초|null"
+        ).joinToString("\n"), out.joinToString("\n"))
+    }
+
+    @Test
+    fun 놓친_콜의_알림은_다음_콜에_안_쓰임() {
+        // 0초 알림(배너 못 봄 = 놓침, 기록 없음) → 60초에 배민 보는 중 새 배너: 40초 지난 알림은 버림
+        val out = play(listOf(
+            Step.Away(-1_000L),
+            Step.Push(0L),
+            Step.Screen(50_000L, listOf(n("대기 중"))),
+            Step.Screen(60_000L, banner)
+        ))
+        assertEquals(listOf("NOTIFY|60000|null|1|null|null").joinToString("\n"), out.joinToString("\n"))
     }
 
     @Test

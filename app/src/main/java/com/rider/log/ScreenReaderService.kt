@@ -5,13 +5,10 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.graphics.Bitmap
+import android.app.Notification
 import android.graphics.Rect
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
-import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import org.json.JSONArray
@@ -34,12 +31,10 @@ class ScreenReaderService : AccessibilityService() {
 
     companion object {
         const val READ_GAP_MS = 200L
-        /** 배너가 미끄러져 들어오는 동안 찍지 않게 잠깐 기다림 (12/9 실기기: 0.5초 넘게 움직임) */
-        const val SHOT_DELAY_MS = 900L
-        /** 다 내려온 배너 카드 높이(약 147px)의 하한 — 이보다 낮으면 아직 움직이는 중 */
-        const val BANNER_MIN_H = 110
-        /** 첫 촬영 뒤 다시 찍는 최대 횟수 */
-        const val SHOT_TRIES = 3
+        /** 배민은 운행 중인데 Rider Log 운행이 꺼져 있을 때 이만큼 지나면 알림 (2026-12-09 v115) */
+        const val REMIND_AFTER_MS = 5 * 60_000L
+        /** 알림을 보낸 뒤 다시 보내는 간격 */
+        const val REMIND_GAP_MS = 30 * 60_000L
         const val PREFS = "capture"
         const val BAEMIN = "com.woowahan.bros"
         const val COUPANG = "com.coupang.mobile.eats.courier"
@@ -102,23 +97,69 @@ class ScreenReaderService : AccessibilityService() {
     private var lastWalkTs = 0L
     private val recognizer = Recognizer()
     private val coupang = CoupangRecognizer()
-    private var lastRemind = 0L
 
-    /** 배달 앱은 운행 중인데 Rider Log 운행이 꺼져 있으면 알림 (30분에 한 번) */
+    /**
+     * 배달 앱은 운행 중인데 Rider Log 운행이 꺼져 있으면 알림.
+     * 2026-12-09 v115: 배민 id에는 'com.woowahan.bros:id/' 앞부분이 없어 id로 바로 찾지 못하던 문제 → 화면을 훑어 id 끝부분으로 찾음.
+     * 배민은 운행 화면(배차 켜기·끄기 버튼)을 처음 본 뒤 5분이 지나도 Rider Log 운행이 꺼져 있으면 알림, 그 뒤 30분에 한 번.
+     * 쿠팡이츠는 예전 그대로(보이면 바로, 30분에 한 번).
+     */
+    private var lastRemind = 0L
+    private var lastCheck = 0L
+    private var workSince = 0L
+    private var workSeen = 0L
+    private val remindRun = Runnable { remindLater() }
+
     private fun remindIfWorking(pkg: String) {
         val now = System.currentTimeMillis()
-        if (now - lastRemind < 30 * 60_000L) return
-        val root = try { rootInActiveWindow } catch (e: Exception) { null } ?: return
+        if (now - lastCheck < 5_000L) return // 화면 훑기는 5초에 한 번만
+        lastCheck = now
         val working = try {
-            if (pkg == COUPANG) root.packageName?.toString() == COUPANG &&
-                (root.findAccessibilityNodeInfosByText("온라인 상태입니다").isNotEmpty() || root.findAccessibilityNodeInfosByText("고객님께 배달중").isNotEmpty())
-            else root.findAccessibilityNodeInfosByViewId("$BAEMIN:id/신규배차_끄기버튼").isNotEmpty() ||
-                root.findAccessibilityNodeInfosByViewId("$BAEMIN:id/신규배차_켜기버튼").isNotEmpty()
+            if (pkg == COUPANG) {
+                val root = rootInActiveWindow ?: return
+                root.packageName?.toString() == COUPANG &&
+                    (root.findAccessibilityNodeInfosByText("온라인 상태입니다").isNotEmpty() || root.findAccessibilityNodeInfosByText("고객님께 배달중").isNotEmpty())
+            } else {
+                val root = findRoot(BAEMIN) ?: return
+                hasId(root, setOf("신규배차_끄기버튼", "신규배차_켜기버튼"), 0)
+            }
         } catch (e: Exception) {
             false
         }
         if (!working) return
-        lastRemind = now
+        if (pkg == COUPANG) {
+            if (now - lastRemind >= REMIND_GAP_MS) sendRemind(pkg)
+            return
+        }
+        workSeen = now
+        if (workSince == 0L) {
+            workSince = now
+            handler.removeCallbacks(remindRun)
+            handler.postDelayed(remindRun, REMIND_AFTER_MS)
+        } else if (now - workSince >= REMIND_AFTER_MS && now - lastRemind >= REMIND_GAP_MS) sendRemind(pkg)
+    }
+
+    /** 배민 운행 화면을 처음 본 지 5분: 그사이 Rider Log 운행을 켰거나 배민 운행 화면이 10분 넘게 안 보였으면 보내지 않음 */
+    private fun remindLater() {
+        val now = System.currentTimeMillis()
+        if (TrackingService.running || workSince == 0L) { workSince = 0L; return }
+        if (now - workSeen > 2 * REMIND_AFTER_MS) { workSince = 0L; return }
+        if (now - lastRemind >= REMIND_GAP_MS) sendRemind(BAEMIN)
+    }
+
+    /** id 끝부분(':id/' 뒤)이 맞는 노드가 있는가 (배민은 앞부분 없이 오기도 함) */
+    private fun hasId(node: AccessibilityNodeInfo, ids: Set<String>, depth: Int): Boolean {
+        if (depth > MAX_DEPTH) return false
+        node.viewIdResourceName?.let { if (it.substringAfter(":id/") in ids) return true }
+        for (i in 0 until node.childCount) {
+            val ch = try { node.getChild(i) } catch (e: Exception) { null } ?: continue
+            if (hasId(ch, ids, depth + 1)) return true
+        }
+        return false
+    }
+
+    private fun sendRemind(pkg: String) {
+        lastRemind = System.currentTimeMillis()
         val nm = getSystemService(android.app.NotificationManager::class.java) ?: return
         nm.createNotificationChannel(android.app.NotificationChannel("remind", "운행 알림", android.app.NotificationManager.IMPORTANCE_HIGH))
         val pi = android.app.PendingIntent.getActivity(
@@ -150,21 +191,20 @@ class ScreenReaderService : AccessibilityService() {
 
     override fun onInterrupt() {}
 
-    // ---------- 흘림 판정 (2026-12-09 v113): 배너 게이지 촬영·1초 tick·배민 화면 떠남 ----------
+    // ---------- 흘림 판정 (2026-12-09 v113, v115 '[신규]' 알림): 1초 tick·배민 화면 떠남 ----------
     private val screenOff = object : BroadcastReceiver() {
         override fun onReceive(c: Context?, i: Intent?) { recognizer.onAway() }
     }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        // 화면 촬영은 안드로이드 11(API 30)+. 그 아래는 onShot이 없어 인식기가 대체 규칙(처음 본 시각)을 씀
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) recognizer.onShot = { handler.postDelayed({ shoot(0) }, SHOT_DELAY_MS) }
         try { registerReceiver(screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF)) } catch (e: Exception) {}
     }
 
     override fun onDestroy() {
         try { unregisterReceiver(screenOff) } catch (e: Exception) {}
         handler.removeCallbacks(tickRun)
+        handler.removeCallbacks(remindRun)
         super.onDestroy()
     }
 
@@ -189,94 +229,10 @@ class ScreenReaderService : AccessibilityService() {
         handler.postDelayed(tickRun, 1000L)
     }
 
-    /**
-     * 배너 게이지 촬영 (API 30+). 2026-12-09 실기기: 배너는 위에서 미끄러져 내려오며 0.5초 넘게 움직임(처음엔 높이 0~55px, 다 뜨면 약 147px)
-     * → 다 내려온 뒤(높이 110px 이상, 찍기 전후 위치가 같을 때)만 잼. 아니면 다시(최대 3번 더), 간격 제한도 1초 뒤 다시. 그 밖의 실패는 대체 규칙
-     */
-    @android.annotation.TargetApi(Build.VERSION_CODES.R)
-    private fun shoot(tries: Int) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return gauge(null, System.currentTimeMillis(), "sdk")
-        fun again(why: String, wait: Long) {
-            if (tries < SHOT_TRIES) handler.postDelayed({ shoot(tries + 1) }, wait) else gauge(null, System.currentTimeMillis(), why)
-        }
-        val b0 = bannerBounds() ?: return again("nobanner", 400L)
-        if (b0.first.height() < BANNER_MIN_H) return again("short", 400L)
-        val asked = System.currentTimeMillis()
-        try {
-            takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : AccessibilityService.TakeScreenshotCallback {
-                override fun onSuccess(res: AccessibilityService.ScreenshotResult) {
-                    var sec: Double? = null
-                    var info: JSONObject? = null
-                    var why = "measure"
-                    val shotTs = wallOf(res.timestamp, asked)
-                    val hb = res.hardwareBuffer
-                    try {
-                        val b1 = bannerBounds()
-                        val card = b0.first
-                        if (b1 == null || kotlin.math.abs(b1.first.top - card.top) > 8 || kotlin.math.abs(b1.first.height() - card.height()) > 8) {
-                            why = "moving"
-                        } else {
-                            // 하드웨어 비트맵은 바로 못 읽어서 소프트웨어로 복사, 쓰고 즉시 버림 (저장·전송 안 함)
-                            val hw = Bitmap.wrapHardwareBuffer(hb, res.colorSpace)
-                            val bmp = hw?.copy(Bitmap.Config.ARGB_8888, false)
-                            hw?.recycle()
-                            if (bmp == null) why = "bitmap"
-                            else try {
-                                val (m, dbg) = Gauge.measure(bmp, card, b0.second)
-                                info = dbg
-                                if (m != null) { sec = m.ratio * Recognizer.OFFER_WINDOW_MS / 1000.0; dbg.put("sec", sec) }
-                            } finally { bmp.recycle() }
-                        }
-                    } catch (e: Exception) {
-                        why = "error:" + e.javaClass.simpleName
-                    } finally {
-                        try { hb.close() } catch (e: Exception) {}
-                    }
-                    if (sec == null && why == "moving") return again("moving", 1000L)
-                    gauge(sec, shotTs, if (sec == null) why else null, info)
-                }
-
-                override fun onFailure(code: Int) {
-                    if (code == AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT) again("code$code", 1000L)
-                    else gauge(null, System.currentTimeMillis(), "code$code")
-                }
-            })
-        } catch (e: Exception) {
-            gauge(null, System.currentTimeMillis(), "error")
-        }
-    }
-
-    /** 측정 결과를 인식기에 넘기고, 화면 기록에 측정값(전환 지점·폭·비율·지난 초)이나 실패 이유만 남김 */
-    private fun gauge(sec: Double?, shotTs: Long, fail: String?, info: JSONObject? = null) {
-        val sink = baeminSink()
-        if (sink != null) try { recognizer.onGauge(sec, shotTs, sink) } catch (e: Exception) {}
-        if (TrackingService.running) write((info ?: JSONObject()).put("ts", shotTs).put("pkg", BAEMIN).put("kind", "gauge").apply { if (fail != null) put("fail", fail) })
-        ensureTick()
-    }
-
-    /** 촬영 시각(부팅 기준)을 벽시계로. 기준이 기기마다 달라 그럴듯한 쪽을 고르고, 아니면 결과 받은 시각 */
-    private fun wallOf(t: Long, asked: Long): Long {
-        val now = System.currentTimeMillis()
-        val c = listOf(t to SystemClock.uptimeMillis(), t to SystemClock.elapsedRealtime(), t / 1_000_000 to SystemClock.elapsedRealtime(), t / 1_000_000 to SystemClock.uptimeMillis())
-        for ((v, base) in c) { val w = now - (base - v); if (w in (asked - 300)..(now + 50)) return w }
-        return now
-    }
-
-    /** 지금 배민 화면의 배너 카드 좌표와 오른쪽 아이콘 좌표 (배너는 화면 위·중간 등 위치가 바뀌므로 매번 노드에서) */
-    private fun bannerBounds(): Pair<Rect, Rect?>? {
-        val root = findRoot(BAEMIN) ?: return null
-        fun rectOf(vid: String): Rect? {
-            val n = try { root.findAccessibilityNodeInfosByViewId("$BAEMIN:id/$vid").firstOrNull() } catch (e: Exception) { null } ?: return null
-            return Rect().also { n.getBoundsInScreen(it) }
-        }
-        val card = listOf("ai-mode-notification-card-0", "ai-mode-notification-item-0").firstNotNullOfOrNull { v -> rectOf(v)?.takeIf { it.width() > 50 } } ?: return null
-        return card to rectOf("신규배차_주황색_토스트바_아이콘")?.takeIf { it.width() > 0 }
-    }
-
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val ev = event ?: return
         val pkg = ev.packageName?.toString() ?: return
-        // 배민을 떠나 다른 앱(Rider Log 포함)으로 넘어감 → 돌아와서 보이는 배너는 다시 잰다 (알림창·키보드는 떠난 걸로 안 봄)
+        // 배민을 떠나 다른 앱(Rider Log 포함)으로 넘어감 → 돌아와서 보이는 배너는 다시 판정 (알림창·키보드는 떠난 걸로 안 봄)
         if (ev.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && pkg != BAEMIN && pkg != "com.android.systemui") {
             val act = try { rootInActiveWindow?.packageName?.toString() } catch (e: Exception) { null }
             if (act != null && act != BAEMIN) recognizer.onAway()
@@ -292,16 +248,33 @@ class ScreenReaderService : AccessibilityService() {
         val selected = prefs.getStringSet("apps", emptySet()) ?: emptySet()
         if (pkg !in selected) return
         if (!TrackingService.running) { // 운행 중에만 기록. 대신 배민이 운행 중이면 알려 줌
-            if (isAuto(pkg)) remindIfWorking(pkg)
+            if (isAuto(pkg) && ev.eventType != AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED) remindIfWorking(pkg)
             return
         }
+        workSince = 0L
 
         val now = System.currentTimeMillis()
         when (ev.eventType) {
             AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED -> {
+                // 이벤트 글자는 비어 오므로 알림 객체의 제목·내용에서 읽음 (2026-12-09 v115). 가림 규칙 그대로
+                val raw = ArrayList<String>()
+                for (t in ev.text) if (t != null && t.isNotBlank()) raw.add(t.toString())
+                val n = try { ev.parcelableData as? Notification } catch (e: Exception) { null }
+                val o = JSONObject().put("ts", now).put("pkg", pkg).put("kind", "noti")
+                if (n != null) try {
+                    val x = n.extras
+                    x?.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.takeIf { it.isNotBlank() }?.let { o.put("title", redact(it)); raw.add(it) }
+                    (x?.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: x?.getCharSequence(Notification.EXTRA_TEXT))?.toString()?.takeIf { it.isNotBlank() }?.let { o.put("body", redact(it)); raw.add(it) }
+                    if (raw.isEmpty()) n.tickerText?.toString()?.takeIf { it.isNotBlank() }?.let { raw.add(it) }
+                } catch (e: Exception) {
+                }
                 val texts = JSONArray()
                 for (t in ev.text) if (t != null) texts.put(redact(t.toString()))
-                write(JSONObject().put("ts", now).put("pkg", pkg).put("kind", "noti").put("text", texts))
+                write(o.put("text", texts))
+                // 배민커넥트 '[신규]' 알림 = 콜이 뜬 시각 (판정에는 시각만 씀)
+                if (pkg == BAEMIN && raw.any { it.contains("[신규]") }) {
+                    try { recognizer.onPush(now) } catch (e: Exception) {}
+                }
             }
             AccessibilityEvent.TYPE_VIEW_CLICKED -> {
                 // 사용자가 배민에서 누른 버튼 (수락, 가게 도착, 픽업 완료 등) — 가장 확실한 신호
@@ -387,11 +360,11 @@ class ScreenReaderService : AccessibilityService() {
 
     private var doorNext = false
 
-    /** inBanner: 콜 알림 배너 아래는 이름 없는 노드까지 전부 화면 기록에 남김 (게이지 노드 찾기·정확도 확인용, 2026-12-09) */
+    /** inBanner: 콜 알림 배너 아래는 이름 없는 노드까지 전부 화면 기록에 남김 (정확도 확인용, 2026-12-09) */
     private fun walk(node: AccessibilityNodeInfo, depth: Int, out: JSONArray, sig: StringBuilder, raw: ArrayList<Recognizer.N>, inBanner: Boolean) {
         if (out.length() >= MAX_NODES || depth > MAX_DEPTH) return
         val id = node.viewIdResourceName
-        val banner = inBanner || id?.endsWith(":id/신규배차_주황색_토스트바") == true
+        val banner = inBanner || id?.substringAfter(":id/") == "신규배차_주황색_토스트바"
         val idl = id?.lowercase() ?: ""
         // 로그인 화면(아이디·비밀번호)과 비밀번호 칸은 아예 읽지 않음
         val secret = node.isPassword || idl.contains("login") || idl.contains("password")
@@ -450,79 +423,5 @@ class ScreenReaderService : AccessibilityService() {
             FileWriter(f, true).use { it.write(o.toString() + "\n") }
         } catch (e: Exception) {
         }
-    }
-}
-
-/**
- * 콜 알림 배너 게이지 읽기 (2026-12-09 v113).
- * 배너 카드의 글자·아이콘이 없는 위·아래 가장자리 안쪽 가로줄을 왼쪽→오른쪽으로 훑어,
- * 진한 주황(왼쪽, 지난 시간)이 연한 주황(오른쪽)으로 바뀌는 지점 ÷ 카드 폭 = 지난 비율.
- * 배민은 다크 모드가 없지만 고정 색값 대신 '밝기가 확 바뀌는 지점'을 찾는다.
- */
-object Gauge {
-    class M(val x: Int, val width: Int, val ratio: Double)
-
-    /** 한 줄 훑은 결과: 밝기 최저·최고, 모양 맞음 비율(fit), 자르는 점(k, 줄 안 위치) */
-    class Scan(val lo: Double, val hi: Double, val fit: Double, val k: Int) {
-        fun json(): JSONObject = JSONObject().put("lo", Math.round(lo)).put("hi", Math.round(hi)).put("fit", Math.round(fit * 100) / 100.0).put("k", k)
-    }
-
-    /** 한 줄 픽셀(ARGB, 카드 왼쪽 끝~오른쪽 끝)을 end(아이콘 앞)까지 훑음 */
-    fun scan(row: IntArray, end: Int = row.size): Scan? {
-        val w = row.size
-        if (w < 40) return null
-        val lum = DoubleArray(w) { val p = row[it]; 0.299 * ((p shr 16) and 255) + 0.587 * ((p shr 8) and 255) + 0.114 * (p and 255) }
-        val m = maxOf(3, w / 25) // 둥근 모서리
-        val a = m; val b = minOf(w - m, end)
-        if (b - a < 20) return null
-        val sm = DoubleArray(w)
-        for (i in a until b) { var s = 0.0; var c = 0; for (k in maxOf(a, i - 2)..minOf(b - 1, i + 2)) { s += lum[k]; c++ }; sm[i] = s / c }
-        var lo = Double.MAX_VALUE; var hi = -1.0
-        for (i in a until b) { lo = minOf(lo, sm[i]); hi = maxOf(hi, sm[i]) }
-        val thr = (lo + hi) / 2
-        // 왼쪽은 진함(밝기 < thr), 오른쪽은 연함이 가장 잘 맞는 자르는 점
-        val n = b - a
-        var lightLeft = 0
-        var darkRight = 0
-        for (i in a until b) if (sm[i] < thr) darkRight++
-        var best = -1; var bestK = a
-        for (k in a..b) {
-            val score = (k - a - lightLeft) + (n - (k - a) - darkRight)
-            if (score > best) { best = score; bestK = k }
-            if (k < b) { if (sm[k] < thr) darkRight-- else lightLeft++ }
-        }
-        return Scan(lo, hi, best.toDouble() / n, bestK)
-    }
-
-    /** 전환 비율. 대비가 약하거나 '왼쪽 진함·오른쪽 연함' 모양이 아니면 null */
-    fun ratio(row: IntArray, end: Int = row.size): Double? {
-        val s = scan(row, end) ?: return null
-        if (s.hi - s.lo < 25 || s.fit < 0.9) return null
-        return s.k.toDouble() / row.size
-    }
-
-    /** 카드 위·아래 가장자리 안쪽 두 줄, 아이콘 앞까지. 측정값(M)과 화면 기록용 숫자(픽셀 없음) */
-    fun measure(bmp: Bitmap, card: Rect, icon: Rect?): Pair<M?, JSONObject> {
-        val dbg = JSONObject().put("b", "${card.left},${card.top},${card.right},${card.bottom}")
-        val l = maxOf(0, card.left); val r = minOf(bmp.width, card.right)
-        val w = r - l
-        if (w < 40) return null to dbg.put("why", "width")
-        val end = if (icon != null && icon.left in (l + 1) until r) icon.left - l - 8 else w
-        dbg.put("end", end)
-        val inset = maxOf(3, card.height() / 8)
-        val ys = listOf(card.top + inset, card.bottom - 1 - inset).filter { it in 0 until bmp.height }
-        val rows = JSONArray()
-        val got = ArrayList<Double>()
-        for (y in ys) {
-            val row = IntArray(w); bmp.getPixels(row, 0, w, l, y, w, 1)
-            scan(row, end)?.let { rows.put(it.json().put("y", y)) }
-            ratio(row, end)?.let { got.add(it) }
-        }
-        dbg.put("rows", rows)
-        if (got.isEmpty()) return null to dbg.put("why", "shape")
-        if (got.size == 2 && kotlin.math.abs(got[0] - got[1]) > 0.05) return null to dbg.put("why", "rows")
-        val ratio = got.average()
-        dbg.put("x", l + (ratio * w).toInt()).put("w", w).put("ratio", Math.round(ratio * 1000) / 1000.0)
-        return M(l + (ratio * w).toInt(), w, ratio) to dbg
     }
 }

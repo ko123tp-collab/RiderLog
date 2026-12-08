@@ -48,7 +48,8 @@ test('권역 판정·권 내 수락률', () => {
   assert.deepEqual(j.ex, [true, true, true, true, false]);
 });
 
-// 흘림 (2026-12-09 v113): 흘림은 권 내 수락률에 안 들어가고, 흘림마다 다음 배너·다음 확인 콜을 붙여 '확인한 뒤'와 비교. 배차 끈 구간은 빈손에서 뺌
+// 흘림 (2026-12-09 v113, v115): 흘림은 권 내 수락률에 안 들어가고, 흘림마다 다음 배너·다음 확인 콜을 붙여 '확인한 뒤'와 비교.
+// '늦게 봄'(남은 3초 미만에 처음 봄)은 흘림 수엔 넣고 비교에선 뺌. 배차 끈 구간은 빈손에서 뺌
 const LAPSE = `
 import json, sys
 sys.path.insert(0, ${JSON.stringify(path.join(ROOT, 'tools'))})
@@ -57,7 +58,8 @@ t0 = int(A.datetime(2026, 12, 9, 20, 0, tzinfo=A.KST).timestamp() * 1000)
 E = lambda dt, ty, note=None, amount=None: {'id': dt, 'ts': t0 + dt, 'type': ty, 'note': note, 'amount': amount}
 evs = [E(0, 'NOTIFY', '+2초', 1), E(38000, 'LAPSE', None, 1), E(100000, 'NOTIFY', '+1초', 1),
        E(105000, 'OFFER', '가짜국수 · 배민1건 #대기5초 #34초', 4000), E(107000, 'REJECT', '가짜국수 · 거절'),
-       E(200000, 'NOTIFY', None, 1), E(240000, 'LAPSE', None, 1),
+       E(150000, 'NOTIFY', '+38초', 1), E(152000, 'LAPSE', '늦게 봄', 1),
+       E(200000, 'NOTIFY', '추정', 1), E(240000, 'LAPSE', None, 1),
        E(300000, 'DISPATCH_OFF'), E(900000, 'DISPATCH_ON')]
 data = {'events': evs, 'store_map': {}, 'shifts': [{'start': t0, 'end': t0 + 3600000}], 'points': [], 'missions': [], 'km': {}}
 atlas = A.Atlas(${JSON.stringify(path.join(ROOT, 'app/src/main/assets/atlas/atlas.json'))})
@@ -68,9 +70,9 @@ lr, cr = A.lapse_rows(data, atlas, rows, True)
 sm = A.lapse_summary(lr, cr)
 mk = A.market(data, A.build_trips(data), atlas, t0 + 3600000, 'baemin')
 print(json.dumps({'offers': len(offers), 'counted': sum(v for k, v in c.items() if k != 'night_free'),
-  'lapse': [(r['next_banner_s'], r['est'], r['next'] and r['next']['fare'], r['state']) for r in lr],
+  'lapse': [(r['next_banner_s'], r['est'], r['late'], r['next'] and r['next']['fare'], r['state']) for r in lr],
   'confirm': [(r['next_banner_s'], r['next_fare']) for r in cr], 'all': sm['all'], 'ok': A.lapse_ok(data),
-  'gauge': A.gauge_check(data, True), 'hour': [(h['free_min'], h['off_min']) for h in mk['hours']]}, ensure_ascii=False))
+  'hour': [(h['free_min'], h['off_min']) for h in mk['hours']]}, ensure_ascii=False))
 `;
 
 test('흘림은 수락률 밖·흘림별 다음 콜·배차 끔 제외', () => {
@@ -80,10 +82,12 @@ test('흘림은 수락률 밖·흘림별 다음 콜·배차 끔 제외', () => {
   assert.equal(j.offers, 1);                    // 콜 제안만 — 흘림 2건은 안 들어감
   assert.equal(j.counted, 1);
   assert.equal(j.ok, true);
-  assert.deepEqual(j.lapse, [[61, false, 4000, '빈손'], [null, true, null, '빈손']]); // 두 번째는 그 뒤 배너 없음·추정
-  assert.deepEqual(j.confirm, [[95, null]]);    // 확인한 뒤 다음 배너(200초 NOTIFY)까지 95초
-  assert.equal(j.all.lapse, 2);
+  // 두 번째는 늦게 봄(그 뒤 200초 배너까지 48초), 세 번째는 그 뒤 배너 없음·추정
+  assert.deepEqual(j.lapse, [[61, false, false, 4000, '빈손'], [48, false, true, null, '빈손'], [null, true, false, null, '빈손']]);
+  assert.deepEqual(j.confirm, [[7, null]]);     // 확인한 뒤 다음 배너(150초 NOTIFY − 38초 = 112초)까지 7초
+  assert.equal(j.all.lapse, 3);
+  assert.equal(j.all.lapse_late, 1);
   assert.equal(j.all.lapse_est, 1);
-  assert.deepEqual(j.gauge, { err_avg: 0, n: 1 }); // 게이지 시작 99초, 카드 105-(40-34)=99초
+  assert.equal(j.all.after_lapse_next_s_med, 61); // 늦게 봄(48초)은 비교에서 빠짐
   assert.deepEqual(j.hour, [[50, 10]]);         // 60분 중 배차 끈 10분은 빈손에서 뺌
 });
