@@ -11,6 +11,9 @@ package com.rider.log
  *  - 묶음 콜('2건 모두 수락'): 픽업지마다 콜·수락·거절을 따로 남김
  *    2026-12-08: 묶음 콜 카드는 #신규묶음배차_카드 + #신규배차_모두수락버튼 (11/28부터 이 카드를 못 읽고 있었음).
  *    수락하면 확인 문구 없이 카드만 사라짐 → 보류 후 새 주문번호로 수락 확정
+ *  - 2026-12-08 배차 연구용: 콜 알림 배너('신규배달 N건을 수락해주세요') 뜸 NOTIFY / 안 열고 사라짐 LAPSE(흘림, 메모=떠 있던 초),
+ *    배차 켜기·끄기 DISPATCH_ON/OFF, 콜 메모 끝에 표시(#바로·#대기N초, #조리완료, #할증:기상, #묶음N, #N초).
+ *    묶음 콜은 카드마다 자기 전달지를 붙임
  *  - 미션: '진행 배달미션' 카드 / 마이페이지 배달미션 목록 → Sink.mission (건수·금액 단계, 시간대, 배민 진행 숫자)
  *  - 도착: #ai-mode-delivery-status-cta-button 글자가 '가게 도착' → '픽업 완료'로 바뀜
  *  - 조리완료: 가게 상태 '조리완료' 표시
@@ -35,7 +38,17 @@ class Recognizer {
     /** 수락이 확인된 가게: 처음 뜨는 새 주문번호는 이 수락 몫 (보류 건과 헷갈리지 않게) */
     private val confirmed = ArrayList<Pair<String, Long>>()
     private val seenCodes = HashSet<String>()
-    private var offerExtra: List<Pair<String, Int?>> = emptyList()
+    private var offerExtra: List<Triple<String, Int?, String?>> = emptyList()
+
+    // 배차 연구 (2026-12-08)
+    private val bannerRe = Regex("신규배달\\s*(\\d+)\\s*건을\\s*수락해주세요")
+    private val bundleNRe = Regex("(\\d+)\\s*건\\s*모두\\s*수락")
+    private var bannerStart = 0L
+    private var bannerN = 0
+    private var bannerGone = 0L
+    private var bannerOpened = false
+    private var openWaitMs = -1L
+    private var dispatchOn: Boolean? = null
     private var offerRejected = false
     private var lastMissionSig = ""
 
@@ -228,6 +241,12 @@ class Recognizer {
 
         // ---------- 콜 ----------
         val card = "신규배차_카드" in ids || "신규묶음배차_카드" in ids
+
+        // ---------- 배차 켜기·끄기, 콜 알림 배너(흘리기) — 배차 연구 2026-12-08 ----------
+        val on = if ("신규배차_끄기버튼" in ids) true else if ("신규배차_켜기버튼" in ids) false else null
+        if (on != null && on != dispatchOn) { sink.autoEvent(if (on) "DISPATCH_ON" else "DISPATCH_OFF", now, null, null, null, null); dispatchOn = on }
+        trackBanner(texts.firstNotNullOfOrNull { bannerRe.find(it)?.groupValues?.get(1)?.toIntOrNull() }, card, now, sink)
+
         if (card) {
             val store = pickStore(nodes)
             val amount = fare(afterAll(nodes, "배달료").lastOrNull())
@@ -243,22 +262,35 @@ class Recognizer {
                 offerAccepted = false
                 offerRejected = false
                 val kind = texts.firstOrNull { it.startsWith("배민") } ?: ""
-                offerAddr = looksAddr(after(nodes, "전달지"))
-                sink.autoEvent("OFFER", now, store, amount, kind, offerAddr)
-                // 묶음 콜('N건 모두 수락'): 마지막 픽업지 말고 나머지도 따로
-                val bundle = texts.any { it.contains("모두 수락") }
-                val ss = if (bundle) afterAll(nodes, "픽업지") else emptyList()
-                val fs = afterAll(nodes, "배달료")
-                offerExtra = (0 until ss.size - 1).mapNotNull { k -> ss[k]?.takeIf { it != store }?.let { it to fare(fs.getOrNull(k)) } }
-                for ((s2, a2) in offerExtra) sink.autoEvent("OFFER", now, s2, a2, kind, null)
+                // 묶음 콜('N건 모두 수락'): 카드마다 가게·배달료·전달지·표시를 따로 (마지막 카드가 대표)
+                val bundleN = texts.firstNotNullOfOrNull { bundleNRe.find(it)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { n -> n > 0 } }
+                val bundle = bundleN != null || texts.any { it.contains("모두 수락") }
+                val cards = cardParts(nodes)
+                val head = if (openWaitMs >= 0) "#대기${openWaitMs / 1000}초" else "#바로"
+                openWaitMs = -1L
+                fun tags(c: CardPart?) = listOfNotNull(
+                    head,
+                    if (c?.ready == true) "#조리완료" else null,
+                    c?.surge?.let { "#할증:$it" },
+                    if (bundle) "#묶음${bundleN ?: cards.size}" else null,
+                    sec?.let { "#${it}초" }
+                ).joinToString(" ")
+                val last = cards.lastOrNull()
+                offerAddr = if (bundle) last?.addr ?: looksAddr(after(nodes, "전달지")) else looksAddr(after(nodes, "전달지"))
+                val note0 = if (bundle) "배민묶음, 전달지, ${offerAddr ?: "?"} ${tags(last)}" else "$kind ${tags(last)}".trim()
+                sink.autoEvent("OFFER", now, store, amount, note0, offerAddr)
+                val extraCards = if (!bundle) emptyList() else cards.dropLast(1).filter { it.store != null && it.store != store }
+                offerExtra = extraCards.map { Triple(it.store!!, it.fare, it.addr) }
+                for (c in extraCards) sink.autoEvent("OFFER", now, c.store, c.fare, "배민묶음, 전달지, ${c.addr ?: "?"} ${tags(c)}", c.addr)
             }
+            openWaitMs = -1L // 같은 콜 화면이 다시 잡힌 경우: 대기 시간은 처음 연 콜에만
             if (sec != null) offerLastSec = sec
             if (!offerAccepted && texts.any { it == "거절됨" }) offerRejected = true
             if (!offerAccepted && (btn.contains("수락됨") || texts.any { it.contains("배달리스트에 추가되었습니다") })) {
                 offerAccepted = true
                 sink.autoEvent("ACCEPT", now, store, amount, null, offerAddr)
                 if (store != null) confirmed.add(store to now)
-                for ((s2, a2) in offerExtra) { accept(s2, now, a2, null, sink); confirmed.add(s2 to now) }
+                for ((s2, a2, d2) in offerExtra) { accept(s2, now, a2, d2, sink); confirmed.add(s2 to now) }
             }
         } else if (offerKey != null) {
             finishOffer(texts, now, sink)
@@ -330,6 +362,44 @@ class Recognizer {
         }
     }
 
+    /** 콜 카드 한 장 (묶음이면 여러 장): 가게·배달료·전달지·조리완료·할증 표시 */
+    private class CardPart(val store: String?, val fare: Int?, val addr: String?, val ready: Boolean, val surge: String?)
+
+    private fun cardParts(nodes: List<N>): List<CardPart> {
+        val starts = nodes.indices.filter { nodes[it].id == "신규배차_카드" || nodes[it].id == "신규묶음배차_카드" }
+        return starts.mapIndexed { k, a ->
+            val seg = nodes.subList(a, if (k + 1 < starts.size) starts[k + 1] else nodes.size)
+            val t = seg.map { it.t.trim() }
+            val pi = t.indexOf("프로모션")
+            val surge = if (pi >= 0) t.drop(pi + 1).firstOrNull { it.isNotBlank() }?.takeIf { it.length <= 8 && fare(it) == null && it !in STOPS } else null
+            CardPart(afterAll(seg, "픽업지").firstOrNull(), fare(afterAll(seg, "배달료").firstOrNull()), looksAddr(after(seg, "전달지")), t.any { it == "조리완료" }, surge)
+        }
+    }
+
+    /** 콜 알림 배너: 뜨면 NOTIFY, 카드가 열리면 그때까지 걸린 시간을 콜 메모(#대기N초)로, 안 열고 3초 넘게 사라지면 LAPSE(흘림) */
+    private fun trackBanner(n: Int?, card: Boolean, now: Long, sink: Sink) {
+        if (n != null) {
+            if (bannerStart == 0L) { bannerStart = now; bannerN = n; bannerOpened = false; sink.autoEvent("NOTIFY", now, null, n, null, null) }
+            else bannerN = maxOf(bannerN, n)
+            bannerGone = 0L
+        }
+        if (bannerStart == 0L) return
+        if (card) {
+            if (!bannerOpened) { bannerOpened = true; openWaitMs = now - bannerStart }
+            if (n == null) endBanner()
+            return
+        }
+        if (n == null) {
+            if (bannerGone == 0L) bannerGone = now
+            else if (now - bannerGone >= 3_000L) {
+                if (!bannerOpened) sink.autoEvent("LAPSE", bannerGone, null, bannerN, "${(bannerGone - bannerStart) / 1000}초", null)
+                endBanner()
+            }
+        }
+    }
+
+    private fun endBanner() { bannerStart = 0L; bannerN = 0; bannerGone = 0L; bannerOpened = false }
+
     private fun finishOffer(texts: List<String>, now: Long, sink: Sink) {
         if (offerKey == null) return
         val store = offerKey?.substringBefore("|")
@@ -337,14 +407,14 @@ class Recognizer {
         if (!offerAccepted) {
             if (texts.any { it.contains("배달리스트에 추가되었습니다") }) {
                 sink.autoEvent("ACCEPT", now, store, null, null, offerAddr)
-                for (s in offerExtra) accept(s.first, now, s.second, null, sink)
+                for (s in offerExtra) accept(s.first, now, s.second, s.third, sink)
                 all.forEach { confirmed.add(it to now) }
             } else if (offerLastSec <= 3 || offerRejected || all.isEmpty()) {
                 sink.autoEvent("REJECT", now, store, null, if (offerLastSec <= 3) "시간초과" else "거절", null)
                 for (s in offerExtra) sink.autoEvent("REJECT", now, s.first, null, if (offerLastSec <= 3) "시간초과" else "거절", null)
             } else {
                 // 수락 표시 없이 사라짐: 주문 화면에 새 주문으로 뜨는지 보고 정함
-                all.forEachIndexed { k, s -> pending.add(Pending(s, now, if (k == 0) offerAddr else null)) }
+                all.forEachIndexed { k, s -> pending.add(Pending(s, now, if (k == 0) offerAddr else offerExtra.getOrNull(k - 1)?.third)) }
             }
         }
         offerKey = null
@@ -357,5 +427,6 @@ class Recognizer {
     companion object {
         const val PENDING_MS = 60 * 60_000L
         private val BADGES = setOf("조리완료", "깨지기 쉬움", "B마트", "배민배달")
+        private val STOPS = setOf("배민배달", "총 합계", "거절", "모두 거절", "픽업지", "전달지", "배달료")
     }
 }

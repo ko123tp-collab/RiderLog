@@ -55,13 +55,13 @@ class RecognizerBaselineTest {
         for ((dt, nodes) in seq) r.onScreen(nodes, t0 + dt, s)
 
         val expected = listOf(
-            "OFFER|0|가짜치킨|3500|배민1건|가짜로 12",
+            "OFFER|0|가짜치킨|3500|배민1건 #바로 #25초|가짜로 12",
             "ACCEPT|3000|가짜치킨|3500|null|가짜로 12",
             "ARRIVE|180000|가짜치킨|null|A1B2|null",
             "READY|180000|가짜치킨|null|A1B2|null",
             "PICKUP|300000|가짜치킨|null|A1B2|null",
             "DELIVER|900000|가짜치킨|3500|A1B2|가짜로 12",
-            "OFFER|960000|가짜분식|4000|배민1건|null",
+            "OFFER|960000|가짜분식|4000|배민1건 #바로 #2초|null",
             "REJECT|975000|가짜분식|null|시간초과|null",
             "END"
         )
@@ -86,7 +86,7 @@ class RecognizerBaselineTest {
             2_000L to listOf(n("대기 중")),
             660_000L to order("가짜국수", "Q1W2", listOf(n("가게 도착")))
         ))
-        assertEquals(listOf("OFFER|0|가짜국수|5000|배민1건|null", "ACCEPT|2000|가짜국수|null|null|null").joinToString("\n"), out.joinToString("\n"))
+        assertEquals(listOf("OFFER|0|가짜국수|5000|배민1건 #바로 #38초|null", "ACCEPT|2000|가짜국수|null|null|null").joinToString("\n"), out.joinToString("\n"))
     }
 
     @Test
@@ -99,8 +99,8 @@ class RecognizerBaselineTest {
             2_000L + Recognizer.PENDING_MS + 1_000L to listOf(n("대기 중"))
         ))
         assertEquals(listOf(
-            "OFFER|0|가짜국수|5000|배민1건|null",
-            "OFFER|100000|가짜떡집|4000|배민1건|null",
+            "OFFER|0|가짜국수|5000|배민1건 #바로 #38초|null",
+            "OFFER|100000|가짜떡집|4000|배민1건 #바로 #30초|null",
             "REJECT|101000|가짜떡집|null|거절|null",
             "REJECT|2000|가짜국수|null|거절|null"
         ).joinToString("\n"), out.joinToString("\n"))
@@ -123,10 +123,38 @@ class RecognizerBaselineTest {
             120_000L to order("가짜피자", "D2D2", listOf(n("가게 도착")))
         ))
         assertEquals(listOf(
-            "OFFER|0|가짜피자|5060|배민배달|[주소]",
-            "OFFER|0|가짜치킨|5540|배민배달|null",
-            "ACCEPT|2000|가짜치킨|null|null|null",
+            "DISPATCH_ON|0|null|null|null|null",
+            "OFFER|0|가짜피자|5060|배민묶음, 전달지, [주소] #바로 #묶음2 #31초|[주소]",
+            "OFFER|0|가짜치킨|5540|배민묶음, 전달지, [주소] #바로 #조리완료 #할증:기상 #묶음2 #31초|[주소]",
+            "ACCEPT|2000|가짜치킨|null|null|[주소]",
             "ACCEPT|2000|가짜피자|null|null|[주소]"
+        ).joinToString("\n"), out.joinToString("\n"))
+    }
+
+    // ---------- 2026-12-08 배차 연구: 콜 알림 배너(흘리기)·배차 켜기/끄기 ----------
+    @Test
+    fun 배너에서_연_콜은_대기시간을_남기고_안_연_배너는_흘림() {
+        val banner = listOf(id("신규배차_주황색_토스트바"), n("신규배달 1건을 수락해주세요"))
+        val out = run(listOf(
+            0L to banner,
+            5_000L to banner,
+            12_000L to callCard("가짜국수", "5,000원", "30초", "배차수락", null),
+            13_000L to callCard("가짜국수", "5,000원", "29초", "거절됨", null),
+            14_000L to listOf(n("대기 중")),
+            20_000L to banner,
+            30_000L to listOf(n("대기 중")),
+            34_000L to listOf(n("대기 중")),
+            40_000L to listOf(id("신규배차_켜기버튼"), n("대기 중")),
+            50_000L to listOf(id("신규배차_끄기버튼"), n("대기 중"))
+        ))
+        assertEquals(listOf(
+            "NOTIFY|0|null|1|null|null",
+            "OFFER|12000|가짜국수|5000|배민1건 #대기12초 #30초|null",
+            "REJECT|14000|가짜국수|null|거절|null",
+            "NOTIFY|20000|null|1|null|null",
+            "LAPSE|30000|null|1|10초|null",
+            "DISPATCH_OFF|40000|null|null|null|null",
+            "DISPATCH_ON|50000|null|null|null|null"
         ).joinToString("\n"), out.joinToString("\n"))
     }
 

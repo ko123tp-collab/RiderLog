@@ -26,6 +26,7 @@ import java.util.Locale
 class ScreenReaderService : AccessibilityService() {
 
     companion object {
+        const val READ_GAP_MS = 200L
         const val PREFS = "capture"
         const val BAEMIN = "com.woowahan.bros"
         const val COUPANG = "com.coupang.mobile.eats.courier"
@@ -126,7 +127,7 @@ class ScreenReaderService : AccessibilityService() {
     private var lastExactSig = 0
     private var lastNormSig = 0
 
-    /** 0.5초 안에 또 바뀌면 바로 읽지 않고, 0.5초가 지난 시점에 마지막 화면을 한 번 더 읽음 */
+    /** 0.2초 안에 또 바뀌면 바로 읽지 않고, 0.2초가 지난 시점에 마지막 화면을 한 번 더 읽음 (2026-12-08: 0.5초 → 0.2초, 콜 화면 변화 놓치지 않게) */
     private var pendingPkg: String? = null
     private val trailing = Runnable {
         val p = pendingPkg
@@ -185,14 +186,14 @@ class ScreenReaderService : AccessibilityService() {
 
     private fun scheduleOrSnapshot(pkg: String, now: Long) {
         val since = now - lastWalkTs
-        if (since >= 500) {
+        if (since >= READ_GAP_MS) {
             handler.removeCallbacks(trailing)
             pendingPkg = null
             snapshot(pkg, "change")
         } else {
             pendingPkg = pkg
             handler.removeCallbacks(trailing)
-            handler.postDelayed(trailing, 500 - since)
+            handler.postDelayed(trailing, READ_GAP_MS - since)
         }
     }
 

@@ -47,6 +47,8 @@ import kotlin.math.sin
 class TrackingService : Service(), LocationListener, Recognizer.Sink {
 
     companion object {
+        /** 배차 연구 기록 종류 (2026-12-08): 콜 알림 배너 뜸·흘림·배차 켜기/끄기 */
+        val RESEARCH_TYPES = setOf("NOTIFY", "LAPSE", "DISPATCH_ON", "DISPATCH_OFF")
         const val ACTION_START = "com.rider.log.START"
         const val ACTION_STOP = "com.rider.log.STOP"
         const val ACTION_OVERLAY = "com.rider.log.OVERLAY"
@@ -393,7 +395,9 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
             if (!running) return@post
             // 오버레이 버튼으로 이미 누른 기록이 있으면 중복 저장 안 함
             val window = if (type == "OFFER" || type == "ACCEPT" || type == "REJECT") 8_000L else 60_000L
-            if (type != "OFFER" && type != "READY" && db.hasNear(shiftId, type, ts, window, Db.orderCode(note))) return@post
+            // 배차 연구 기록(콜 알림·흘림·배차 켜기/끄기)은 1분 안에 여러 번 생길 수 있어 중복 검사 안 함 (2026-12-08)
+            val research = type in RESEARCH_TYPES
+            if (type != "OFFER" && type != "READY" && !research && db.hasNear(shiftId, type, ts, window, Db.orderCode(note))) return@post
             if (type == "DELIVER" && db.isDupDeliver(shiftId, ts, amount, note)) return@post
             if (type == "DELIVER" && note == CoupangRecognizer.HISTORY) {
                 // 쿠팡 내 수입 내역으로 보충한 완료: 이번 운행 것만, 같은 가게·금액 완료가 3분 안에 이미 있으면 건너뜀
@@ -413,7 +417,7 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
             val n = if (type == "OFFER" || type == "ACCEPT" || type == "REJECT") listOfNotNull(store, note).joinToString(" · ").ifEmpty { null } else note
             db.addAutoEvent(shiftId, ts, type, loc?.latitude, loc?.longitude, storeId, amount, n, addr, app)
             updateHandle()
-            if (type != "OFFER") gameCheck()
+            if (type != "OFFER" && !research) gameCheck()
         }
     }
 

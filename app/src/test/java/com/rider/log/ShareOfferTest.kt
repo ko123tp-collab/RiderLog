@@ -19,4 +19,13 @@ class ShareOfferTest {
         assertNull(Share.offerPlace("쿠팡 2건 · 1.2km"))
         assertNull(Share.offerPlace(""))
     }
+
+    @Test
+    fun 배차_연구_표시만_꺼냄() {
+        val n = "가짜피자 · 배민묶음, 전달지, 서울 강남구 테헤란로 1 **** (역삼동) #대기12초 #조리완료 #할증:기상 #묶음2 #31초"
+        assertEquals(listOf("대기12초", "조리완료", "할증:기상", "묶음2", "31초"), Share.offerTags(n))
+        assertEquals("역삼동", Share.offerPlace(n)!!.third)
+        assertEquals(listOf("바로", "25초"), Share.offerTags("가짜치킨 · 배민1건 #바로 #25초"))
+        assertEquals(emptyList<String>(), Share.offerTags("가짜치킨 · 배민배달, 픽업지, 가짜치킨"))
+    }
 }
