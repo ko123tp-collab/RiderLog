@@ -220,7 +220,7 @@ def lapse_tbl(lp, e):
     def won(v):
         return '–' if v is None else f'{v:,}원'
     a = lp.get('all') or {}
-    est = f' (그중 {a["lapse_est"]}번은 시간 막대를 못 읽어 추정)' if a.get('lapse_est') else ''
+    est = f' (그중 {a["lapse_late"]}번은 거의 끝날 때 봐서 판단할 시간이 없었어요)' if a.get('lapse_late') else ''
     rows = ''.join(f"<tr><td>{e(r['k'])}</td><td>{e(r['lapse'])}</td><td>{sec(r['after_lapse_next_s_med'])}</td><td>{won(r['after_lapse_next_fare_avg'])}</td>"
                    f"<td>{sec(r['after_confirm_next_s_med'])}</td><td>{won(r['after_confirm_next_fare_avg'])}</td></tr>" for r in lp['by_state'])
     return (f'<p class="lead">흘린 콜은 {e(a.get("lapse"))}번이에요{est}. 흘린 뒤 다음 콜이 오기까지와 그다음 콜 단가를, 같은 상황에서 콜을 확인한 뒤와 나란히 놓았어요.</p>'

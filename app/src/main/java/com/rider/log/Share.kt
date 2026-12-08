@@ -134,37 +134,8 @@ object Share {
     private val dropDongRe = Regex("\\(([가-힣0-9]+동)\\)")
     private val dropGuRe = Regex("서울\\s+(\\S+구)\\s")
 
+    internal const val LATE = "늦게 봄"
     private val tagRe = Regex("#(바로|대기\\d+초|조리완료|할증:[가-힣A-Za-z0-9]{1,8}|묶음\\d+|\\d+초)(?=\\s|$)")
-    private val notifyRe = Regex("^\\+(\\d+)초$")
-
-    /**
-     * 게이지 정확도 요약 (2026-12-09 v113): 배너를 찍어 잰 콜 시작 시각(NOTIFY 메모 +N초)과
-     * 그 콜을 열었을 때 카드 남은 초로 구한 시작 시각의 차이 — 하루 평균(절댓값, 초)과 건수만 보냄.
-     */
-    internal fun gaugeCheck(src: JSONArray): JSONObject {
-        val errs = ArrayList<Double>()
-        for (i in 0 until src.length()) {
-            val e = src.getJSONObject(i)
-            if (e.optString("type") != "NOTIFY") continue
-            val n = notifyRe.find(e.optString("note", ""))?.groupValues?.get(1)?.toLongOrNull() ?: continue
-            val ts = e.optLong("ts")
-            for (j in i + 1 until src.length()) {
-                val o = src.getJSONObject(j)
-                if (o.optLong("ts") - ts > 45_000L || o.optString("type") == "NOTIFY") break
-                if (o.optString("type") != "OFFER") continue
-                val tags = offerTags(o.optString("note", ""))
-                val sec = tags.firstNotNullOfOrNull { t -> if (t.first().isDigit()) t.removeSuffix("초").toLongOrNull() else null }
-                if (tags.any { it.startsWith("대기") } && sec != null) {
-                    val gaugeStart = ts - n * 1000
-                    val cardStart = o.optLong("ts") - (Recognizer.OFFER_WINDOW_MS - sec * 1000)
-                    errs.add(kotlin.math.abs(gaugeStart - cardStart) / 1000.0)
-                }
-                break
-            }
-        }
-        return JSONObject().put("n", errs.size).put("err", if (errs.isEmpty()) JSONObject.NULL else Math.round(errs.average() * 10) / 10.0)
-    }
-
     /** 콜 메모 끝의 배차 연구 표시만 꺼냄 (정해진 모양만 — 다른 글자는 안 보냄) */
     internal fun offerTags(note: String): List<String> = tagRe.findAll(note).map { it.groupValues[1] }.toList()
 
@@ -199,11 +170,12 @@ object Share {
             }
             // 배차 연구 표시(#바로·#대기N초·#조리완료·#할증·#묶음N·#N초)만 — 주소·메모는 안 보냄 (2026-12-08). 흘림 초는 v113부터 안 보냄
             if (e.optString("type") == "OFFER") offerTags(e.optString("note", "")).takeIf { it.isNotEmpty() }?.let { n.put("tags", JSONArray(it)) }
+            // 흘림은 '늦게 봄'(남은 3초 미만에 처음 봄) 표시만 보냄 (2026-12-09 v115). 그 밖의 LAPSE·NOTIFY 메모는 안 보냄
+            if (e.optString("type") == "LAPSE" && e.optString("note", "") == LATE) n.put("note", LATE)
             if (!e.isNull("store")) used.add(e.getLong("store"))
             evs.put(n)
         }
         out.put("events", evs)
-        out.put("gauge", gaugeCheck(src))
         // 그날 들른 가게만 (가게 이름·주소는 사업장 정보)
         val stores = JSONArray()
         val all = o.optJSONArray("stores") ?: JSONArray()
