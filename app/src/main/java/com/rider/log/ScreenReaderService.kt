@@ -262,11 +262,26 @@ class ScreenReaderService : AccessibilityService() {
         return now
     }
 
+    /**
+     * id로 노드 찾기. 배민 화면(React Native)의 id는 'com.woowahan.bros:id/…' 꼴이 아니라 이름만이라
+     * findAccessibilityNodeInfosByViewId로는 못 찾음 (12/9 실기기: 배너가 보이는데 4번 모두 'nobanner') → 직접 훑음
+     */
+    private fun findId(node: AccessibilityNodeInfo, id: String, depth: Int): AccessibilityNodeInfo? {
+        val v = node.viewIdResourceName
+        if (v == id || v?.endsWith(":id/$id") == true) return node
+        if (depth > MAX_DEPTH) return null
+        for (i in 0 until node.childCount) {
+            val c = try { node.getChild(i) } catch (e: Exception) { null } ?: continue
+            findId(c, id, depth + 1)?.let { return it }
+        }
+        return null
+    }
+
     /** 지금 배민 화면의 배너 카드 좌표와 오른쪽 아이콘 좌표 (배너는 화면 위·중간 등 위치가 바뀌므로 매번 노드에서) */
     private fun bannerBounds(): Pair<Rect, Rect?>? {
         val root = findRoot(BAEMIN) ?: return null
         fun rectOf(vid: String): Rect? {
-            val n = try { root.findAccessibilityNodeInfosByViewId("$BAEMIN:id/$vid").firstOrNull() } catch (e: Exception) { null } ?: return null
+            val n = try { findId(root, vid, 0) } catch (e: Exception) { null } ?: return null
             return Rect().also { n.getBoundsInScreen(it) }
         }
         val card = listOf("ai-mode-notification-card-0", "ai-mode-notification-item-0").firstNotNullOfOrNull { v -> rectOf(v)?.takeIf { it.width() > 50 } } ?: return null
