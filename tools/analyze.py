@@ -1496,10 +1496,13 @@ def offer_places(data, atlas):
 def zone_counts(offers, zone, platform):
     c = {'in_accept': 0, 'in_reject': 0, 'in_cancel': 0, 'out_accept': 0, 'out_reject': 0, 'out_cancel': 0,
          'exempt_accept': 0, 'exempt_reject': 0, 'exempt_cancel': 0,
-         'unknown_accept': 0, 'unknown_reject': 0, 'unknown_cancel': 0, 'no_decision': 0}
+         'unknown_accept': 0, 'unknown_reject': 0, 'unknown_cancel': 0, 'no_decision': 0, 'night_free': 0}
     for o in offers:
         if o['decision'] is None:
             c['no_decision'] += 1; continue
+        # 00:00~05:59:59(KST) 콜은 수락률에 안 들어감 (배민·쿠팡, 2026-12-09 마스터)
+        if kst(o['ts']).hour < 6:
+            c['night_free'] += 1; continue
         k = 'exempt' if (platform == 'baemin' and o['exempt']) else zone_class(o['pick'], o['drop'], zone)
         c[k + {'ACCEPT': '_accept', 'REJECT': '_reject', 'CANCEL': '_cancel'}[o['decision']]] += 1
     return c
@@ -1542,7 +1545,7 @@ def zone_report(src, d, data, atlas, now, zcfg, who, platform):
             'today': {**tc, **zone_rate(tc, target)}, 'week': {**wc, **zone_rate(wc, target)},
             'rejects_today': [row(o) for o in today if o['decision'] == 'REJECT'],
             'cancels_today': [row(o) for o in today if o['decision'] == 'CANCEL'],
-            'note': '수락률은 권 내 콜만(배민은 B마트·편의점·마트 제외), 취소도 안 받은 것으로 셈. cancel = 수락했는데 가게 픽업·완료가 없는 건(취소 의심, 인식 누락일 수도). unknown = 픽업지·도착지를 몰라 판정 못 함'}
+            'note': '수락률은 권 내 콜만(배민은 B마트·편의점·마트 제외), 00:00~05:59 콜은 빼고(night_free), 취소도 안 받은 것으로 셈. cancel = 수락했는데 가게 픽업·완료가 없는 건(취소 의심, 인식 누락일 수도). unknown = 픽업지·도착지를 몰라 판정 못 함'}
 
 
 # ---------- 배차 연구 (2026-12-08) ----------
