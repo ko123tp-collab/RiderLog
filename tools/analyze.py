@@ -1565,6 +1565,11 @@ def offer_places(data, atlas):
         note = str(e.get('note') or '')
         # 지인 앱(1.0.104~)은 메모 대신 shop(가게 이름)·drop(도착 동)·dropGu만 보냄
         store = store_name(data, e.get('store')) or e.get('shop') or (note.split(' · ')[0] if note else None)
+        # 지인 앱(1.0.105~)은 콜 카드 맨 위 글자가 '배민배달'이 아닌 B마트 콜이면 메모에 전달지가 안 붙어
+        # 가게·도착 동을 통째로 못 보냄 → 표시(tags)만 있고 가게·도착이 다 비면 B마트로 봄 (2026-12-11,
+        # 벤리붕이 12/10 화면 기록: 빈 콜 11건 전부 'B마트 서초교대'). 수락률에선 판정 못 함과 똑같이 빠짐
+        if store is None and not e.get('drop') and not note and e.get('tags'):
+            store = 'B마트(추정)'
         pick = drop = None
         t = by_offer.get(id(e))
         if t is not None:
