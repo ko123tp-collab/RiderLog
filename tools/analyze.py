@@ -269,6 +269,45 @@ def read_json(p):
         return None
 
 
+_POOL = {}
+
+
+def share_store_names(share_dir, d):
+    """riderlog-share 모든 지인이 d까지 간 가게 이름 → 좌표. 지인 하루 기록엔 그날 간 가게만 있어서 (2026-12-11).
+    가게 id는 폰마다 달라 store_map에 섞지 않고 이름으로만 씀"""
+    root = os.path.join(share_dir, 'riders')
+    if share_dir not in _POOL:
+        files = []
+        for rid in sorted(os.listdir(root)) if os.path.isdir(root) else []:
+            dd = os.path.join(root, rid, 'days')
+            for f in sorted(os.listdir(dd)) if os.path.isdir(dd) else []:
+                if f.endswith('.json'):
+                    st = (read_json(os.path.join(dd, f)) or {}).get('stores') or []
+                    files.append((f[:-5], {x['name']: (x['lat'], x['lng']) for x in st
+                                           if x.get('name') and x.get('lat') is not None}))
+        _POOL[share_dir] = files
+    out = {}
+    for day, m in _POOL[share_dir]:
+        if day <= d.isoformat():
+            for k, v in m.items():
+                out.setdefault(k, v)
+    return out
+
+
+def pool_store_names(src, d):
+    """가게 위치 공유 (2026-12-11 마스터): 마스터·지인 누구든 한 번 간 가게는 모두의 거절 콜 판정에 씀.
+    지인 → 그 지인이 다른 날 간 가게 + 다른 지인 + 마스터 stores.json, 마스터 → --pool-share 지인들"""
+    out = {}
+    shares = ([src['dir']] if src['kind'] != 'master' else []) + list(src.get('pool_share') or [])
+    for sd in shares:
+        for k, v in share_store_names(sd, d).items():
+            out.setdefault(k, v)
+    for x in src.get('pool_master') or []:
+        if x.get('name') and x.get('lat') is not None:
+            out.setdefault(x['name'], (x['lat'], x['lng']))
+    return out
+
+
 def load_day(src, d):
     """근무일 하나. 없으면 None. 앱 load()+sliceEvents()와 같게 이벤트는 근무일 안만."""
     key = d.isoformat()
@@ -293,7 +332,8 @@ def load_day(src, d):
     extra = {'promo': raw['promo']} if 'promo' in raw else {}
     return {**extra, 'shifts': raw.get('shifts', []), 'events': evs, 'km': raw.get('km') or {},
             'points': sorted(raw.get('points') or [], key=lambda p: p[0]),
-            'store_map': {s['id']: s for s in stores}, 'from': frm, 'to': to, 'missions': missions}
+            'store_map': {s['id']: s for s in stores}, 'from': frm, 'to': to, 'missions': missions,
+            'store_names': pool_store_names(src, d)}
 
 
 def platform_of(data, hint):
@@ -1438,16 +1478,25 @@ def legal_dong(name):
     return re.sub(r'(\d+|본)동$', '동', name) if name else None
 
 
-# 가게 이름의 지점명으로 픽업 동을 짐작 (좌표를 모르는 거절 콜용). 강남역·선릉처럼 경계에 걸친 이름은 안 씀.
+# 가게 이름의 지점명으로 픽업 동을 짐작 (좌표를 모르는 거절 콜용). 강남역·선릉처럼 경계에 걸친 이름은 후보 동 여러 개
+# — 후보가 모두 권 안이면 권 내, 모두 밖이면 권 외, 섞이면 판정 못 함 (2026-12-11, 서초A의 '강남역점'은 역삼·서초 둘 다 권 안)
 BRANCH_DONG = {'양재': '양재동', '대치': '대치동', '한티': '대치동', '역삼': '역삼동', '논현': '논현동', '압구정': '압구정동',
                '청담': '청담동', '삼성': '삼성동', '신사': '신사동', '도곡': '도곡동', '개포': '개포동', '서초': '서초동',
-               '방배': '방배동', '반포': '반포동', '잠원': '잠원동', '우면': '우면동', '일원': '일원동', '수서': '수서동'}
-BRANCH_RE = re.compile(r'(?:강남|서울)?(' + '|'.join(BRANCH_DONG) + r')(?:\d*동)?(?:역)?(?:본|직영|\d+호)?점(?:\s|$)')
+               '방배': '방배동', '반포': '반포동', '잠원': '잠원동', '우면': '우면동', '일원': '일원동', '수서': '수서동',
+               '교대': '서초동', '서초교대': '서초동', '교대사거리': '서초동', '교대역': '서초동', '삼성서초사옥': '서초동',
+               '양재SKDT': '양재동', '양재DT': '양재동', '강남역': ['역삼동', '서초동'], '선릉': ['역삼동', '대치동', '삼성동']}
+BRANCH_RE = re.compile(r'(?:강남|서울)?(' + '|'.join(sorted(BRANCH_DONG, key=len, reverse=True)) +
+                       r')(?:\d*동)?(?:역)?(?:본|직영|\d+호)?점(?:\s|$)')
 
 
 def branch_place(store):
     m = BRANCH_RE.search(store or '')
-    return {'dong': BRANCH_DONG[m.group(1)], 'gu': None, 'out': False, 'by': 'name'} if m else None
+    if not m:
+        return None
+    v = BRANCH_DONG[m.group(1)]
+    if isinstance(v, list):
+        return {'dong': None, 'dongs': v, 'gu': None, 'out': False, 'by': 'name'}
+    return {'dong': v, 'gu': None, 'out': False, 'by': 'name'}
 
 
 def place_gps(atlas, lat, lng):
@@ -1463,6 +1512,9 @@ def in_zone(pl, zone):
         return None
     if pl.get('out'):
         return False
+    if zone.get('dongs') and pl.get('dongs'):
+        hit = [x in zone['dongs'] for x in pl['dongs']]
+        return True if all(hit) else (False if not any(hit) else None)
     if zone.get('dongs') and pl.get('dong'):
         return pl['dong'] in zone['dongs']
     if zone.get('gu') and pl.get('gu'):
@@ -1489,6 +1541,9 @@ def offer_places(data, atlas):
     for s in data['store_map'].values():
         if s.get('name') and s.get('lat') is not None:
             names.setdefault(s['name'], (s['lat'], s['lng']))
+    # 지인 기록은 그날 간 가게만 올라오므로, 지인들이 다른 날 간 가게 위치도 씀 (2026-12-11)
+    for k, v in (data.get('store_names') or {}).items():
+        names.setdefault(k, v)
     evs = data['events']
     out = []
     used = set()
@@ -1533,22 +1588,45 @@ def offer_places(data, atlas):
         if dec == 'ACCEPT' and t is not None and t.deliver is None and t.pickup is None:
             dec = 'CANCEL'
         out.append({'ts': e['ts'], 'store': store, 'decision': dec, 'app': e.get('app'),
+                    'bundle': bool(offer_tags(e).get('bundle_n')) or '배민묶음' in note,
                     'exempt': bool(store and EXEMPT_RE.search(store)), 'pick': pick, 'drop': drop})
     return out
+
+
+def zone_units(offers, zone, platform):
+    """수락률 단위. 묶음 콜(같은 순간에 뜬 #묶음N 카드들)은 콜 하나로 합침 — 한 곳이라도 권 외면 묶음 전체 권 외,
+    모두 권 내면 권 내, 나머지는 판정 못 함(처음 보는 가게는 빼는 A안, 2026-12-11 마스터). 결정은 카드 중 하나에 붙은 것"""
+    units = []
+    for o in offers:
+        cl = 'exempt' if (platform == 'baemin' and o['exempt']) else zone_class(o['pick'], o['drop'], zone)
+        u = units[-1] if units else None
+        if o.get('bundle') and u is not None and u.get('bundle') and abs((o.get('ts') or 0) - (u['ts'] or 0)) <= 2000:
+            u['parts'].append(cl)
+            u['stores'].append(o.get('store'))
+            if u['decision'] is None or (u['decision'] == 'CANCEL' and o['decision'] == 'ACCEPT'):
+                u['decision'] = o['decision'] or u['decision']
+            continue
+        units.append({'ts': o.get('ts'), 'bundle': bool(o.get('bundle')), 'decision': o['decision'], 'parts': [cl],
+                      'stores': [o.get('store')], 'pick': o['pick'], 'drop': o['drop']})
+    for u in units:
+        p = u['parts']
+        u['class'] = 'out' if 'out' in p else 'in' if all(x == 'in' for x in p) else \
+            'exempt' if 'exempt' in p and all(x in ('in', 'exempt') for x in p) else 'unknown'
+        u['store'] = ' + '.join(x or '?' for x in u['stores'])
+    return units
 
 
 def zone_counts(offers, zone, platform):
     c = {'in_accept': 0, 'in_reject': 0, 'in_cancel': 0, 'out_accept': 0, 'out_reject': 0, 'out_cancel': 0,
          'exempt_accept': 0, 'exempt_reject': 0, 'exempt_cancel': 0,
          'unknown_accept': 0, 'unknown_reject': 0, 'unknown_cancel': 0, 'no_decision': 0, 'night_free': 0}
-    for o in offers:
+    for o in zone_units(offers, zone, platform):
         if o['decision'] is None:
             c['no_decision'] += 1; continue
         # 00:00~05:59:59(KST) 콜은 수락률에 안 들어감 (배민, 2026-12-09 마스터. 쿠팡은 확인 전이라 그대로 셈)
         if platform == 'baemin' and o.get('ts') is not None and kst(o['ts']).hour < 6:
             c['night_free'] += 1; continue
-        k = 'exempt' if (platform == 'baemin' and o['exempt']) else zone_class(o['pick'], o['drop'], zone)
-        c[k + {'ACCEPT': '_accept', 'REJECT': '_reject', 'CANCEL': '_cancel'}[o['decision']]] += 1
+        c[o['class'] + {'ACCEPT': '_accept', 'REJECT': '_reject', 'CANCEL': '_cancel'}[o['decision']]] += 1
     return c
 
 
@@ -1582,14 +1660,15 @@ def zone_report(src, d, data, atlas, now, zcfg, who, platform):
     tc, wc = zone_counts(today, zone, platform), zone_counts(week, zone, platform)
 
     def row(o):
-        cl = 'exempt' if (platform == 'baemin' and o['exempt']) else zone_class(o['pick'], o['drop'], zone)
-        pn = lambda p: None if p is None else ('격자 밖' if p.get('out') else p.get('dong') or p.get('gu'))
-        return {'time': clock(o['ts']), 'store': o['store'], 'class': cl, 'pick': pn(o['pick']), 'drop': pn(o['drop'])}
+        pn = lambda p: None if p is None else ('격자 밖' if p.get('out') else p.get('dong') or '/'.join(p.get('dongs') or []) or p.get('gu'))
+        return {'time': clock(o['ts']), 'store': o['store'], 'class': o['class'], 'pick': pn(o['pick']), 'drop': pn(o['drop']),
+                **({'bundle': o['parts']} if o['bundle'] else {})}
+    tu = zone_units(today, zone, platform)
     return {'zone': zname, 'platform': platform, 'week_from': ws.isoformat(),
             'today': {**tc, **zone_rate(tc, target)}, 'week': {**wc, **zone_rate(wc, target)},
-            'rejects_today': [row(o) for o in today if o['decision'] == 'REJECT'],
-            'cancels_today': [row(o) for o in today if o['decision'] == 'CANCEL'],
-            'note': '수락률은 권 내 콜만(배민은 B마트·편의점·마트 제외), 배민은 00:00~05:59 콜은 빼고(night_free), 취소도 안 받은 것으로 셈. cancel = 수락했는데 가게 픽업·완료가 없는 건(취소 의심, 인식 누락일 수도). unknown = 픽업지·도착지를 몰라 판정 못 함'}
+            'rejects_today': [row(o) for o in tu if o['decision'] == 'REJECT'],
+            'cancels_today': [row(o) for o in tu if o['decision'] == 'CANCEL'],
+            'note': '수락률은 권 내 콜만(배민은 B마트·편의점·마트 제외), 배민은 00:00~05:59 콜은 빼고(night_free), 취소도 안 받은 것으로 셈. cancel = 수락했는데 가게 픽업·완료가 없는 건(취소 의심, 인식 누락일 수도). unknown = 픽업지·도착지를 몰라 판정 못 함(수락률에서 뺌). 묶음 콜은 콜 하나로, 한 곳이라도 권 외면 묶음 전체 권 외(bundle = 카드별 판정). 픽업지는 실제 간 GPS → 마스터·지인 누구든 간 가게 위치 → 지점명(내 위치 추정은 오차가 커서 안 씀, 2026-12-11)'}
 
 
 # ---------- 배차 연구 (2026-12-08) ----------
@@ -1709,7 +1788,10 @@ def dispatch_rows(data, atlas, zone, dvals, missions):
     """콜마다 한 줄 (배차 연구)"""
     evs = data['events']
     trips = build_trips(data)
-    places = {o['ts']: o for o in offer_places(data, atlas)}
+    plist = offer_places(data, atlas)
+    places = {o['ts']: o for o in plist}
+    # 묶음 콜은 카드마다가 아니라 묶음 전체로 권 내·외 (2026-12-11)
+    ucls = {u['ts']: u['class'] for u in zone_units(plist, zone, 'coupang') if u['bundle']} if zone else {}
     starts = sorted({m['from_ts'] for m in (missions or []) if m.get('from_ts')})
     rows = []
     for e in evs:
@@ -1724,8 +1806,7 @@ def dispatch_rows(data, atlas, zone, dvals, missions):
         dong = None if drop is None else ('격자 밖' if drop.get('out') else drop.get('dong'))
         zc = None
         if zone and o:
-            zc = zone_class(o.get('pick'), drop, zone)
-            zc = {'in': 'in', 'out': 'out'}.get(zc, zc)
+            zc = ucls.get(e['ts']) or zone_class(o.get('pick'), drop, zone)
         nxt = next((x for x in starts if x >= e['ts']), None)
         rows.append({'ts': e['ts'], 'time': clock(e['ts']), 'store': o.get('store'), 'fare': e.get('amount'),
                      'state': st, 'carrying': car, 'state_open': st_open, 'arrive_s': round((e['ts'] - arr) / 1000),
@@ -2056,6 +2137,7 @@ def main():
     ap.add_argument('--now', type=int, help='끝 안 난 운행의 기준 시각(ms). 기본은 지금')
     ap.add_argument('--out')
     ap.add_argument('--zones', help='권역 설정 zones.json (마스터는 기본 <data>/config/zones.json)')
+    ap.add_argument('--master-stores', help='지인 분석에 쓸 마스터 stores.json (가게 위치 공유). 없으면 --zones 옆 riderlog-data에서 찾음')
     ap.add_argument('--pool-share', help='실질 시급 표에 합칠 riderlog-share 폴더 (zones.json riders의 지인)')
     ap.add_argument('--suggest', help='어제 브리핑이 남긴 제안 JSON (suggest/<전 근무일>.json) — 이 날 기록으로 판정')
     a = ap.parse_args()
@@ -2076,6 +2158,12 @@ def main():
         hint = a.platform
     else:
         ap.error('--data 또는 --share/--rider 가 필요해요')
+    # 가게 위치 공유 (2026-12-11): 마스터는 --pool-share 지인들 가게, 지인은 마스터 stores.json(--master-stores, 없으면 --zones 옆 저장소)
+    if src['kind'] == 'master':
+        src['pool_share'] = [a.pool_share] if a.pool_share else []
+    else:
+        ms = a.master_stores or (os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(a.zones))), 'stores.json') if a.zones else None)
+        src['pool_master'] = (read_json(ms) or []) if ms and os.path.exists(ms) else []
     # 저장소를 못 받았을 때 "기록 없음"으로 오해하지 않게 폴더가 없으면 실패로 끝낸다
     base = os.path.join(a.data, 'days') if a.data else os.path.join(a.share, 'riders', a.rider)
     if not os.path.isdir(base):
@@ -2083,7 +2171,7 @@ def main():
     day, data = analyze_day(src, d, atlas, now, hint)
     base = baseline(src, d, atlas, now, hint)
     bsum, same_b = base.pop('_bsum'), base.pop('_same')
-    out = {'version': 11, 'who': who, 'generated': datetime.now(KST).isoformat(timespec='seconds'),
+    out = {'version': 12, 'who': who, 'generated': datetime.now(KST).isoformat(timespec='seconds'),
            **day, 'baseline': base}
     if data is not None and day['summary']['deliver']:
         tb = budget(data, build_trips(data), day['summary'], now)
