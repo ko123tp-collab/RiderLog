@@ -122,3 +122,40 @@ test('상태는 콜이 온 순간 기준·흘림 배너 건수 합', () => {
   assert.equal(j.orders, 2);
   assert.deepEqual(j.s, ['완료 직후', '빈손', '픽업 직후', '전달 가는 중']); // 완료·픽업 뒤 20초 안 / 21초
 });
+
+// 묶음 콜은 콜 하나·한 곳이라도 권 외면 전체 권 외, 처음 보는 가게는 판정 못 함으로 뺌(A안) · 지점명 후보 동 (2026-12-11)
+const BUNDLE = `
+import json, sys
+sys.path.insert(0, ${JSON.stringify(path.join(ROOT, 'tools'))})
+import analyze as A
+Z = {'dongs': ['서초동', '방배동', '역삼동', '우면동', '양재동'], 'target': 0.8}
+P = lambda d: {'dong': d, 'gu': None, 'out': False}
+o = lambda ts, dec, pick, drop, b=True: {'ts': ts, 'decision': dec, 'pick': pick, 'drop': drop, 'exempt': False, 'bundle': b, 'store': 'x'}
+c = A.zone_counts([o(1000, 'REJECT', P('서초동'), P('서초동')), o(1000, None, P('서초동'), P('남현동')),   # 한 곳 권 외 → 권 외 1건
+                   o(9000, 'ACCEPT', P('서초동'), P('방배동')), o(9000, 'ACCEPT', P('양재동'), P('우면동')),  # 둘 다 권 내 → 권 내 수락 1건
+                   o(20000, 'REJECT', P('서초동'), P('방배동')), o(20000, None, None, P('서초동')),        # 처음 보는 가게 → 판정 못 함
+                   o(30000, 'REJECT', P('서초동'), P('방배동'), False), o(30000, 'REJECT', None, P('서초동'), False)], Z, 'baemin')
+br = A.branch_place('소림사 강남역점')
+atlas = A.Atlas(${JSON.stringify(path.join(ROOT, 'app/src/main/assets/atlas/atlas.json'))})
+t0 = int(A.datetime(2026, 12, 10, 12, 0, tzinfo=A.KST).timestamp() * 1000)
+data = {'events': [{'id': 1, 'ts': t0, 'type': 'OFFER', 'shop': '처음보는집', 'drop': '방배동', 'lat': 37.4935, 'lng': 127.0145},
+                   {'id': 2, 'ts': t0 + 2000, 'type': 'REJECT'},
+                   {'id': 3, 'ts': t0 + 60000, 'type': 'OFFER', 'shop': '아는집', 'drop': '방배동', 'lat': 37.4935, 'lng': 127.0145},
+                   {'id': 4, 'ts': t0 + 62000, 'type': 'REJECT'}],
+        'store_map': {}, 'store_names': {'아는집': (37.5172, 127.0473)}, 'shifts': [], 'points': [], 'missions': [], 'km': {}}
+po = A.offer_places(data, atlas)
+print(json.dumps({'me': [(o['pick'] or {}).get('dong') for o in po], 'by': [(o['pick'] or {}).get('by') for o in po],'c': [c['out_reject'], c['in_accept'], c['unknown_reject'], c['in_reject'], c['no_decision']],
+  'br': [(A.branch_place(s) or {}).get('dong') for s in ['자담치킨 서초교대점', '한솥도시락 교대사거리점', '맥도날드 양재SKDT점', '쿠차라 삼성서초사옥점']],
+  'gn': [A.in_zone(br, Z), A.in_zone(br, {'dongs': ['역삼동', '논현동']})]}, ensure_ascii=False))
+`;
+
+test('묶음 콜 하나로·지점명 후보 동', () => {
+  const r = spawnSync('python3', ['-I', '-B', '-c', BUNDLE], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  const j = JSON.parse(r.stdout);
+  assert.deepEqual(j.c, [1, 1, 2, 1, 0]);    // 판정 못 함 = 묶음 1 + 단건 1, 단건 두 장은 따로 셈
+  assert.deepEqual(j.br, ['서초동', '서초동', '양재동', '서초동']);
+  assert.deepEqual(j.gn, [true, null]);      // 강남역점: 서초A는 역삼·서초 둘 다 권 안, 강남A는 섞여서 모름
+  // 처음 보는 가게는 내 위치로 추정하지 않음(오차가 커서, 2026-12-11), 공유된 가게 위치는 씀(삼성동)
+  assert.deepEqual(j.me, [null, '삼성동']);
+});
