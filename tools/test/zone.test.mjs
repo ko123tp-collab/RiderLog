@@ -143,10 +143,12 @@ data = {'events': [{'id': 1, 'ts': t0, 'type': 'OFFER', 'shop': '처음보는집
                    {'id': 3, 'ts': t0 + 60000, 'type': 'OFFER', 'shop': '아는집', 'drop': '방배동', 'lat': 37.4935, 'lng': 127.0145},
                    {'id': 4, 'ts': t0 + 62000, 'type': 'REJECT'},
                    {'id': 5, 'ts': t0 + 120000, 'type': 'OFFER', 'tags': ['대기2초', '38초']},
-                   {'id': 6, 'ts': t0 + 122000, 'type': 'REJECT'}],
+                   {'id': 6, 'ts': t0 + 122000, 'type': 'REJECT'},
+                   {'id': 7, 'ts': t0 + 200000, 'type': 'OFFER', 'note': '올리브영 강남점 · 배민스토어, 픽업지, 올리브영 강남점, 전달지, 서울 강남구 테헤란로 1 **** (역삼동) #바로 #38초'},
+                   {'id': 8, 'ts': t0 + 300000, 'type': 'OFFER', 'shop': '서울 강남구 강남대로 328 **** (역삼동)', 'drop': '역삼동', 'tags': ['대기2초', '36초']}],
         'store_map': {}, 'store_names': {'아는집': (37.5172, 127.0473)}, 'shifts': [], 'points': [], 'missions': [], 'km': {}}
 po = A.offer_places(data, atlas)
-print(json.dumps({'bm': [po[2]['store'], po[2]['exempt']], 'me': [(o['pick'] or {}).get('dong') for o in po][:2], 'by': [(o['pick'] or {}).get('by') for o in po],'c': [c['out_reject'], c['in_accept'], c['unknown_reject'], c['in_reject'], c['no_decision']],
+print(json.dumps({'bm': [po[2]['store'], po[2]['exempt']], 'kd': [po[3]['store'], po[3]['exempt'], po[4]['store'], po[4]['exempt']], 'me': [(o['pick'] or {}).get('dong') for o in po][:2], 'by': [(o['pick'] or {}).get('by') for o in po],'c': [c['out_reject'], c['in_accept'], c['unknown_reject'], c['in_reject'], c['no_decision']],
   'br': [(A.branch_place(s) or {}).get('dong') for s in ['자담치킨 서초교대점', '한솥도시락 교대사거리점', '맥도날드 양재SKDT점', '쿠차라 삼성서초사옥점']],
   'gn': [A.in_zone(br, Z), A.in_zone(br, {'dongs': ['역삼동', '논현동']})]}, ensure_ascii=False))
 `;
@@ -160,5 +162,6 @@ test('묶음 콜 하나로·지점명 후보 동', () => {
   assert.deepEqual(j.gn, [true, null]);      // 강남역점: 서초A는 역삼·서초 둘 다 권 안, 강남A는 섞여서 모름
   // 처음 보는 가게는 내 위치로 추정하지 않음(오차가 커서, 2026-12-11), 공유된 가게 위치는 씀(삼성동)
   assert.deepEqual(j.me, [null, '삼성동']);
-  assert.deepEqual(j.bm, ['B마트(추정)', true]);   // 지인 앱이 가게·도착을 못 보낸 빈 콜 = B마트 카드
+  assert.deepEqual(j.bm, ['B마트(추정)', true]);
+  assert.deepEqual(j.kd, ['배민스토어 올리브영 강남점', true, '회수(추정)', false]);   // 배민스토어는 제외, 픽업지에 주소가 뜬 회수 콜   // 지인 앱이 가게·도착을 못 보낸 빈 콜 = B마트 카드
 });

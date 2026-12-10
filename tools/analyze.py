@@ -1467,7 +1467,8 @@ def baseline(src, d, atlas, now, hint):
 # 배민·쿠팡 수락률은 '권 내 콜'만 센다: 픽업지나 도착지 중 하나라도 권역 밖이면 권 외(거절해도 안 깎임).
 # 배민은 B마트·이마트·편의점·마트 콜도 수락률에서 빠진다. 기간은 주간(week_start, 수요일 근무일부터).
 # 권역 정의와 누가 어느 권역인지는 비공개 riderlog-data/config/zones.json.
-EXEMPT_RE = re.compile(r'B마트|비마트|이마트|세븐일레븐|GS25|GS더프레시|지에스25|(^|\s)CU(\s|$)|씨유|미니스톱|홈플러스|롯데마트|마트')
+ADDR_LIKE_RE = re.compile(r'\*{3,}|^서울\s+\S+구\s')   # 가게 이름 자리에 주소가 들어온 경우(회수 콜)
+EXEMPT_RE = re.compile(r'B마트|비마트|배민스토어|이마트|세븐일레븐|GS25|GS더프레시|지에스25|(^|\s)CU(\s|$)|씨유|미니스톱|홈플러스|롯데마트|마트')
 ADDR_DONG_RE = re.compile(r'\(([가-힣0-9]+동)\)')
 ADDR_GU_RE = re.compile(r'서울\s+(\S+구)\s')
 OUTSIDE = {'dong': None, 'gu': None, 'out': True}   # GPS는 있는데 강남·서초 격자 밖
@@ -1570,6 +1571,14 @@ def offer_places(data, atlas):
         # 벤리붕이 12/10 화면 기록: 빈 콜 11건 전부 'B마트 서초교대'). 수락률에선 판정 못 함과 똑같이 빠짐
         if store is None and not e.get('drop') and not note and e.get('tags'):
             store = 'B마트(추정)'
+        # 콜 종류 (2026-12-11 마스터): B마트·배민스토어는 수락률 제외. 회수 콜(오배달·주소 오류 때 고객지 → 가게)은
+        # 픽업지 자리에 고객 주소가 떠서 가게 이름 대신 주소가 들어옴. 앱이 #B마트·#배민스토어·#회수 표시를 붙이면 그걸 씀
+        kinds = set(e.get('tags') or []) | set(TAG_RE.findall(note))
+        if '배민스토어' in note.split(' #')[0] or '배민스토어' in kinds or 'B마트' in kinds:
+            store = store if store and EXEMPT_RE.search(store) else (('배민스토어' if '배민스토어' in kinds or '배민스토어' in note else 'B마트') + (' ' + store if store else ''))
+        recall = '회수' in kinds or bool(store and ADDR_LIKE_RE.search(store))
+        if recall:
+            store = '회수(추정)' if '회수' not in kinds else '회수'
         pick = drop = None
         t = by_offer.get(id(e))
         if t is not None:
@@ -1679,7 +1688,7 @@ def zone_report(src, d, data, atlas, now, zcfg, who, platform):
 # ---------- 배차 연구 (2026-12-08) ----------
 # 콜이 온 순간의 상태·여는 방식(바로 / 배너에서 흘리다 열기)·콜 표시(조리완료·할증·묶음)·결정을 콜마다 붙이고,
 # 상태별·여는 방식별·미션 직전 표로 묶는다. 표시(#…)는 앱 1.0.111부터(그 전 날은 조리완료만 메모 글자로).
-TAG_RE = re.compile(r'#(바로|대기\d+초|조리완료|할증:\S+|묶음\d+|\d+초)(?=\s|$)')
+TAG_RE = re.compile(r'#(바로|대기\d+초|조리완료|할증:\S+|묶음\d+|\d+초|B마트|배민스토어|회수)(?=\s|$)')
 
 
 def offer_tags(e):
