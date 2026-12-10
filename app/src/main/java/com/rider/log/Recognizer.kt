@@ -145,6 +145,29 @@ class Recognizer {
      *  주문 상세를 미리 열어 본 화면이 카드와 같이 잡히면 카드가 뒤쪽이라 마지막 '픽업지'를 씀 */
     private fun pickStore(nodes: List<N>): String? = afterAll(nodes, "픽업지").lastOrNull()
 
+    /** 콜 카드 맨 위 글자 (조리완료 같은 표시는 건너뜀): '배민배달'·'B마트'·'배민스토어'… */
+    private fun cardTop(nodes: List<N>): String {
+        val a = nodes.indexOfFirst { it.id == "신규배차_카드" || it.id == "신규묶음배차_카드" }
+        if (a < 0) return ""
+        for (k in a until minOf(nodes.size, a + 6)) {
+            val t = nodes[k].t.trim()
+            if (t.isBlank() || t == "조리완료" || t.startsWith("조리완료,")) continue
+            return t
+        }
+        return ""
+    }
+
+    /** 회수 콜: 카드에 '회수' 글자가 있거나, 픽업지 글자가 주소이고 전달지 글자는 주소가 아님 (12/11) */
+    private fun isRecall(nodes: List<N>, texts: List<String>): Boolean {
+        if (nodes.any { it.id == "신규묶음배차_카드" }) return false
+        val pk = pickStore(nodes) ?: return false
+        val dr = after(nodes, "전달지") ?: return false
+        if (looksAddr(dr) != null) return false
+        val a = nodes.indexOfFirst { it.id == "신규배차_카드" }
+        if (a >= 0 && texts.drop(a).any { it.contains("회수") && it != pk && it != dr }) return true
+        return looksAddr(pk) != null
+    }
+
     private fun accept(store: String, ts: Long, amount: Int?, addr: String?, sink: Sink) {
         sink.autoEvent("ACCEPT", ts, store, amount, null, addr)
     }
@@ -266,11 +289,13 @@ class Recognizer {
         trackBanner(texts.firstNotNullOfOrNull { bannerRe.find(it)?.groupValues?.get(1)?.toIntOrNull() }, card, now, sink)
 
         if (card) {
-            val store = pickStore(nodes)
+            // 회수 콜(오배달·주소 오류, 12/11): 픽업지 자리에 고객 주소, 전달지 자리에 가게 이름 → 가게 = 전달지 글자, 주소 = 픽업지 글자
+            val recall = isRecall(nodes, texts)
+            val store = if (recall) after(nodes, "전달지") else pickStore(nodes)
             val amount = fare(afterAll(nodes, "배달료").lastOrNull())
             val sec = texts.firstNotNullOfOrNull { secRe.find(it)?.groupValues?.get(1)?.toIntOrNull() }
             val btn = textAfterId(nodes, "신규배차_수락버튼") ?: textAfterId(nodes, "신규배차_모두수락버튼") ?: ""
-            looksAddr(after(nodes, "전달지"))?.let { offerAddr = it }
+            (if (recall) looksAddr(pickStore(nodes)) else looksAddr(after(nodes, "전달지")))?.let { offerAddr = it }
             val key = (store ?: "?") + "|" + (amount ?: 0)
             // 수락 직후 화면은 금액 자리에 다른 글자가 나와서, 가게가 같으면 같은 콜로 봄.
             // 묶음 콜은 '모두 수락'을 누르면 카드가 접히며 첫 카드만 남아 마지막 픽업지가 바뀜 → 같은 묶음의 가게면 같은 콜 (2026-12-09 실기기)
@@ -280,22 +305,35 @@ class Recognizer {
                 offerKey = key
                 offerAccepted = false
                 offerRejected = false
-                val kind = texts.firstOrNull { it.startsWith("배민") } ?: ""
+                // 카드 맨 위 글자가 '배민…'이 아니어도(B마트·조리완료 표시가 먼저 오는 카드) 전달지가 메모에 들어가게 (12/11)
+                val kindRaw = texts.firstOrNull { it.startsWith("배민") && it.contains("전달지") }
+                    ?: texts.firstOrNull { it.contains("픽업지") && it.contains("전달지") }
+                    ?: texts.firstOrNull { it.startsWith("배민") } ?: ""
                 // 묶음 콜('N건 모두 수락'): 카드마다 가게·배달료·전달지·표시를 따로 (마지막 카드가 대표)
                 val bundleN = texts.firstNotNullOfOrNull { bundleNRe.find(it)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { n -> n > 0 } }
                 val bundle = bundleN != null || texts.any { it.contains("모두 수락") }
                 val cards = cardParts(nodes)
                 val wait = openCall(sec, now, sink)
                 val head = if (wait >= 0) "#대기${wait / 1000}초" else "#바로"
+                val cardTop = cardTop(nodes)
                 fun tags(c: CardPart?) = listOfNotNull(
                     head,
+                    when { cardTop.startsWith("B마트") -> "#B마트"; cardTop.startsWith("배민스토어") -> "#배민스토어"; else -> null },
+                    if (recall && !bundle) "#회수" else null,
                     if (c?.ready == true) "#조리완료" else null,
                     c?.surge?.let { "#할증:$it" },
                     if (bundle) "#묶음${bundleN ?: cards.size}" else null,
                     sec?.let { "#${it}초" }
                 ).joinToString(" ")
                 val last = cards.lastOrNull()
-                offerAddr = if (bundle) last?.addr ?: looksAddr(after(nodes, "전달지")) else looksAddr(after(nodes, "전달지"))
+                offerAddr = if (bundle) last?.addr ?: looksAddr(after(nodes, "전달지")) else if (recall) looksAddr(pickStore(nodes)) else looksAddr(after(nodes, "전달지"))
+                // '배민배달' 카드와 같은 모양('…, 전달지, 주소 (○○동)'): 전달지가 안 붙은 '배민'이 아닌 카드는 따로 만듦. 회수 콜은 전달지 = 고객 주소
+                val kind = when {
+                    recall && !bundle -> "${cardTop.substringBefore(",").trim().ifEmpty { "배민배달" }}, 픽업지, ${store ?: "?"}, 전달지, ${offerAddr ?: "?"}"
+                    kindRaw.contains("전달지") || kindRaw.startsWith("배민") -> kindRaw
+                    offerAddr != null -> "${cardTop.substringBefore(",").trim().ifEmpty { "배달" }}, 픽업지, ${store ?: "?"}, 전달지, $offerAddr"
+                    else -> kindRaw
+                }
                 val note0 = if (bundle) "배민묶음, 전달지, ${offerAddr ?: "?"} ${tags(last)}" else "$kind ${tags(last)}".trim()
                 sink.autoEvent("OFFER", now, store, amount, note0, offerAddr)
                 val extraCards = if (!bundle) emptyList() else cards.dropLast(1).filter { it.store != null && it.store != store }

@@ -226,6 +226,12 @@
   .cal .n { font-weight: 800; }
   .cal .off .n:after { content: " 휴"; font-size: 9px; }
   .cal .b { font-size: 9px; font-weight: 700; color: var(--acc); line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cal.fc .c { min-height: 52px; cursor: pointer; }
+  .cal.fc .off .n:after { content: none; }
+  .cal.fc .bv { font-size: 12px; font-weight: 900; margin-top: 2px; white-space: nowrap; }
+  .cal.fc .c.sim { background: color-mix(in srgb, var(--warn, #f5a623) 22%, var(--card2)); color: var(--ink); }
+  .cal.fc .c.sim .bv { font-size: 10px; color: var(--sub); }
+  .cal.fc .off .bv { font-size: 10px; color: var(--faint); font-weight: 700; }
   .wdsel { display: flex; gap: 5px; }
   .wdsel button { flex: 1; border: 1px solid var(--line); background: var(--card); color: var(--sub); border-radius: 10px; padding: 9px 0; font-weight: 800; font-size: 13px; }
   .wdsel button.on { background: var(--ink); color: var(--bg); border-color: var(--ink); }

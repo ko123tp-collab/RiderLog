@@ -1468,6 +1468,7 @@ def baseline(src, d, atlas, now, hint):
 # 배민은 B마트·이마트·편의점·마트 콜도 수락률에서 빠진다. 기간은 주간(week_start, 수요일 근무일부터).
 # 권역 정의와 누가 어느 권역인지는 비공개 riderlog-data/config/zones.json.
 ADDR_LIKE_RE = re.compile(r'\*{3,}|^서울\s+\S+구\s')   # 가게 이름 자리에 주소가 들어온 경우(회수 콜)
+RECALL_SHOP_RE = re.compile(r'전달지,\s*([^#]+?)\s*(?:#|$)')   # 옛 회수 콜 메모: '…, 전달지, 가게 이름 #표시'
 EXEMPT_RE = re.compile(r'B마트|비마트|배민스토어|이마트|세븐일레븐|GS25|GS더프레시|지에스25|(^|\s)CU(\s|$)|씨유|미니스톱|홈플러스|롯데마트|마트')
 ADDR_DONG_RE = re.compile(r'\(([가-힣0-9]+동)\)')
 ADDR_GU_RE = re.compile(r'서울\s+(\S+구)\s')
@@ -1577,8 +1578,17 @@ def offer_places(data, atlas):
         if '배민스토어' in note.split(' #')[0] or '배민스토어' in kinds or 'B마트' in kinds:
             store = store if store and EXEMPT_RE.search(store) else (('배민스토어' if '배민스토어' in kinds or '배민스토어' in note else 'B마트') + (' ' + store if store else ''))
         recall = '회수' in kinds or bool(store and ADDR_LIKE_RE.search(store))
+        place_name = store
         if recall:
-            store = '회수(추정)' if '회수' not in kinds else '회수'
+            # 회수 콜도 수락률에 들어감(2026-12-11 마스터 결정): 권 내·외는 보통 콜처럼 두 곳(고객지·가게) 중 한 곳이라도 권 외면 권 외.
+            # 앱(12/11~)은 가게 = 전달지의 가게 이름, 도착 = 고객 주소 쪽 동. 옛 기록은 가게 자리에 주소 → 메모의 '전달지, ' 뒤가 가게
+            shop = store if store and not ADDR_LIKE_RE.search(store) else None
+            if shop is None:
+                m = RECALL_SHOP_RE.search(note)
+                if m and m.group(1) != '?' and not ADDR_LIKE_RE.search(m.group(1)) and not ADDR_DONG_RE.search(m.group(1)):
+                    shop = m.group(1).strip()
+            store = ('회수' if '회수' in kinds else '회수(추정)') + (' ' + shop if shop else '')
+            place_name = shop
         pick = drop = None
         t = by_offer.get(id(e))
         if t is not None:
@@ -1587,10 +1597,10 @@ def offer_places(data, atlas):
                 pick = place_gps(atlas, *loc(data, pe))
             if t.deliver is not None:
                 drop = place_gps(atlas, *loc(data, t.deliver))
-        if pick is None and store and store in names:
-            pick = place_gps(atlas, *names[store])
+        if pick is None and place_name and place_name in names:
+            pick = place_gps(atlas, *names[place_name])
         if pick is None:
-            pick = branch_place(store)
+            pick = branch_place(place_name)
         if drop is None and e.get('drop'):
             drop = {'dong': e['drop'], 'gu': e.get('dropGu'), 'out': False}
         if drop is None:
@@ -1682,7 +1692,7 @@ def zone_report(src, d, data, atlas, now, zcfg, who, platform):
             'today': {**tc, **zone_rate(tc, target)}, 'week': {**wc, **zone_rate(wc, target)},
             'rejects_today': [row(o) for o in tu if o['decision'] == 'REJECT'],
             'cancels_today': [row(o) for o in tu if o['decision'] == 'CANCEL'],
-            'note': '수락률은 권 내 콜만(배민은 B마트·편의점·마트 제외), 배민은 00:00~05:59 콜은 빼고(night_free), 취소도 안 받은 것으로 셈. cancel = 수락했는데 가게 픽업·완료가 없는 건(취소 의심, 인식 누락일 수도). unknown = 픽업지·도착지를 몰라 판정 못 함(수락률에서 뺌). 묶음 콜은 콜 하나로, 한 곳이라도 권 외면 묶음 전체 권 외(bundle = 카드별 판정). 픽업지는 실제 간 GPS → 마스터·지인 누구든 간 가게 위치 → 지점명(내 위치 추정은 오차가 커서 안 씀, 2026-12-11)'}
+            'note': '수락률은 권 내 콜만(배민은 B마트·배민스토어·편의점·마트 제외, 회수 콜은 포함 — 고객지·가게 중 한 곳이라도 권 외면 권 외), 배민은 00:00~05:59 콜은 빼고(night_free), 취소도 안 받은 것으로 셈. cancel = 수락했는데 가게 픽업·완료가 없는 건(취소 의심, 인식 누락일 수도). unknown = 픽업지·도착지를 몰라 판정 못 함(수락률에서 뺌). 묶음 콜은 콜 하나로, 한 곳이라도 권 외면 묶음 전체 권 외(bundle = 카드별 판정). 픽업지는 실제 간 GPS → 마스터·지인 누구든 간 가게 위치 → 지점명(내 위치 추정은 오차가 커서 안 씀, 2026-12-11)'}
 
 
 # ---------- 배차 연구 (2026-12-08) ----------

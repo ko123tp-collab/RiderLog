@@ -27,6 +27,13 @@ function countEta(C) {
   const d = new Date(now + left / rate * H);
   return ' · 약 ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ' 예상';
 }
+/** 예상 보스(12/11): 입금 안 된 근무일이 있으면 '정산이 안 들어오면 ○○원' 보조 줄 */
+function unsettledText(C) {
+  if (!C || C.bossRaw == null || !C.unsettled || C.countT) return '';
+  const ds = C.unsettled.days.map(k => { const d = parseKey(k); return (d.getMonth() + 1) + '월 ' + d.getDate() + '일'; });
+  return '정산(' + ds.join('·') + '분 ' + num(C.unsettled.net) + '원)이 안 들어오면 ' + num(C.bossRaw) + '원';
+}
+function unsettledLine(C, mt) { const t = unsettledText(C); return t ? '<div class="muted" style="font-size:11px;margin-top:' + (mt == null ? 4 : mt) + 'px">' + t + '</div>' : ''; }
 function moneyGoal(C) {
   const G = C.G, cur = G.type === 'count' ? 'count' : G.money.mode === 'manual' ? 'manual' : 'auto';
   let h = '<div class="card"><h2>목표 방식</h2><div class="seg" style="margin:0">' +
@@ -41,7 +48,7 @@ function moneyGoal(C) {
   h += '<div class="card"><h2>오늘 진행</h2>';
   if (!C.work) h += '<div class="muted">오늘은 휴무일이에요.</div>';
   else if (cur === 'count') h += C.countT ? '<div class="mbar"><i class="' + (C.n >= C.countT ? 'goal' : '') + '" style="width:' + Math.min(100, C.n / C.countT * 100).toFixed(1) + '%"></i></div><div class="muted" style="font-size:12px;margin-top:6px">' + C.n + '건 / ' + C.countT + '건' + (C.n >= C.countT ? ' · 처치!' : ' · 보스까지 ' + (C.countT - C.n) + '건' + countEta(C)) + '</div>' : '<div class="muted">목표 건수를 정해 주세요.</div>';
-  else h += '<div class="mbar"><i class="' + (C.gross >= C.bossG ? 'goal' : '') + '" style="width:' + Math.min(100, C.gross / Math.max(1, C.bossG) * 100).toFixed(1) + '%"></i></div><div class="muted" style="font-size:12px;margin-top:6px">' + num(Math.round(C.gross)) + '원 / ' + num(C.bossG) + '원 (실수령)</div>';
+  else h += '<div class="mbar"><i class="' + (C.gross >= C.bossG ? 'goal' : '') + '" style="width:' + Math.min(100, C.gross / Math.max(1, C.bossG) * 100).toFixed(1) + '%"></i></div><div class="muted" style="font-size:12px;margin-top:6px">' + num(Math.round(C.gross)) + '원 / ' + num(C.bossG) + '원 (실수령)</div>' + unsettledLine(C);
   h += '</div>';
   if (C.SP) {
     for (const o of C.SP.overdue) h += '<div class="card update"><b>' + esc(o.b.name) + ' 마감이 지났어요. 냈나요?</b><div class="row" style="margin-top:8px"><button class="btn pri" onclick="A.moneyBillPaid(\'' + o.b.id + '\',\'' + o.due + '\',false);render()">냈어요</button></div></div>';
@@ -298,7 +305,7 @@ function moneyToday(C) {
   // 한 달 기준
   const mo = P.month;
   h += '<div class="card"><h2>📊 이번 달 기준</h2><div class="grid two">' +
-    stat('근무일 하루 목표', won(C.work ? C.bossG : bossOf(M, P)), C.bind ? '실수령 · ' + (parseKey(C.bind.due).getMonth() + 1) + '/' + parseKey(C.bind.due).getDate() + ' ' + esc(C.bind.name) + ' 등까지 균등' : '실수령 기준') + stat('한 달 평균', won(mo.perDay ? Math.ceil(mo.perDay / 1000) * 1000 : null), '근무 ' + mo.work + '일 · 휴무 ' + mo.off + '일') + '</div>' +
+    stat('근무일 하루 목표', won(C.work ? C.bossG : bossOf(M, P)), C.bind ? '실수령 · ' + (parseKey(C.bind.due).getMonth() + 1) + '/' + parseKey(C.bind.due).getDate() + ' ' + esc(C.bind.name) + ' 등까지 균등' : '실수령 기준') + stat('한 달 평균', won(mo.perDay ? Math.ceil(mo.perDay / 1000) * 1000 : null), '근무 ' + mo.work + '일 · 휴무 ' + mo.off + '일') + '</div>' + (C.work ? unsettledLine(C) : '') +
     '<div class="muted" style="font-size:12px;margin-top:8px">고정비 ' + num(mo.bills) + ' + 생활비 ' + num(M.settings.living * mo.days) + ' + 휴무 용돈 ' + num(M.settings.offBase * mo.off) + ' + 근무 중 지출 ' + num(M.settings.workSpend * mo.work) + ' = <b>' + num(mo.total) + '원</b> (실수령) → 근무일 평균이에요. 배민 앱에는 이보다 약 ' + Math.round((1 / Math.max(0.5, 1 - C.fee.rate - 77 / C.fee.avgFare) - 1) * 100) + '% 더 찍혀야 해요</div></div>';
   return h;
 }
@@ -570,7 +577,8 @@ function moneyCal(C) {
       bills.slice(0, 2).map(b => '<div class="b">' + esc(b.name.length > 4 ? b.name.slice(0, 4) : b.name) + '</div>').join('') + (bills.length > 2 ? '<div class="b">+' + (bills.length - 2) + '</div>' : '') + '</div>';
   }
   h += '</div><div class="muted" style="font-size:12px;margin-top:10px">날짜를 누르면 휴무 ↔ 근무가 바뀌고 목표 금액이 바로 다시 계산돼요. 비·눈 오는 날도 눌러서 빼 주세요.</div></div>';
-  h += '<div class="card"><div class="grid">' + stat('근무일', work + '일') + stat('휴무일', off + '일') + stat('하루 목표', won(C.work ? C.bossG : Math.ceil((C.P.T + M.settings.workSpend) / 1000) * 1000), '실수령 기준') + '</div></div>';
+  h += '<div class="card"><div class="grid">' + stat('근무일', work + '일') + stat('휴무일', off + '일') + stat('하루 목표', won(C.work ? C.bossG : Math.ceil((C.P.T + M.settings.workSpend) / 1000) * 1000), '실수령 기준') + '</div>' + unsettledLine(C, 8) + '</div>';
+  if (!appInfo().share) h += forecastCard(C);
   return h;
 }
 function calMove(n) { st.mMonth = new Date(st.mMonth.getFullYear(), st.mMonth.getMonth() + n, 1); render(); }
@@ -588,6 +596,38 @@ function toggleWd(d) {
   A.moneySettings(JSON.stringify({ offWeekdays: cur }));
   render();
 }
+
+/* ===== 보스 예상표 (12/11): 오늘부터 30일, 매일 보스만큼 번다고 가정한 시뮬레이션. 예상 휴무(st.simOff)는 저장 안 함 ===== */
+function forecastCard(C) {
+  if (!st.simOff) st.simOff = {};
+  // 같은 조건(예상 휴무·금고·고정비·휴무·설정)이면 계산을 다시 하지 않음 (저가폰 탭 끊김 방지)
+  const sk = C.tk + '|' + Object.keys(st.simOff).sort().join(',') + '|' + JSON.stringify([C.EP && C.EP.pots, C.M.bills, (C.M.paid || []).length, C.M.overs, C.M.off, C.M.settings]);
+  if (!st._fc || st._fc.k !== sk) st._fc = { k: sk, list: bossForecast(C.M, C.today, st.simOff, 30, C.EP || undefined) };
+  const L = st._fc.list, nSim = Object.keys(st.simOff).length;
+  let h = '<div class="card"><div class="row between"><h2 style="margin:0">🔮 보스 예상표</h2><span class="muted" style="font-size:12px">예상 휴무 ' + nSim + '일' + (nSim ? ' · <a href="javascript:void 0" onclick="resetSimOff()">초기화</a>' : '') + '</span></div>';
+  h += '<div class="cal fc" style="margin-top:10px">' + [...WD].map(w => '<div class="w">' + w + '</div>').join('');
+  for (let i = 0; i < C.today.getDay(); i++) h += '<div class="c pad"></div>';
+  let top = null;
+  L.forEach((x, i) => {
+    const d = parseKey(x.k), realOff = x.off && !x.sim;
+    if (!top || x.boss > top.boss) top = x;
+    h += '<div class="c' + (realOff ? ' off' : '') + (x.sim ? ' sim' : '') + (i === 0 ? ' today' : '') + '" onclick="toggleSimOff(\'' + x.k + '\')"><div class="n">' + (i === 0 || d.getDate() === 1 ? (d.getMonth() + 1) + '/' : '') + d.getDate() + '</div>' +
+      '<div class="bv">' + (x.off ? (x.sim ? '예상 휴무' : '휴무') : (Math.round(x.boss / 1000) / 10) + '만') + '</div>' +
+      (x.bills.length ? '<div class="b">💳' + (x.bills.length > 1 ? x.bills.length : '') + '</div>' : '') + '</div>';
+  });
+  h += '</div><div class="muted" style="font-size:12px;margin-top:10px;line-height:1.6">날짜를 누르면 예상 휴무 ↔ 근무가 바뀌고 30일 보스가 바로 다시 계산돼요. 💳 = 고정비 마감.<br>근무일마다 보스만큼 벌고, 다음 날 평소대로 나눠 담는다고 가정했어요. 여기서 고른 휴무는 저장되지 않아요.' +
+    (top && top.boss > 0 ? '<br>30일 중 가장 높은 보스: <b>' + num(top.boss) + '원</b> (' + (parseKey(top.k).getMonth() + 1) + '/' + parseKey(top.k).getDate() + ')' : '') + '</div></div>';
+  return h;
+}
+function toggleSimOff(k) {
+  if (!st.simOff) st.simOff = {};
+  const M = st.mc && st.mc.M;
+  if (st.simOff[k]) delete st.simOff[k];
+  else if (M && mIsOff(M, k)) { alert('진짜 휴무예요. 바꾸려면 위 달력에서 눌러 주세요.'); return; }
+  else st.simOff[k] = 1;
+  render();
+}
+function resetSimOff() { st.simOff = {}; render(); }
 
 function moneyBills(C) {
   const { M } = C;
@@ -870,6 +910,7 @@ function bossCtl(C) {
   if (C.sprint) h += (g - C.sprint.base >= C.sprint.target ? '<div style="font-weight:800;color:var(--ok)">✅ 스프린트 성공! +2,000 XP (' + num(g - C.sprint.base) + '원)</div>' : '<div class="warn" style="font-weight:800">⏱ 스프린트 진행 중 · ' + num(Math.max(0, g - C.sprint.base)) + ' / ' + num(C.sprint.target) + '원</div>');
   if (C.bind && !C.weak) { const bd = parseKey(C.bind.due); h += '<div class="muted" style="font-size:12px;margin-top:6px;line-height:1.6">📐 계산 근거: <b>' + (bd.getMonth() + 1) + '/' + bd.getDate() + ' ' + esc(C.bind.name) + ' 등</b>까지 더 필요한 고정비 ' + num(Math.round(C.bind.need / 1000) * 1000) + '원 ÷ 그 전 근무일 ' + C.bind.wd + '일' + (C.bind.wdE != null && C.bind.wdE !== C.bind.wd ? '(비상 휴무 한 달 ' + mSet(C.M).emgDays + '일을 빼고 ' + C.bind.wdE + '일로 셈)' : '') + ' + 생활비·휴무 용돈 + 근무비. 앞으로 60일 중 가장 빠듯한 마감 기준이라, 보스만큼 벌면 이 금액이 그대로 이어지고 마감을 넘기면 내려가요.' + (C.P.over > 0 ? ' 가까운 고정비가 몰려서 안정선 ' + num(mSet(C.M).stableLine) + '원보다 ' + num(Math.ceil(C.P.over / 1000) * 1000) + '원 높아요. 쿠션이 쌓이면 이런 날이 줄어요.' : ' 안정선 ' + num(mSet(C.M).stableLine) + '원까지 남는 몫은 고정비 쿠션으로 쌓아 나중에 몰리는 고정비를 미리 막아요.') + '</div>'; }
   if (C.weak) h += '<div class="muted" style="font-size:12px;margin-top:4px">🛡️ 약한 날 모드: 오늘 목표는 필수선 ' + num(C.essG) + '원이에요.</div>';
+  if (C.bossRaw != null && !C.weak) h += unsettledLine(C, 6);
   if (!btns && !h) return '';
   return '<div class="card">' + h + (btns ? '<div class="row" style="margin-top:' + (h ? 10 : 0) + 'px">' + btns + '</div>' : '') + '</div>';
 }
@@ -893,7 +934,7 @@ function moneyHomeCard() {
     const p = Math.min(100, g / Math.max(1, G) * 100), mark = B / Math.max(1, G) * 100;
     const ph = g >= B ? 0 : Math.min(3, Math.floor(g * 3 / Math.max(1, B)) + 1);
     h += '<div class="mbar"><i class="' + (g >= B ? 'goal' : '') + '" style="width:' + p.toFixed(1) + '%"></i><b style="left:' + mark.toFixed(1) + '%"></b></div><div class="muted" style="font-size:12px;margin-top:6px">지금 ' + num(g) + '원 · ' +
-      (g >= G && G > B ? '🔥 버닝 타임! 추가 수익 +' + num(g - G) + '원' : g >= B ? (appInfo().share ? '처치! 보너스 +' : '처치! 내일 저축 예정 약 +') + num(g - B) + '원' : ph + '페이즈 · 처치까지 ' + num(B - g) + '원') + '</div>';
+      (g >= G && G > B ? '🔥 버닝 타임! 추가 수익 +' + num(g - G) + '원' : g >= B ? (appInfo().share ? '처치! 보너스 +' : '처치! 내일 저축 예정 약 +') + num(g - B) + '원' : ph + '페이즈 · 처치까지 ' + num(B - g) + '원') + '</div>' + (C.weak ? '' : unsettledLine(C));
   }
   if (appInfo().share) return h + '<div class="muted" style="font-size:12px;margin-top:8px">다음 고정비: ' + (next ? esc(next.name) + ' ' + ddText(next) + ' · ' + won(next.amount) : '없음') + '</div></div>';
   h += '<div class="grid two" style="margin-top:10px">' + stat('써도 되는 돈', C.free == null ? '-' : won(C.free)) +

@@ -352,4 +352,42 @@ class RecognizerBaselineTest {
         Recognizer().onScreen(list, now, sink)
         assertEquals(listOf("5 23:30|180|[(11, 26000)]|null", "6 10:0|119|[(6, 20000)]|null"), got)
     }
+
+    /** 12/11: B마트 단건 카드(맨 위가 'B마트')도 '배민배달' 카드처럼 메모에 전달지가 들어가고 #B마트 표시 */
+    @Test
+    fun B마트_단건_카드_전달지와_표시() {
+        val r = Recognizer(); val s = Rec(); val t0 = 1_764_849_600_000L; s.t0 = t0
+        val bm = listOf(id("신규배차_카드"), n("B마트"), n("픽업지"), n("B마트 가짜점"), n("전달지"), n("서울 서초구 가짜로 12 (서초동)"),
+            n("배달료"), n("3,500원"), n("25초"), id("신규배차_수락버튼"), n("수락"))
+        r.onScreen(bm, t0, s)
+        assertEquals(listOf("OFFER|0|B마트 가짜점|3500|B마트, 픽업지, B마트 가짜점, 전달지, 서울 서초구 가짜로 12 (서초동) #바로 #B마트 #25초|서울 서초구 가짜로 12 (서초동)"), s.out)
+        // 메모로 바꾼 모양(가게 · 메모)을 지인 앱이 그대로 읽음
+        val note = "B마트 가짜점 · " + s.out[0].split("|")[4]
+        assertEquals(Triple("B마트 가짜점", "서초구", "서초동"), Share.offerPlace(note))
+        assertEquals(listOf("바로", "B마트", "25초"), Share.offerTags(note))
+    }
+
+    /** 12/11: 배민스토어 카드에 #배민스토어 (합쳐진 글자 모양 그대로 메모) */
+    @Test
+    fun 배민스토어_표시() {
+        val r = Recognizer(); val s = Rec(); val t0 = 1_764_849_600_000L; s.t0 = t0
+        val card = listOf(id("신규배차_카드"), n("배민스토어, 픽업지, 가짜스토어, 전달지, 서울 강남구 가짜로 3 (역삼동)"), n("픽업지"), n("가짜스토어"), n("전달지"), n("서울 강남구 가짜로 3 (역삼동)"),
+            n("배달료"), n("4,000원"), n("30초"), id("신규배차_수락버튼"), n("수락"))
+        r.onScreen(card, t0, s)
+        assertEquals(listOf("OFFER|0|가짜스토어|4000|배민스토어, 픽업지, 가짜스토어, 전달지, 서울 강남구 가짜로 3 (역삼동) #바로 #배민스토어 #30초|서울 강남구 가짜로 3 (역삼동)"), s.out)
+    }
+
+    /** 12/11: 회수 콜(픽업지 = 고객 주소, 전달지 = 가게) → 가게 = 전달지 가게, #회수, 수락 뒤 그 가게 주문 화면이 뜨면 수락 확정 */
+    @Test
+    fun 회수_콜_수락_확정() {
+        val r = Recognizer(); val s = Rec(); val t0 = 1_764_849_600_000L; s.t0 = t0
+        val card = listOf(id("신규배차_카드"), n("배민배달"), n("픽업지"), n("서울 강남구 가짜로 7 (역삼동)"), n("전달지"), n("가짜타코 강남점"),
+            n("배달료"), n("3,000원"), n("35초"), id("신규배차_수락버튼"), n("수락"))
+        r.onScreen(card, t0, s)
+        r.onScreen(listOf(n("대기 중")), t0 + 5_000L, s)   // 카드가 수락 표시 없이 닫힘 → 보류
+        r.onScreen(order("가짜타코 강남점", "R1C2", listOf(n("가게 도착"))), t0 + 20_000L, s)
+        assertEquals("OFFER|0|가짜타코 강남점|3000|배민배달, 픽업지, 가짜타코 강남점, 전달지, 서울 강남구 가짜로 7 (역삼동) #바로 #회수 #35초|서울 강남구 가짜로 7 (역삼동)", s.out[0])
+        assertEquals(1, s.out.count { it.startsWith("ACCEPT|") && it.contains("|가짜타코 강남점|") })
+        assertEquals(0, s.out.count { it.startsWith("REJECT|") })
+    }
 }

@@ -21,6 +21,12 @@ class ShareOfferTest {
     }
 
     @Test
+    fun 도착_동이_없어도_가게_이름은_보냄() {
+        assertEquals(Triple("B마트 가짜점", null, null), Share.offerPlace("B마트 가짜점 · B마트, 픽업지, B마트 가짜점, 전달지, ? #바로"))
+        assertEquals(listOf("회수", "배민스토어"), Share.offerTags("가짜 · x #회수 #배민스토어"))
+    }
+
+    @Test
     fun 배차_연구_표시만_꺼냄() {
         val n = "가짜피자 · 배민묶음, 전달지, 서울 강남구 테헤란로 1 **** (역삼동) #대기12초 #조리완료 #할증:기상 #묶음2 #31초"
         assertEquals(listOf("대기12초", "조리완료", "할증:기상", "묶음2", "31초"), Share.offerTags(n))
