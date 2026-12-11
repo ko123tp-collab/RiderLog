@@ -2,7 +2,7 @@
 let ATLAS = null;
 function atlas() { if (!ATLAS) ATLAS = JSON.parse(A.getAtlas()); return ATLAS; }
 const BANDS = [['all', '전체'], ['lunch', '점심 11–14'], ['dinner', '저녁 17–21'], ['night', '밤 21–24'], ['late', '심야 0–6']];
-const MIN_N = 5;
+const MIN_H = 3; // 머문 시간 3시간 미만 동네는 회색 (12/11, 예전엔 콜 5건)
 function dongStatus(d, now) {
   if (!d.visited) return ['미탐험', 'b-na'];
   if (d.last && now - d.last > 30 * DAY) return ['활동 감소', 'b-na'];
@@ -10,7 +10,9 @@ function dongStatus(d, now) {
   if (d.bases > 0) return ['거점 확보', 'b-mid'];
   return d.pct >= 30 ? ['탐험 중', 'b-mid'] : ['발견', 'b-lo'];
 }
-function bandVal(d, band) { const a = d.bands[band || 'all']; return { n: a[0], fare: a[1], fareN: a[2], ms: a[3], max: a[4], avg: a[2] ? a[1] / a[2] : null, hourly: a[3] > 0 ? a[1] / (a[3] / H) : null }; }
+// 머문 시급 (12/11): dwell[시간대] = [머문 ms, 배달료 합, 콜 수, 배달료 있는 콜 수, 최고 단가]
+function bandVal(d, band) { const a = (d.dwell && d.dwell[band || 'all']) || [0, 0, 0, 0, 0]; return { ms: a[0], fare: a[1], n: a[2], fareN: a[3], max: a[4], h: a[0] / H, avg: a[3] ? a[1] / a[3] : null, hourly: a[0] > 0 ? a[1] / (a[0] / H) : null }; }
+function hoursText(ms) { return (ms / H).toFixed(1) + '시간'; }
 function metricOf(d, band, metric) { const b = bandVal(d, band); return metric === 'avg' ? b.avg : metric === 'n' ? b.n : b.hourly; }
 function metricText(v, metric) { return v == null ? '-' : metric === 'n' ? num(v) + '건' : won(v); }
 function renderMap() {
@@ -25,7 +27,7 @@ function renderMap() {
   }
   h += '<div class="card" style="padding:10px"><div id="atlasmap" style="height:56vh;border-radius:12px;display:grid;place-items:center;color:var(--sub);font-size:13px">지도 불러오는 중…</div><div id="atlassheet"></div>';
   h += v === 'money'
-    ? '<div class="legend" style="margin-top:8px">색이 진할수록 그 동네에서 받은 콜이 돈이 됐어요 (가게 기준). 콜이 ' + MIN_N + '건 미만인 동네는 회색이에요. 시간당 수익 = 그 동네 콜의 배달료 합 ÷ (직전 배달 완료부터 이 배달 완료까지 걸린 시간 합, 대기 포함).</div></div>'
+    ? '<div class="legend" style="margin-top:8px">색이 진할수록 그 동네에 머물며 돌 때 돈이 됐어요. 시간당 수익 = 그 동네(경계 밖 150m까지)에 머문 시간 동안 그 안에서 잡은 콜의 배달료(앱 금액) ÷ 머문 시간. 콜을 기다린 시간도 들어가고, 다른 동네에서 잡아 온 콜을 배달하는 시간은 빠져요. 머문 시간이 ' + MIN_H + '시간 안 되는 동네는 회색이에요.</div></div>'
     : '<div class="legend" style="margin-top:8px">안개가 걷힌 곳이 다녀간 곳이에요 (한 칸 약 150m). <b style="color:#FF7A2A">주황 테두리</b>는 5일 이상 다닌 거점, 흐린 칸은 30일 넘게 안 간 곳이에요.</div></div>';
   h += v === 'money' ? moneyList(R) : exploreList(R);
   setTimeout(drawAtlas, 0);
@@ -120,16 +122,16 @@ function dongRow(d, now) {
 }
 function moneyList(R) {
   const band = st.mapBand || 'all', metric = st.mapMetric || 'hourly';
-  const rows = R.dongs.map(d => ({ d, b: bandVal(d, band), v: metricOf(d, band, metric) })).filter(x => x.b.n > 0);
-  rows.sort((a, b) => (b.b.n >= MIN_N) - (a.b.n >= MIN_N) || (b.v || 0) - (a.v || 0));
+  const rows = R.dongs.map(d => ({ d, b: bandVal(d, band), v: metricOf(d, band, metric) })).filter(x => x.b.ms > 0);
+  rows.sort((a, b) => (b.b.h >= MIN_H) - (a.b.h >= MIN_H) || (b.v || 0) - (a.v || 0));
   let h = '<div class="card"><h2>동네 순위 · ' + BANDS.find(b => b[0] === band)[1] + '</h2>';
   if (!rows.length) h += '<div class="empty">이 시간대 배달 기록이 아직 없어요</div>';
-  h += '<table><tr><th>동네</th><th>콜</th><th>평균 단가</th><th>시간당</th></tr>';
+  h += '<table><tr><th>동네</th><th>머문 시간</th><th>콜</th><th>시간당</th></tr>';
   for (const x of rows) {
-    const low = x.b.n < MIN_N;
-    h += '<tr class="click' + (low ? ' lown' : '') + '" onclick="focusDong(' + x.d.i + ')"><td>' + esc(x.d.name) + '</td><td>' + x.b.n + '</td><td>' + (x.b.avg ? num(x.b.avg) : '-') + '</td><td>' + (x.b.hourly ? num(x.b.hourly) : '-') + '</td></tr>';
+    const low = x.b.h < MIN_H;
+    h += '<tr class="click' + (low ? ' lown' : '') + '" onclick="focusDong(' + x.d.i + ')"><td>' + esc(x.d.name) + '</td><td>' + hoursText(x.b.ms) + '</td><td>' + x.b.n + '</td><td>' + (x.b.hourly ? num(x.b.hourly) : '-') + '</td></tr>';
   }
-  return h + '</table><div class="muted" style="font-size:12px;margin-top:8px">회색 줄은 표본이 적어서 아직 믿기 어려운 동네예요. 몇 주 쌓이면 정확해져요.</div></div>';
+  return h + '</table><div class="muted" style="font-size:12px;margin-top:8px">회색 줄은 머문 시간이 ' + MIN_H + '시간이 안 돼서 아직 믿기 어려운 동네예요. 경계에서 돈 시간은 양쪽 동네에 다 들어가요.</div></div>';
 }
 let atlasMap = null, atlasInfo = null;
 function cellBounds(a, cell) { const r = Math.floor(cell / a.cols), c = cell % a.cols; return [a.lat0 + r * a.dlat, a.lng0 + c * a.dlng]; }
@@ -165,18 +167,18 @@ function drawAtlas() {
       new naver.maps.GroundOverlay(fogUrl(a, JSON.parse(A.getMap())), bounds, { map, opacity: 1, clickable: false });
     }
     const band = st.mapBand || 'all', metric = st.mapMetric || 'hourly';
-    const vals = R.dongs.map(d => bandVal(d, band).n >= MIN_N ? metricOf(d, band, metric) : null).filter(v => v != null);
+    const vals = R.dongs.map(d => bandVal(d, band).h >= MIN_H ? metricOf(d, band, metric) : null).filter(v => v != null);
     const lo = Math.min.apply(null, vals), hi = Math.max.apply(null, vals);
     a.dongs.forEach((dg, i) => {
       const d = R.dongs[i], paths = dg.polys.map(p => p.map(q => LL(q[0], q[1])));
       let fill = 'transparent', op = 0;
       if (money) {
-        const n = bandVal(d, band).n, v = metricOf(d, band, metric);
-        if (n >= MIN_N && v != null) { fill = heatColor(hi > lo ? (v - lo) / (hi - lo) : 1); op = 0.55; } else { fill = '#94A3B8'; op = n ? 0.25 : 0.08; }
+        const bv = bandVal(d, band), v = metricOf(d, band, metric);
+        if (bv.h >= MIN_H && v != null) { fill = heatColor(hi > lo ? (v - lo) / (hi - lo) : 1); op = 0.55; } else { fill = '#94A3B8'; op = bv.ms ? 0.25 : 0.08; }
       }
       const pg = new naver.maps.Polygon({ map, paths, strokeColor: money ? '#ffffff' : '#FF7A2A', strokeOpacity: money ? 0.9 : 0.55, strokeWeight: money ? 1.5 : 1, fillColor: fill, fillOpacity: op, clickable: true });
       naver.maps.Event.addListener(pg, 'click', () => showDong(i));
-      if (money && bandVal(d, band).n >= MIN_N) {
+      if (money && bandVal(d, band).h >= MIN_H) {
         new naver.maps.Marker({ map, position: LL(dg.center[0], dg.center[1]), clickable: false, icon: { content: '<div style="transform:translate(-50%,-50%);font:800 11px sans-serif;color:#111;text-shadow:0 0 3px #fff,0 0 3px #fff;white-space:nowrap;text-align:center">' + esc(dg.name.replace(/동$/, '')) + '<br>' + esc(metricText(metricOf(d, band, metric), metric).replace('원', '')) + '</div>', anchor: new naver.maps.Point(0, 0) } });
       }
     });
@@ -184,10 +186,27 @@ function drawAtlas() {
   }, why => mapFail(box, why));
 }
 function showDong(i) {
-  const d = st.regions.dongs[i], s = dongStatus(d, st.regions.now), b = bandVal(d, 'all');
+  const band = st.mapBand || 'all', d = st.regions.dongs[i], s = dongStatus(d, st.regions.now), b = bandVal(d, band);
   const el = document.getElementById('atlassheet'); if (!el) return;
   el.innerHTML = '<div style="padding:12px 2px 2px"><div class="row between"><b style="font-size:16px">' + esc(d.gu) + ' ' + esc(d.name) + '</b><span class="badge ' + s[1] + '">' + s[0] + '</span></div>' +
-    '<div class="grid" style="margin-top:10px">' + stat('탐험', Math.floor(d.pct) + '%', d.visited + '/' + d.cells + '칸') + stat('콜(가게 기준)', b.n + '건', '전달 ' + d.drops + '건') + stat('시간당', b.hourly ? won(b.hourly) : '-', b.avg ? '평균 ' + won(b.avg) : '') + '</div></div>';
+    '<div class="grid" style="margin-top:10px">' + stat('탐험', Math.floor(d.pct) + '%', d.visited + '/' + d.cells + '칸') + stat('머문 시간', hoursText(b.ms), '콜 ' + b.n + '건' + (b.h < MIN_H ? ' · 참고' : '')) + stat('시간당', b.hourly ? won(b.hourly) : '-', b.avg ? '평균 ' + won(b.avg) : '') + '</div>' + offerCard(d, band) + '</div>';
+}
+// 여기 있을 때 뜬 콜의 도착지: [도착 동, 수락, 거절, 결정 없음, 표시(1 권 외 · 2 수락률 제외 · 3 도착 모름)]
+function offerCard(d, band) {
+  const rows = (d.offers && d.offers[band]) || [];
+  if (!rows.length) return '';
+  const SHOW = 6, tot = r => r[1] + r[2] + r[3];
+  const line = r => {
+    const name = r[4] === 2 ? 'B마트·편의점' : r[4] === 3 ? '도착 모름' : r[0];
+    const p = [esc(name)];
+    if (r[1]) p.push('수락 ' + r[1]); if (r[2]) p.push('거절 ' + r[2]); if (r[3]) p.push('결정 없음 ' + r[3]);
+    if (r[4] === 1) p.push('<span class="muted">권 외</span>'); if (r[4] === 2) p.push('<span class="muted">수락률 제외</span>');
+    return '<div style="padding:3px 0">' + p.join(' · ') + '</div>';
+  };
+  const rest = rows.slice(SHOW).reduce((a, r) => a + tot(r), 0);
+  return '<div style="margin-top:10px;font-size:13px"><b>여기 있을 때 뜬 콜 (도착지)</b>' + rows.slice(0, SHOW).map(line).join('') +
+    (rest ? '<div class="muted" style="padding:3px 0">그 외 ' + rest + '건</div>' : '') +
+    (st.regions.zone ? '<div class="muted" style="font-size:11px;margin-top:4px">권 외 표시는 지금 권역(' + esc(st.regions.zone) + ') 기준이에요.</div>' : '') + '</div>';
 }
 function focusDong(i) { st.focusDong = i; if (st.tab !== 'map') setTab('map'); else drawAtlas(); window.scrollTo({ top: 0, behavior: 'smooth' }); }
 
@@ -252,7 +271,7 @@ function dexRegions() {
   for (const gu of ['강남구', '서초구']) {
     const ds = R.dongs.filter(d => d.gu === gu).sort((a, b) => b.pct - a.pct || a.name.localeCompare(b.name, 'ko'));
     h += '<div class="card"><h2>' + gu + '</h2>' + ds.map(d => {
-      const b = bandVal(d, 'all'); return dongRow(d, now).replace('</div></div></div>', (b.n ? ' · 콜 ' + b.n + '건 · 평균 ' + (b.avg ? num(b.avg) + '원' : '-') + (b.n >= MIN_N && b.hourly ? ' · 시간당 ' + num(b.hourly) + '원' : '') : '') + '</div></div></div>');
+      const b = bandVal(d, 'all'); return dongRow(d, now).replace('</div></div></div>', (b.n ? ' · 콜 ' + b.n + '건 · 평균 ' + (b.avg ? num(b.avg) + '원' : '-') + (b.h >= MIN_H && b.hourly ? ' · 시간당 ' + num(b.hourly) + '원' : '') : '') + '</div></div></div>');
     }).join('') + '</div>';
   }
   return h + '<div class="muted" style="margin:0 4px 12px;font-size:12px">탐험률은 동 면적의 일정 비율(산·공원이 많은 동은 낮게 잡음)을 밝히면 100%가 돼요. 동을 누르면 지도에서 보여 줘요.</div>';
