@@ -1654,7 +1654,31 @@ def zone_counts(offers, zone, platform):
     return c
 
 
-def zone_rate(c, target):
+BMART_RE = re.compile(r'B마트|비마트')
+
+
+def zone_done(data, platform):
+    """배민 수락률 분모의 완료 수 (2026-12-11 배민 화면으로 확인): 푸드·스토어 완료 전부(권 외 완료·묶음 안 주문 하나하나 포함).
+    B마트 완료와 시간외(00:00~05:59) 완료는 빠짐"""
+    n = 0
+    for e in data['events']:
+        if e['type'] != 'DELIVER' or (e.get('app') and e['app'] != platform):
+            continue
+        if platform == 'baemin' and (kst(e['ts']).hour < 6 or BMART_RE.search(store_name(data, e.get('store')) or '')):
+            continue
+        n += 1
+    return n
+
+
+def zone_rate(c, target, done=None):
+    """done(완료 수)을 주면 배민 공식: 거절률 = 권 내 거절·취소 ÷ (완료 + 권 내 거절·취소) (2026-12-11 배민 '거절률' 화면).
+    거절 여유 = 완료 × (1−목표)/목표 − 권 내 거절·취소. done이 없으면(쿠팡, 공식 확인 전) 권 내 수락 ÷ 권 내 결정"""
+    if done is not None:
+        R = c['in_reject'] + c['in_cancel']
+        R2 = R + c['unknown_reject'] + c['unknown_cancel']
+        return {'done': done, 'rate': round((1 - R / (done + R)) * 100, 1) if done + R else None, 'target': round(target * 100),
+                'spare_rejects': math.floor(done * (1 - target) / target + 1e-9) - R,
+                'rate_if_unknown_in': round((1 - R2 / (done + R2)) * 100, 1) if done + R2 else None}
     # 취소(의심)는 수락률에서 '안 받은 것'으로 셈
     n = c['in_accept'] + c['in_reject'] + c['in_cancel']
     r = {'rate': round(c['in_accept'] / n * 100, 1) if n else None, 'target': round(target * 100)}
@@ -1674,12 +1698,17 @@ def zone_report(src, d, data, atlas, now, zcfg, who, platform):
     target = zone.get('target') or (0.9 if platform == 'coupang' else 0.8)
     today = offer_places(data, atlas) if data is not None else []
     week = []
+    bm = platform == 'baemin'
+    tdone = zone_done(data, platform) if bm and data is not None else (0 if bm else None)
+    wdone = 0 if bm else None
     ws = week_start(d)
     dd = ws
     while dd <= d:
         x = data if dd == d else load_day(src, dd)
         if x is not None:
             week += today if dd == d else offer_places(x, atlas)
+            if bm:
+                wdone += zone_done(x, platform)
         dd += timedelta(days=1)
     tc, wc = zone_counts(today, zone, platform), zone_counts(week, zone, platform)
 
@@ -1689,10 +1718,10 @@ def zone_report(src, d, data, atlas, now, zcfg, who, platform):
                 **({'bundle': o['parts']} if o['bundle'] else {})}
     tu = zone_units(today, zone, platform)
     return {'zone': zname, 'platform': platform, 'week_from': ws.isoformat(),
-            'today': {**tc, **zone_rate(tc, target)}, 'week': {**wc, **zone_rate(wc, target)},
+            'today': {**tc, **zone_rate(tc, target, tdone)}, 'week': {**wc, **zone_rate(wc, target, wdone)},
             'rejects_today': [row(o) for o in tu if o['decision'] == 'REJECT'],
             'cancels_today': [row(o) for o in tu if o['decision'] == 'CANCEL'],
-            'note': '수락률은 권 내 콜만(배민은 B마트·배민스토어·편의점·마트 제외, 회수 콜은 포함 — 고객지·가게 중 한 곳이라도 권 외면 권 외), 배민은 00:00~05:59 콜은 빼고(night_free), 취소도 안 받은 것으로 셈. cancel = 수락했는데 가게 픽업·완료가 없는 건(취소 의심, 인식 누락일 수도). unknown = 픽업지·도착지를 몰라 판정 못 함(수락률에서 뺌). 묶음 콜은 콜 하나로, 한 곳이라도 권 외면 묶음 전체 권 외(bundle = 카드별 판정). 픽업지는 실제 간 GPS → 마스터·지인 누구든 간 가게 위치 → 지점명(내 위치 추정은 오차가 커서 안 씀, 2026-12-11)'}
+            'note': '배민 수락률 = 1 − 권 내 거절·취소 ÷ (완료 + 권 내 거절·취소) — 분모는 완료(done: 권 외 완료·묶음 주문 하나하나 포함, B마트·00~06시 완료 제외), 거절은 권 내만(2026-12-11 배민 화면으로 확인). spare_rejects = 완료×0.25 − 권 내 거절·취소. 쿠팡은 공식 확인 전이라 권 내 수락 ÷ 권 내 결정. 거절 판정은 권 내 콜만(배민은 B마트·배민스토어·편의점·마트 제외, 회수 콜은 포함 — 고객지·가게 중 한 곳이라도 권 외면 권 외), 배민은 00:00~05:59 콜은 빼고(night_free), 취소도 안 받은 것으로 셈. cancel = 수락했는데 가게 픽업·완료가 없는 건(취소 의심, 인식 누락일 수도). unknown = 픽업지·도착지를 몰라 판정 못 함(수락률에서 뺌). 묶음 콜은 콜 하나로, 한 곳이라도 권 외면 묶음 전체 권 외(bundle = 카드별 판정). 픽업지는 실제 간 GPS → 마스터·지인 누구든 간 가게 위치 → 지점명(내 위치 추정은 오차가 커서 안 씀, 2026-12-11)'}
 
 
 # ---------- 배차 연구 (2026-12-08) ----------
