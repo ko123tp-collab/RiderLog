@@ -189,3 +189,47 @@ test('고정비 쿠션은 따로 묶어 둠: 고정비 계산에 안 쓰고, 정
   assert.ok(Math.abs(full.rate - a.rate) < 1);                    // 쿠션이 차 있어도 고정비 몫을 깎는 데 안 씀
   assert.ok(Math.abs(full.cush.short) < 2);
 });
+
+test('예상 보스(12/11): 입금 안 된 어제 실수령을 나눠 담았다고 침 → 예상 ≤ 정산 빠진 보스, 입금되면 보조 값 없음', () => {
+  const now = seoul(2026, 12, 4, 9, 0);   // 12/3 근무분이 아직 입금 전
+  const base = makePage({ now }).json('window._mm');
+  const pick = '(() => { const C = moneyCtx(); return { boss: C.boss, raw: C.bossRaw, un: C.unsettled, txt: unsettledText(C) }; })()';
+  const a = makePage({ now, mm: base }).json(pick);
+  assert.deepEqual(a.un.days, ['2026-12-03']);
+  assert.ok(a.un.net > 0);
+  assert.ok(a.raw != null && a.boss <= a.raw);
+  assert.match(a.txt, /12월 3일분 .*원\)이 안 들어오면/);
+  // 오늘 오후 정산이 들어온 뒤: 입금 안 된 날이 없어 보조 값도 없음
+  const b0 = JSON.parse(JSON.stringify(base));
+  b0.txs.unshift({ id: 990, ts: seoul(2026, 12, 4, 14, 0), kind: 'in', party: '배민 익일정산', amount: a.un.net, target: 'income', status: 'done', balance: null });
+  const b = makePage({ now: seoul(2026, 12, 4, 15, 0), mm: b0 }).json(pick);
+  assert.equal(b.un, null);
+  assert.equal(b.raw, null);
+  assert.equal(b.txt, '');
+});
+
+test('예상 보스: 입금 안 된 근무일이 없으면(어제 미근무) 예상 금고 = 정산 빠진 금고', () => {
+  const now = seoul(2026, 12, 4, 9, 0);
+  const r = makePage({ now }).json('(() => { const C = moneyCtx(); const E = expectedPots(C.M, C.today, null, []); return { E, boss: bossOf(mWithPots(C.M, E.pots), mPlan(mWithPots(C.M, E.pots), C.today)), raw: bossOf(mWithPots(C.M, E.rawPots), mPlan(mWithPots(C.M, E.rawPots), C.today)) }; })()');
+  assert.deepEqual(r.E.pots, r.E.rawPots);
+  assert.equal(r.boss, r.raw);
+});
+
+test('보스 예상표(12/11): 첫날 = 오늘 예상 보스, 휴무일 0, 예상 휴무를 넣으면 그 뒤 보스가 같거나 오름, 실제 M은 그대로', () => {
+  const now = seoul(2026, 12, 4, 9, 0);
+  const r = makePage({ now }).json(`(() => {
+    const C = moneyCtx(), before = JSON.stringify(C.M);
+    const a = bossForecast(C.M, C.today, {}, 30);
+    const pick = a.filter(x => !x.off)[3].k;
+    const b = bossForecast(C.M, C.today, { [pick]: 1 }, 30);
+    return { boss: C.boss, a, b, pick, same: before === JSON.stringify(C.M) };
+  })()`);
+  assert.equal(r.a.length, 30);
+  assert.equal(r.a[0].boss, r.boss);
+  for (const x of r.a) if (x.off) assert.equal(x.boss, 0);
+  const i = r.b.findIndex(x => x.k === r.pick);
+  assert.equal(r.b[i].boss, 0); assert.ok(r.b[i].sim);
+  // 60일 창 안의 근무일이 줄어 앞날 보스도 같거나 오를 수 있음
+  for (let j = 0; j < 30; j++) if (j !== i) if (!r.a[j].off) assert.ok(r.b[j].boss >= r.a[j].boss, r.a[j].k + ' ' + r.b[j].boss + ' < ' + r.a[j].boss);
+  assert.ok(r.same);
+});

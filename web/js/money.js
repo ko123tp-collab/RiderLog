@@ -293,6 +293,70 @@ function depositDays(M, t) {
   for (let d = d1; d < d2; d = addDays(d, 1)) if (!mIsOff(M, key(d))) n++;
   return n;
 }
+/* ===== 예상 보스 (2026-12-11): 아직 안 옮긴 나눠 담기 + 입금 안 된 지난 근무일 실수령을 평소대로 나눠 담았다고 친 금고 ===== */
+/** 금고만 바꾼 얕은 사본 (실제 M은 건드리지 않음) */
+function mWithPots(M, pots) { return Object.assign({}, M, { pots: Object.assign({}, M.pots || {}, pots), paid: (M.paid || []).slice(), off: Object.assign({}, M.off || {}) }); }
+/** 옮기기 목록을 금고 사본에 더함. 저축(save)은 금고 밖(보스 계산 밖)이라 뺌 */
+function addMoves(pots, moves) {
+  for (const m of moves || []) if (!m.save && POTS[m.pot]) pots[m.pot] = (pots[m.pot] || 0) + m.amount;
+}
+/** 입금 안 된 지난 근무일: 마지막 정산 입금의 근무일 ~ 어제 (depositDays 와 같은 기준, 06:00 전 근무분은 그날 오후 입금) */
+function unsettledDays(M, today, fee) {
+  let prev = null;
+  for (const x of M.txs || []) if (x.kind === 'in' && x.target === 'income' && (!prev || x.ts > prev.ts)) prev = x;
+  const tk = key(today);
+  let from = prev ? workDate(prev.ts) : addDays(today, -1);
+  if (dayDiff(tk, key(from)) > 7) from = addDays(today, -7);
+  const out = [];
+  for (let d = from; key(d) < tk; d = addDays(d, 1)) {
+    const f = dayFrom(d), data = load(f, f + DAY), s = stats(data, f, f + DAY);
+    // 미션·프로모션은 금요일 지급이라 뺌 — 배달 실수령만
+    const net = Math.round(netOf(s.income, feeCount(data.events), fee));
+    if (net > 0) out.push({ k: key(d), net });
+  }
+  return out;
+}
+function expectedPots(M, today, pendingMoves, unsettled, fee) {
+  today = today || workDate(Date.now());
+  const pots = {};
+  for (const p in POTS) pots[p] = Math.max(0, (M.pots && M.pots[p]) || 0);
+  if (!pendingMoves) { pendingMoves = []; for (const p of (M.plans || [])) for (const m of p.moves) if (!m.done) pendingMoves.push(m); }
+  addMoves(pots, pendingMoves);
+  const rawPots = Object.assign({}, pots);
+  const un = unsettled || unsettledDays(M, today, fee || feeInfo(M));
+  // 근무일마다 하루치 입금처럼 그다음 날 나눠 담았다고 침 (오래된 날부터)
+  for (const u of un) {
+    const MS = mWithPots(M, pots), d1 = addDays(parseKey(u.k), 1);
+    addMoves(pots, makeMoves(MS, mPlan(MS, d1), u.net, 1, null));
+  }
+  return { pots, rawPots, unsettled: { days: un.map(u => u.k), list: un, net: un.reduce((a, u) => a + u.net, 0) } };
+}
+/**
+ * 보스 예상표 (시뮬레이션, 저장 안 함): 하루씩 굴림.
+ * 그날 보스 → 그날 마감 고정비 '낸 것'으로 → 근무일 생활비·휴무일 휴무 용돈 씀 → 다음 날 아침 전날 보스만큼 번 돈을 나눠 담음.
+ * simOff: { 'YYYY-MM-DD': 1 } 예상 휴무.
+ */
+function bossForecast(M, today, simOff, days, start) {
+  today = today || workDate(Date.now()); days = days || 30;
+  const E = start || expectedPots(M, today);
+  const MS = mWithPots(M, E.pots);
+  for (const k in (simOff || {})) if (simOff[k]) MS.off[k] = 1;
+  const s = MS.settings, out = [];
+  let prevEarn = 0;
+  for (let i = 0; i < days; i++) {
+    const d = addDays(today, i), k = key(d);
+    if (prevEarn > 0) addMoves(MS.pots, makeMoves(MS, mPlan(MS, d), prevEarn, 1, null));
+    const P = mPlan(MS, d), off = mIsOff(MS, k);
+    const boss = off ? 0 : bossOf(MS, P);
+    const bills = P.occ.filter(o => o.kind === 'bill' && o.i === 0 && !o.paid);
+    out.push({ k, boss, off, sim: !!(simOff && simOff[k]) && !mIsOff(M, k), bills: bills.map(o => ({ name: o.name, amount: o.amount })) });
+    for (const o of bills) { MS.pots.fixed = Math.max(0, (MS.pots.fixed || 0) - o.amount); MS.paid.push({ bill: o.id, due: o.due, amount: o.amount }); }
+    if (!off && !potOffM(MS, 'living')) MS.pots.living = Math.max(0, (MS.pots.living || 0) - s.living);
+    if (off && !potOffM(MS, 'off')) MS.pots.off = Math.max(0, (MS.pots.off || 0) - s.offBase);
+    prevEarn = boss;
+  }
+  return out;
+}
 function inMoves(M, P, t) {
   const g = t.target || '';
   if (g === 'income' || g === 'in:split') return makeMoves(M, P, t.amount, g === 'income' ? depositDays(M, t) : 0, mgFreeBefore(M, t));
@@ -428,7 +492,19 @@ function moneyCtx(again) {
   const manual = G.type === 'money' && G.money.mode === 'manual';
   // 직접 정한 목표(실수령 기준)는 화면 목표에만 쓰고, 나눠 담기·저축 계획(mPlan)은 그대로
   const SP = appInfo().share ? sharePlan(M, today) : null;
-  const boss = !work ? 0 : manual ? Math.ceil((+G.money.amount || 0) / 1000) * 1000 : SP ? SP.boss : bossOf(M, P);
+  // 예상 보스(12/11, 개인용): 안 옮긴 나눠 담기 + 입금 안 된 지난 근무일 실수령을 평소대로 나눠 담았다고 친 금고로 계산
+  let PE = P, EP = null, bossRaw = null, unsettled = null;
+  if (!SP) {
+    EP = expectedPots(M, today, pending, null, fee);
+    const ME = mWithPots(M, EP.pots);
+    PE = mPlan(ME, today);
+    if (EP.unsettled.days.length) {
+      unsettled = EP.unsettled;
+      const MR = mWithPots(M, EP.rawPots);
+      if (work && !manual) bossRaw = bossOf(MR, mPlan(MR, today));
+    }
+  }
+  const boss = !work ? 0 : manual ? Math.ceil((+G.money.amount || 0) / 1000) * 1000 : SP ? SP.boss : bossOf(mWithPots(M, EP.pots), PE);
   const goal = work ? boss + P.quest.target : 0;
 
   // 보스·목표·게이지는 모두 실수령 기준 (3.3%·고용보험·건당 77원 뺀 돈)
@@ -438,12 +514,12 @@ function moneyCtx(again) {
   if (work && manual) parts.push(['직접 정한 목표', boss]);
   else if (work && SP) SP.parts.forEach(x => parts.push(x));
   else if (work) {
-    const R = P.rate, sumR = R.fixed + R.living + R.off + R.cash, k = 1;
+    const R = PE.rate, sumR = R.fixed + R.living + R.off + R.cash, k = 1;
     const add = (label, net) => { if (net > 0) parts.push([label, Math.round(net * k / 1000) * 1000]); };
-    if (sumR > 0) { add('고정비 모으기', P.T * R.fixed / sumR + P.immediate.fixed); add('생활비', P.T * R.living / sumR); add('휴무 용돈·비상 휴무', P.T * R.off / sumR); add('빌린 저축 갚기', P.T * R.cash / sumR); }
-    else add('오늘 낼 고정비', P.immediate.fixed);
+    if (sumR > 0) { add('고정비 모으기', PE.T * R.fixed / sumR + PE.immediate.fixed); add('생활비', PE.T * R.living / sumR); add('휴무 용돈·비상 휴무', PE.T * R.off / sumR); add('빌린 저축 갚기', PE.T * R.cash / sumR); }
+    else add('오늘 낼 고정비', PE.immediate.fixed);
     add('근무 중 지출', M.settings.workSpend);
-    add('꺼 둔 금고 몫 (통장에 둠)', P.extra || 0);
+    add('꺼 둔 금고 몫 (통장에 둠)', PE.extra || 0);
     const diff = bossG - parts.reduce((a, x) => a + x[1], 0);
     if (diff >= 1000) parts.push(['고정비 쿠션 쌓기 (안정선까지)', diff]);
     else if (parts.length) parts[0][1] += diff;
@@ -462,7 +538,7 @@ function moneyCtx(again) {
     M, P, fee, today, tk, pending, pendingSum, passHeld, bank, workHold,
     // 휴무일엔 다음 근무일 근무비를 남겨 두고 남는 돈만 '오늘 써도 되는 돈'
     free: bank == null ? null : (bank - pendingSum - passHeld < 0 ? bank - pendingSum - passHeld : Math.max(0, bank - pendingSum - passHeld - workHold)),
-    sd, netToday: netOf(sd.income, feeCount(sdData.events), fee), boss, goal, bossG, goalG, essG, weak, weakUsed, bossEff, goalEff, parts, bind: P.bind, gross: netOf(sd.income, feeCount(sdData.events), fee) + mission.net, mission, appGross: sd.income, work, spent,
+    sd, netToday: netOf(sd.income, feeCount(sdData.events), fee), boss, goal, bossG, goalG, essG, weak, weakUsed, bossEff, goalEff, parts, bind: PE.bind, bossExp: boss, bossRaw, unsettled, PE, EP, gross: netOf(sd.income, feeCount(sdData.events), fee) + mission.net, mission, appGross: sd.income, work, spent,
     G, SP, n: sd.c.DELIVER, countT: G.type === 'count' && work ? G.count.daily : 0,
     rank: rankState(M, tk), hours: sd.work / H, sprint: M.sprint && M.sprint.day === tk && Date.now() < M.sprint.end ? M.sprint : null,
     ask: M.txs.filter(t => t.status === 'ask')

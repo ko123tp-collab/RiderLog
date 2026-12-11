@@ -165,3 +165,33 @@ test('묶음 콜 하나로·지점명 후보 동', () => {
   assert.deepEqual(j.bm, ['B마트(추정)', true]);
   assert.deepEqual(j.kd, ['배민스토어 올리브영 강남점', true, '회수(추정)', false]);   // 배민스토어는 제외, 픽업지에 주소가 뜬 회수 콜   // 지인 앱이 가게·도착을 못 보낸 빈 콜 = B마트 카드
 });
+
+// 회수 콜도 수락률에 들어감: 고객지·가게 중 한 곳이라도 권 외면 권 외, 둘 다 권 내면 권 내 (2026-12-11 마스터 결정)
+const RECALL = `
+import json, sys
+sys.path.insert(0, ${JSON.stringify(path.join(ROOT, 'tools'))})
+import analyze as A
+Z = {'dongs': ['서초동', '방배동', '역삼동', '우면동', '양재동'], 'target': 0.8}
+atlas = A.Atlas(${JSON.stringify(path.join(ROOT, 'app/src/main/assets/atlas/atlas.json'))})
+t0 = int(A.datetime(2026, 12, 10, 12, 0, tzinfo=A.KST).timestamp() * 1000)
+data = {'events': [
+  {'id': 1, 'ts': t0, 'type': 'OFFER', 'shop': '아는집', 'drop': '방배동', 'tags': ['바로', '회수', '35초']},
+  {'id': 2, 'ts': t0 + 2000, 'type': 'ACCEPT'},
+  {'id': 3, 'ts': t0 + 60000, 'type': 'OFFER', 'shop': '먼집', 'drop': '방배동', 'tags': ['바로', '회수', '35초']},
+  {'id': 4, 'ts': t0 + 62000, 'type': 'REJECT'},
+  {'id': 5, 'ts': t0 + 120000, 'type': 'OFFER', 'note': '서울 서초구 가짜로 7 **** (방배동) · 배민배달, 픽업지, 서울 서초구 가짜로 7 **** (방배동), 전달지, 아는집 #바로 #35초'},
+  {'id': 6, 'ts': t0 + 122000, 'type': 'REJECT'}],
+  'store_map': {}, 'store_names': {'아는집': (37.4935, 127.0145), '먼집': (37.5172, 127.0473)}, 'shifts': [], 'points': [], 'missions': [], 'km': {}}
+po = A.offer_places(data, atlas)
+c = A.zone_counts(po, Z, 'baemin')
+print(json.dumps({'s': [o['store'] for o in po], 'x': [o['exempt'] for o in po], 'c': [c['in_cancel'], c['in_reject'], c['out_reject'], c['unknown_reject']]}, ensure_ascii=False))
+`;
+
+test('회수 콜: 수락률에 들어가고 권 내·외는 고객지·가게 둘 다로 판정', () => {
+  const r = spawnSync('python3', ['-I', '-B', '-c', RECALL], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  const j = JSON.parse(r.stdout);
+  assert.deepEqual(j.s, ['회수 아는집', '회수 먼집', '회수(추정) 아는집']);   // 옛 기록은 메모의 '전달지' 뒤 가게
+  assert.deepEqual(j.x, [false, false, false]);
+  assert.deepEqual(j.c, [1, 1, 1, 0]);   // 아는집(서초)+방배 = 권 내(수락했지만 완료 기록이 없어 취소 의심으로 셈), 먼집(삼성동) = 권 외 거절, 옛 기록 = 권 내 거절
+});

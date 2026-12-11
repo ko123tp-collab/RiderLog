@@ -135,7 +135,7 @@ object Share {
     private val dropGuRe = Regex("서울\\s+(\\S+구)\\s")
 
     internal const val LATE = "늦게 봄"
-    private val tagRe = Regex("#(바로|대기\\d+초|조리완료|할증:[가-힣A-Za-z0-9]{1,8}|묶음\\d+|\\d+초)(?=\\s|$)")
+    private val tagRe = Regex("#(바로|B마트|배민스토어|회수|대기\\d+초|조리완료|할증:[가-힣A-Za-z0-9]{1,8}|묶음\\d+|\\d+초)(?=\\s|$)")
     private val notifyRe = Regex("^\\+\\d{1,3}초$")
 
     /** 배너 NOTIFY 메모 중 보내도 되는 모양만 ('+N초'·'추정'). 그 밖은 null */
@@ -144,12 +144,13 @@ object Share {
     /** 콜 메모 끝의 배차 연구 표시만 꺼냄 (정해진 모양만 — 다른 글자는 안 보냄) */
     internal fun offerTags(note: String): List<String> = tagRe.findAll(note).map { it.groupValues[1] }.toList()
 
-    /** 배민 콜 화면 메모 → (가게 이름, 도착 구, 도착 동). 전달지가 없으면 null */
-    internal fun offerPlace(note: String): Triple<String?, String?, String>? {
+    /** 배민 콜 화면 메모 → (가게 이름, 도착 구, 도착 동). 전달지가 없으면 null. 도착 동을 못 찾아도 가게 이름은 보냄 (12/11) */
+    internal fun offerPlace(note: String): Triple<String?, String?, String?>? {
         if (!note.contains("전달지")) return null
-        val dong = dropDongRe.find(note)?.groupValues?.get(1) ?: return null
-        val gu = dropGuRe.find(note)?.groupValues?.get(1)
+        val dong = dropDongRe.find(note)?.groupValues?.get(1)
         val shop = note.substringBefore(" · ", "").trim().ifEmpty { null }
+        if (dong == null) return if (shop != null) Triple(shop, null, null) else null
+        val gu = dropGuRe.find(note)?.groupValues?.get(1)
         return Triple(shop, gu, dong)
     }
 
@@ -171,9 +172,9 @@ object Share {
             if (e.optString("type") == "OFFER") offerPlace(e.optString("note", ""))?.let { (shop, gu, dong) ->
                 if (shop != null) n.put("shop", shop)
                 if (gu != null) n.put("dropGu", gu)
-                n.put("drop", dong)
+                if (dong != null) n.put("drop", dong)
             }
-            // 배차 연구 표시(#바로·#대기N초·#조리완료·#할증·#묶음N·#N초)만 — 주소·메모는 안 보냄 (2026-12-08). 흘림 초는 v113부터 안 보냄
+            // 배차 연구 표시(#바로·#B마트·#배민스토어·#회수·#대기N초·#조리완료·#할증·#묶음N·#N초)만 — 주소·메모는 안 보냄 (2026-12-08). 흘림 초는 v113부터 안 보냄
             if (e.optString("type") == "OFFER") offerTags(e.optString("note", "")).takeIf { it.isNotEmpty() }?.let { n.put("tags", JSONArray(it)) }
             // 흘림은 '늦게 봄'(남은 3초 미만에 처음 봄) 표시만 보냄 (2026-12-09 v115)
             if (e.optString("type") == "LAPSE" && e.optString("note", "") == LATE) n.put("note", LATE)
