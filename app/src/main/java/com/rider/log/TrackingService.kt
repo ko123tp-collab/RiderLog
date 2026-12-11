@@ -400,7 +400,10 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
             val window = if (type == "OFFER" || type == "ACCEPT" || type == "REJECT") 8_000L else 60_000L
             // 배차 연구 기록(콜 알림·흘림·배차 켜기/끄기)은 1분 안에 여러 번 생길 수 있어 중복 검사 안 함 (2026-12-08)
             val research = type in RESEARCH_TYPES
-            if (type != "OFFER" && type != "READY" && !research && db.hasNear(shiftId, type, ts, window, Db.orderCode(note))) return@post
+            // 수락·거절은 같은 가게일 때만 중복으로 봄 (2026-12-11): 묶음 콜은 카드마다 같은 순간에 수락·거절이 나오는데
+            // 8초 안 같은 종류면 다 버려서 첫 카드 것만 남았음(마스터 묶음 18번 중 17번, 벤리붕이 다수). 직접 누른 기록(source 없음)은 그대로 중복 처리
+            val dupKey = if (type == "ACCEPT" || type == "REJECT") listOfNotNull(store, note).joinToString(" · ") else Db.orderCode(note)
+            if (type != "OFFER" && type != "READY" && !research && db.hasNear(shiftId, type, ts, window, dupKey)) return@post
             if (type == "DELIVER" && db.isDupDeliver(shiftId, ts, amount, note)) return@post
             if (type == "DELIVER" && note == CoupangRecognizer.HISTORY) {
                 // 쿠팡 내 수입 내역으로 보충한 완료: 이번 운행 것만, 같은 가게·금액 완료가 3분 안에 이미 있으면 건너뜀

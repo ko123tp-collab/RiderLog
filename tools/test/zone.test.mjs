@@ -203,3 +203,25 @@ test('회수 콜: 수락률에 들어가고 권 내·외는 고객지·가게 �
   assert.deepEqual(j.x, [false, false, false]);
   assert.deepEqual(j.c, [1, 1, 1, 0]);   // 아는집(서초)+방배 = 권 내(수락했지만 완료 기록이 없어 취소 의심으로 셈), 먼집(삼성동) = 권 외 거절, 옛 기록 = 권 내 거절
 });
+
+// 결정 기록 없는 카드 (2026-12-11 마스터: 수락·거절 없이 사라지면 배민은 거절로 셈). 같은 카드 다시 그림은 안 셈, 60분 안이면 결정 대기
+const NODEC = `
+import json, sys
+sys.path.insert(0, ${JSON.stringify(path.join(ROOT, 'tools'))})
+import analyze as A
+t0 = int(A.datetime(2026, 12, 11, 12, 0, tzinfo=A.KST).timestamp() * 1000)
+E = lambda dt, ty, note=None: {'id': dt, 'ts': t0 + dt, 'type': ty, 'note': note, 'amount': 4000 if ty == 'OFFER' else None}
+evs = [E(0, 'OFFER', '가짜면 서초점 · 배민배달, 전달지, 서울 서초구 **** (서초동)'),
+       E(30000, 'OFFER', '가짜면 서초점 · 배민배달, 전달지, 서울 서초구 **** (서초동)'),
+       E(3000000, 'OFFER', '가짜밥 서초점 · 배민배달, 전달지, 서울 서초구 **** (서초동)'),
+       E(4000000, 'DISPATCH_OFF')]
+data = {'events': evs, 'store_map': {}, 'shifts': [{'start': t0, 'end': t0 + 4000000}], 'points': [], 'missions': [], 'km': {}}
+atlas = A.Atlas(${JSON.stringify(path.join(ROOT, 'app/src/main/assets/atlas/atlas.json'))})
+print(json.dumps([(o['store'], o['decision'], o['inferred']) for o in A.offer_places(data, atlas)], ensure_ascii=False))
+`;
+
+test('결정 기록 없는 카드는 60분 뒤 거절·다시 그린 카드는 안 셈', () => {
+  const r = spawnSync('python3', ['-I', '-B', '-c', NODEC], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(JSON.parse(r.stdout), [['가짜면 서초점', 'REJECT', 'no_record'], ['가짜밥 서초점', null, null]]);
+});
