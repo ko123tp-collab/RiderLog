@@ -87,7 +87,11 @@ object Share {
 
     private fun sha(b: ByteArray) = MessageDigest.getInstance("SHA-256").digest(b).joinToString("") { "%02x".format(it) }
 
-    /** 최근 3근무일(새벽 6시 기준) 중 바뀐 날만 보낸다. 실패한 날은 다음 기회에 다시 */
+    /** 지난 기록 전부 한 번 다시 보내기 (2026-12-11 v125: 수락·거절 가게 이름·주문번호·쿠팡 콜 정보·GPS 점을 더 보내게 바꿔서) */
+    private const val BACKFILL = 1
+
+    /** 최근 3근무일(새벽 6시 기준) 중 바뀐 날만 보낸다. 실패한 날은 다음 기회에 다시.
+     *  보내는 항목이 늘어난 버전이 처음 돌면 첫 운행 날부터 전부(최대 90일) 한 번 다시 보낸다 */
     private fun run(ctx: Context): Pair<Boolean, String> {
         Auth.pairIfNeeded(ctx)
         val p = prefs(ctx)
@@ -99,10 +103,13 @@ object Share {
         val cal = Calendar.getInstance()
         cal.timeInMillis = System.currentTimeMillis() - 6 * 3600_000L
         cal.set(Calendar.HOUR_OF_DAY, 6); cal.set(Calendar.MINUTE, 0); cal.set(Calendar.SECOND, 0); cal.set(Calendar.MILLISECOND, 0)
-        cal.add(Calendar.DAY_OF_MONTH, -2)
+        val backfill = p.getInt("backfill", 0) < BACKFILL
+        val back = if (!backfill) 2 else db.firstShiftStart()?.let { minOf(90L, (cal.timeInMillis - it) / (24 * 3600_000L) + 1).toInt() }?.coerceAtLeast(2) ?: 2
+        cal.add(Calendar.DAY_OF_MONTH, -back)
         val hashes = JSONObject(p.getString("hashes", "{}") ?: "{}")
         var sent = 0
-        for (k in 0..2) {
+        var failed = false
+        for (k in 0..back) {
             val from = cal.timeInMillis
             val to = from + 24 * 3600_000L
             cal.add(Calendar.DAY_OF_MONTH, 1)
@@ -123,13 +130,23 @@ object Share {
                 .toString().toByteArray()
             val h = sha(data.toString().toByteArray() + name.toByteArray())
             if (hashes.optString(day) == h) continue
-            post(ctx, body)
+            try { post(ctx, body) } catch (e: Exception) { if (!backfill) throw e; failed = true; continue }
             hashes.put(day, h)
             p.edit().putString("hashes", hashes.toString()).apply()
             sent++
         }
+        if (backfill && !failed) p.edit().putInt("backfill", BACKFILL).apply()
         return Pair(true, if (sent == 0) "보낼 새 기록 없음" else "${sent}일치 보냄")
     }
+
+    /** 주소처럼 생긴 글자 (회수 콜 옛 기록은 가게 자리에 고객 주소가 들어갈 수 있음 → 안 보냄) */
+    private val addrLikeRe = Regex("(로|길)\\s*\\d|\\d+-\\d+|\\*{2,}|서울\\s|[가-힣]+구\\s|\\d+동\\s")
+    private val codeNoteRe = Regex("^([A-Z0-9]{4}|(?=[0-9A-Z]*\\d)[0-9A-Z]{6})(?: · 추정)?$")
+    private val cpNoteRe = Regex("^쿠팡( \\d+건)?( · [0-9.]+km)?( · 할증 [0-9,]+원)?$")
+
+    /** 메모 앞의 가게 이름 ('가게 · …'). 주소처럼 생겼으면 null */
+    internal fun shopOf(note: String): String? =
+        note.substringBefore(" · ", note).trim().ifEmpty { null }?.takeIf { !addrLikeRe.containsMatchIn(it) && it.length <= 60 }
 
     private val dropDongRe = Regex("\\(([가-힣0-9]+동)\\)")
     private val dropGuRe = Regex("서울\\s+(\\S+구)\\s")
@@ -165,7 +182,22 @@ object Share {
         for (i in 0 until src.length()) {
             val e = src.getJSONObject(i)
             val n = JSONObject()
-            for (key in listOf("id", "shift", "ts", "type", "store", "amount", "src")) if (e.has(key)) n.put(key, e.get(key))
+            for (key in listOf("id", "shift", "ts", "type", "store", "amount", "src", "app")) if (e.has(key)) n.put(key, e.get(key))
+            val ty = e.optString("type"); val note = e.optString("note", "")
+            // 수락·거절: 가게 이름과 '거절'·'시간초과'만 (2026-12-11 v125 — 지인 기록은 결정에 가게 이름이 없어 짝이 모호했음)
+            if (ty == "ACCEPT" || ty == "REJECT") {
+                shopOf(note)?.let { n.put("shop", it) }
+                if (note.endsWith("시간초과")) n.put("note", "시간초과")
+            }
+            // 주문 진행: 주문번호(예 7W8X)만 — 묶음·건별 짝 맞추기용. 쿠팡 내역 보충 표시도
+            if (ty == "READY" || ty == "ARRIVE" || ty == "PICKUP" || ty == "DELIVER") {
+                if (codeNoteRe.matches(note) || note == CoupangRecognizer.HISTORY) n.put("note", note)
+            }
+            // 쿠팡 콜: 가게 이름과 '쿠팡 N건 · Xkm · 할증 Y원'만 (배민 콜과 달리 전달지가 없어 아무것도 안 갔음)
+            if (ty == "OFFER" && !note.contains("전달지")) {
+                shopOf(note)?.let { n.put("shop", it) }
+                note.substringAfter(" · ", "").takeIf { cpNoteRe.matches(it) }?.let { n.put("note", it) }
+            }
             // 고객 주소·메모는 보내지 않음. 좌표는 GPS 동의한 경우만
             if (gps) { n.put("lat", e.opt("lat")); n.put("lng", e.opt("lng")) }
             // 콜 제안(배민)은 권 내 수락률 판정용으로 도착 '동'·구 이름과 가게 이름만 (번지·건물·호수는 안 보냄, 2026-12-07)

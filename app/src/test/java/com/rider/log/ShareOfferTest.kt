@@ -42,4 +42,14 @@ class ShareOfferTest {
         assertEquals(null, Share.notifyNote(""))
         assertEquals(null, Share.notifyNote("가짜로 12 +3초"))
     }
+
+    /** 12/11 v125: 수락·거절·쿠팡 콜에 가게 이름 — 주소처럼 생긴 글자는 안 보냄 */
+    @Test
+    fun 결정_가게_이름() {
+        assertEquals("프로티너 강남역점", Share.shopOf("프로티너 강남역점 · 거절"))
+        assertEquals("서울깍두기 역삼점", Share.shopOf("서울깍두기 역삼점"))
+        assertEquals("가짜국밥", Share.shopOf("가짜국밥|가짜면 · 쿠팡 2건 · 1.2km").let { it?.substringBefore("|") })
+        assertNull(Share.shopOf("서울 서초구 강남대로 407 **** · 거절"))
+        assertNull(Share.shopOf("효령로 391 · 거절"))
+    }
 }
