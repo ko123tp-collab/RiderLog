@@ -24,7 +24,12 @@ nt = A.zone_counts([dict(o('REJECT', P('역삼동'), P('논현동')), ts=ts(1, 3
                     dict(o('REJECT', P('역삼동'), P('논현동')), ts=ts(6, 0))], Z, 'baemin')
 ntc = A.zone_counts([dict(o('REJECT', P('역삼동'), P('논현동')), ts=ts(1, 30))], Z, 'coupang')
 r2 = A.zone_rate(dict(c, in_accept=9, in_reject=0, in_cancel=1), 0.8)
-print(json.dumps({'c': c, 'r': r, 'r2': r2, 'nt': [nt['night_free'], nt['in_accept'], nt['in_reject']], 'ntc': [ntc['night_free'], ntc['in_reject']],
+# 배민 공식 (2026-12-11 벤리붕이 배민 화면: 완료 119·거절 26 → 거절률 17.9%)
+r3 = A.zone_rate(dict(c, in_reject=25, in_cancel=1, unknown_reject=3), 0.8, 119)
+dd = {'events': [{'type': 'DELIVER', 'ts': ts(12, 0), 'store': 1}, {'type': 'DELIVER', 'ts': ts(13, 0), 'store': 2},
+                 {'type': 'DELIVER', 'ts': ts(2, 0), 'store': 1}, {'type': 'DELIVER', 'ts': ts(14, 0), 'store': 1, 'app': 'coupang'}],
+      'store_map': {1: {'name': '가짜국밥'}, 2: {'name': 'B마트 역삼'}}}
+print(json.dumps({'c': c, 'r': r, 'r2': r2, 'r3': r3, 'done': A.zone_done(dd, 'baemin'), 'nt': [nt['night_free'], nt['in_accept'], nt['in_reject']], 'ntc': [ntc['night_free'], ntc['in_reject']],
   'gu': A.zone_class(P('대치동', '강남구'), P('서초동', '서초구'), G),
   'legal': [A.legal_dong('역삼1동'), A.legal_dong('반포본동'), A.legal_dong('양재2동')],
   'br': [(A.branch_place(s) or {}).get('dong') for s in ['버거킹 양재점', '이삭토스트 대치역점', '엽떡 강남역점', 'BHC 강남논현점', '터프커피']],
@@ -42,6 +47,9 @@ test('권역 판정·권 내 수락률', () => {
   assert.equal(j.r.rate, 90);
   assert.equal(j.r.spare_rejects, 1);          // 수락 9건이면 거절 2건까지 80% → 1건 더
   assert.deepEqual([j.r2.rate, j.r2.spare_rejects], [90, 1]);   // 취소도 거절처럼 셈
+  assert.deepEqual([j.r3.rate, j.r3.spare_rejects, j.r3.done], [82.1, 3, 119]);   // 배민 공식: 완료 119 + 거절 26 → 82.1%, 119×0.25=29 → 3건 더
+  assert.equal(j.r3.rate_if_unknown_in, 80.4);
+  assert.equal(j.done, 1);                     // 새벽 2시·B마트·다른 플랫폼 완료는 빠짐
   assert.equal(j.gu, 'out');
   assert.deepEqual(j.legal, ['역삼동', '반포동', '양재동']);
   assert.deepEqual(j.br, ['양재동', '대치동', null, '논현동', null]);

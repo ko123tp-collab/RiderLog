@@ -47,13 +47,14 @@ function accLine() {
   const small = t => '<div class="muted" style="font-size:12px;margin-top:8px">' + t + '</div>';
   if (!j.zone) return '<div class="muted" style="font-size:12px;margin-top:8px" onclick="setTab(\'settings\')">설정 → 내 권역을 고르면 이번 주 권 내 수락률이 여기 보여요 ›</div>';
   if (j.rate == null) return small('이번 주 권 내 수락률 · 아직 권 내 콜 결정이 없어요 (' + esc(j.zone) + ')');
-  const t = j.target / 100, n = j.inAccept + j.inReject + j.inCancel, bad = j.rate < j.target;
-  const need = bad ? Math.ceil((t * n - j.inAccept) / (1 - t) - 1e-9) : 0;
-  const msg = bad ? '목표까지 권 내 콜 ' + need + '번 연속 수락 필요' : '앞으로 권 내 콜 ' + j.spare + '번 더 거절해도 ' + j.target + '% 유지';
+  const t = j.target / 100, n = j.inAccept + j.inReject + j.inCancel, bad = j.rate < j.target, bm = j.done != null;
+  // 배민(2026-12-11): 분모가 완료라 완료가 늘수록 거절 여유가 생김 → 목표까지는 '완료 N건 더'
+  const need = !bad ? 0 : bm ? Math.ceil((j.inReject + j.inCancel) * t / (1 - t) - j.done - 1e-9) : Math.ceil((t * n - j.inAccept) / (1 - t) - 1e-9);
+  const msg = bad ? (bm ? '목표까지 거절 없이 완료 ' + need + '건 더 필요' : '목표까지 권 내 콜 ' + need + '번 연속 수락 필요') : '앞으로 권 내 콜 ' + j.spare + '번 더 거절해도 ' + j.target + '% 유지';
   return '<div style="margin-top:12px;padding:10px 12px;border-radius:12px;background:var(--card2)">' +
     '<div class="row between"><b>이번 주 권 내 수락률</b><b style="font-size:22px;color:var(' + (bad ? '--bad' : '--ok') + ')">' + j.rate + '%</b></div>' +
     '<div style="font-size:13px;margin-top:4px">' + msg + '</div>' +
-    '<div class="muted" style="font-size:11px;margin-top:4px">목표 ' + j.target + '% · 수락 ' + j.inAccept + ' · 거절 ' + j.inReject + (j.inCancel ? ' · 취소 의심 ' + j.inCancel : '') +
+    '<div class="muted" style="font-size:11px;margin-top:4px">목표 ' + j.target + '% · ' + (bm ? '완료 ' + j.done + ' · 권 내 거절 ' : '수락 ' + j.inAccept + ' · 거절 ') + j.inReject + (j.inCancel ? ' · 취소 의심 ' + j.inCancel : '') +
     ' · 수요일 06시부터 · 권 밖·마트' + (j.nightFree != null && /배민/.test(j.zone) ? '·새벽 0~6시' : '') + ' 콜 제외' + (j.unknown ? ' · 판정 못 한 콜 ' + j.unknown : '') + (j.waiting ? ' · 결정 대기 ' + j.waiting : '') + '</div></div>';
 }
 

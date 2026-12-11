@@ -8,6 +8,7 @@ import java.util.TimeZone
 
 /**
  * 이번 주 권 내 수락률 — 운행 화면·알림줄에 실시간으로 (2026-12-09).
+ * 배민은 2026-12-11부터 배민 화면 공식: 1 − 권 내 거절·취소 ÷ (완료 + 권 내 거절·취소). 거절 여유 = 완료 × 0.25 − 권 내 거절·취소.
  * 건수 프로모션을 받으려면 권 내 수락률(배민 80%)을 지켜야 해서, 다음 날 리포트가 아니라 지금 보여 준다.
  * 규칙은 tools/analyze.py 의 zone 계산과 같다:
  *  - 픽업지·도착지가 둘 다 권역 동 안이면 권 내, 하나라도 밖이면 권 외(거절해도 안 깎임), 모르면 판정 못 함
@@ -30,6 +31,7 @@ object AcceptRate {
     private const val CANCEL_MS = 60 * 60_000L
     private val KST: TimeZone = TimeZone.getTimeZone("Asia/Seoul")
     private val EXEMPT = Regex("B마트|비마트|이마트|세븐일레븐|GS25|GS더프레시|지에스25|(^|\\s)CU(\\s|$)|씨유|미니스톱|홈플러스|롯데마트|마트")
+    private val BMART = Regex("B마트|비마트")
     private val DROP = Regex("\\(([가-힣0-9]+동)\\)")
     private val BRANCH = mapOf(
         "양재" to "양재동", "대치" to "대치동", "한티" to "대치동", "역삼" to "역삼동", "논현" to "논현동", "압구정" to "압구정동",
@@ -168,7 +170,17 @@ object AcceptRate {
         val n = inA + inR + inC
         out.put("inAccept", inA).put("inReject", inR).put("inCancel", inC).put("outAccept", outA).put("outReject", outR)
             .put("unknown", unk).put("exempt", exempt).put("nightFree", night).put("waiting", wait)
-        if (n > 0) {
+        if (z.platform == "baemin") {
+            // 배민 공식 (2026-12-11 배민 '거절률' 화면으로 확인): 거절률 = 권 내 거절·취소 ÷ (완료 + 권 내 거절·취소).
+            // 완료는 권 외 완료·묶음 안 주문 하나하나까지 전부, B마트 완료·시간외(00~06시) 완료는 빠짐
+            val done = evs.count { it.type == "DELIVER" && hourKst(it.ts) >= 6 && !BMART.containsMatchIn(it.name ?: "") }
+            val bad = inR + inC
+            out.put("done", done)
+            if (done + bad > 0) {
+                out.put("rate", Math.round((1 - bad.toDouble() / (done + bad)) * 1000) / 10.0)
+                out.put("spare", Math.floor(done * (1 - z.target) / z.target + 1e-9).toInt() - bad)
+            }
+        } else if (n > 0) {
             out.put("rate", Math.round(inA * 1000.0 / n) / 10.0)
             out.put("spare", Math.floor(inA * (1 - z.target) / z.target + 1e-9).toInt() - inR - inC)
         }
