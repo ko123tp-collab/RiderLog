@@ -81,6 +81,7 @@ object Atlas {
     /** 가게 이름 바꾸기·금액 수정·기록 삭제·가게 합치기 뒤에는 배달 건을 처음부터 다시 계산 */
     fun invalidate(ctx: Context) {
         prefs(ctx).edit().putLong("ev", 0L).apply()
+        prefs(ctx).let { p -> p.edit().apply { p.all.keys.filter { it.startsWith("dw_") }.forEach { remove(it) } }.apply() }
     }
 
     private fun scalar(d: SQLiteDatabase, sql: String, vararg a: String): Long {
@@ -430,6 +431,9 @@ object Atlas {
                 }
             }
         }
+        val dwell = dwellAll(ctx, d, g)
+        val zone = AcceptRate.zone(ctx)
+        val offers = dongOffers(g, AcceptRate.events(d, 0L, Long.MAX_VALUE), zone, ::hourOf)
         val arr = JSONArray()
         for (k in 0 until n) {
             val goal = Math.ceil(g.cellsIn[k] * g.targets[k]).coerceAtLeast(1.0)
@@ -441,9 +445,203 @@ object Atlas {
             arr.put(
                 JSONObject().put("i", k).put("name", g.names[k]).put("gu", g.gus[k]).put("cells", g.cellsIn[k]).put("visited", visited[k])
                     .put("pct", minOf(100.0, visited[k] / goal * 100)).put("bases", bases[k]).put("last", lastV[k]).put("drops", drops[k]).put("bands", bands)
+                    .put("dwell", dwellJson(dwell[k])).put("offers", offersJson(offers[k]))
             )
         }
-        return JSONObject().put("dongs", arr).put("now", System.currentTimeMillis()).toString()
+        return JSONObject().put("dongs", arr).put("now", System.currentTimeMillis()).put("zone", zone?.name ?: JSONObject.NULL).toString()
+    }
+
+    // ---------------- 머문 시급 · 동네별 콜 도착지 (2026-12-11) ----------------
+    // 수익 지도의 동네 시급 = 그 동네(+경계 밖 1칸, 약 150m)에 머문 시간 동안 그 안에서 잡은 콜의 배달료 ÷ 머문 시간.
+    // trips·points·events는 읽기만 한다 (경험치·도감 계산과 무관). 끝난 운행 결과는 prefs "dw_<운행 id>"에 캐시.
+    const val DWELL_GAP = 5 * 60_000L   // 그 동네 근처 점이 5분 넘게 끊기면 새 구간
+    const val DWELL_MIN = 10 * 60_000L  // 10분 미만 구간은 지나가는 길로 보고 버림
+    private const val HOUR = 3_600_000L
+
+    /** 배달 한 건 (trips 읽기용). caught = 잡은 시각(픽업 → 가게 도착 → 수락), 들고 있는 때 = 수락(없으면 caught)부터 완료까지 */
+    class DTrip(val deliver: Long, val pickup: Long?, val arrive: Long?, val accept: Long?, val fare: Long?) {
+        val caught: Long? get() = pickup ?: arrive ?: accept
+        val holdFrom: Long? get() = accept ?: caught
+    }
+
+    private fun hourOf(ts: Long): Int { val c = java.util.Calendar.getInstance(); c.timeInMillis = ts; return c.get(java.util.Calendar.HOUR_OF_DAY) }
+    private fun bandIdx(hour: Int): Int = bandOf(hour)?.let { BANDS.indexOf(it) } ?: -1
+
+    /** 칸에서 가로·세로·대각선 1칸 안에 걸친 동 목록 (칸마다 한 번만 계산) */
+    fun nearDongs(g: Grid, cell: Int, cache: HashMap<Int, IntArray>): IntArray = cache.getOrPut(cell) {
+        val r = cell / g.cols; val c = cell % g.cols
+        val set = java.util.TreeSet<Int>()
+        for (dr in -1..1) for (dc in -1..1) {
+            val rr = r + dr; val cc = c + dc
+            if (rr < 0 || rr >= g.rows || cc < 0 || cc >= g.cols) continue
+            val k = g.dong(rr * g.cols + cc)
+            if (k >= 0 && k < g.names.size) set.add(k)
+        }
+        set.toIntArray()
+    }
+
+    /**
+     * 운행 하나: GPS 점(시간순 ts·칸, 칸 밖이면 -1)과 배달 건 → 동별 [시간대 BANDS 순][머문 ms, 배달료 합, 콜 수, 배달료 있는 콜 수, 최고 단가].
+     * 점을 한 번만 훑으며 모든 동의 구간을 같이 만든다.
+     */
+    fun dwellShift(g: Grid, ts: LongArray, cells: IntArray, trips: List<DTrip>, hourOf: (Long) -> Int, near: HashMap<Int, IntArray> = HashMap()): Map<Int, Array<LongArray>> {
+        // 1) 동별 머문 구간 [첫 점, 마지막 점]
+        val segs = HashMap<Int, ArrayList<LongArray>>()
+        val cur = HashMap<Int, LongArray>()
+        fun close(k: Int, c: LongArray) { if (c[1] - c[0] >= DWELL_MIN) segs.getOrPut(k) { ArrayList() }.add(c) }
+        for (i in ts.indices) {
+            if (cells[i] < 0) continue
+            for (k in nearDongs(g, cells[i], near)) {
+                val c = cur[k]
+                if (c == null || ts[i] - c[1] > DWELL_GAP) { if (c != null) close(k, c); cur[k] = longArrayOf(ts[i], ts[i]) } else c[1] = ts[i]
+            }
+        }
+        for ((k, c) in cur) close(k, c)
+
+        val out = HashMap<Int, Array<LongArray>>()
+        for ((k, ss) in segs) {
+            val acc = Array(BANDS.size) { LongArray(5) }
+            // 2) 안에서 잡은 콜: 잡은 시각이 구간 안. 구간 끝은 그 콜 완료까지 늘림
+            val inside = ArrayList<DTrip>()
+            val ext = ArrayList<LongArray>()
+            for (sg in ss) {
+                var end = sg[1]
+                for (t in trips) {
+                    val c = t.caught ?: continue
+                    if (c < sg[0] || c > sg[1] || t in inside) continue
+                    inside.add(t); end = maxOf(end, t.deliver)
+                }
+                ext.add(longArrayOf(sg[0], end))
+            }
+            val inHold = inside.mapNotNull { t -> t.holdFrom?.let { longArrayOf(minOf(it, t.deliver), t.deliver) } }
+            val outHold = trips.filter { it !in inside }.mapNotNull { t -> t.holdFrom?.let { longArrayOf(minOf(it, t.deliver), t.deliver) } }
+            // 3) 시간: 늘린 구간 합집합 중, 밖에서 잡은 콜만 들고 있는 때는 뺌. 시각 경계로 잘라 시간대별로
+            val bs = java.util.TreeSet<Long>()
+            for (e in ext) { bs.add(e[0]); bs.add(e[1]); var h = (e[0] / HOUR + 1) * HOUR; while (h < e[1]) { bs.add(h); h += HOUR } }
+            for (e in inHold) { bs.add(e[0]); bs.add(e[1]) }
+            for (e in outHold) { bs.add(e[0]); bs.add(e[1]) }
+            val b = bs.toLongArray()
+            fun cover(list: List<LongArray>, a: Long, z: Long) = list.any { it[0] <= a && z <= it[1] }
+            for (i in 0 until b.size - 1) {
+                val a = b[i]; val z = b[i + 1]
+                if (!cover(ext, a, z)) continue
+                if (cover(outHold, a, z) && !cover(inHold, a, z)) continue
+                acc[0][0] += z - a
+                bandIdx(hourOf(a)).takeIf { it > 0 }?.let { acc[it][0] += z - a }
+            }
+            // 4) 배달료: 잡은 시각의 시간대로
+            for (t in inside) {
+                for (bi in intArrayOf(0, bandIdx(hourOf(t.caught!!)))) {
+                    if (bi < 0) continue
+                    val x = acc[bi]
+                    x[2]++
+                    t.fare?.let { x[1] += it; x[3]++; x[4] = maxOf(x[4], it) }
+                }
+            }
+            if (acc[0][0] > 0 || acc[0][2] > 0) out[k] = acc
+        }
+        return out
+    }
+
+    /** 모든 운행의 머문 시급을 동별로 합침. 끝난 운행은 캐시, 진행 중 운행만 매번 계산 */
+    private fun dwellAll(ctx: Context, d: SQLiteDatabase, g: Grid): Array<Array<LongArray>> {
+        val n = g.names.size
+        val tot = Array(n) { Array(BANDS.size) { LongArray(5) } }
+        val p = prefs(ctx)
+        val ed = p.edit()
+        val near = HashMap<Int, IntArray>()
+        val shifts = ArrayList<LongArray>() // id, start, end(-1 진행 중)
+        d.rawQuery("SELECT id, start_ts, end_ts FROM shifts", null).use { c -> while (c.moveToNext()) shifts.add(longArrayOf(c.getLong(0), c.getLong(1), if (c.isNull(2)) -1L else c.getLong(2))) }
+        val now = System.currentTimeMillis()
+        for (sh in shifts) {
+            val key = "dw_" + sh[0]
+            var res: JSONObject? = if (sh[2] >= 0) p.getString(key, null)?.let { try { JSONObject(it) } catch (e: Exception) { null } } else null
+            if (res == null) {
+                val tsL = ArrayList<Long>(); val cl = ArrayList<Int>()
+                d.rawQuery("SELECT ts, lat, lng FROM points WHERE ts >= ? AND ts <= ? AND shift_id = ? AND (acc IS NULL OR acc <= 40) ORDER BY ts",
+                    arrayOf(sh[1].toString(), (if (sh[2] < 0) now else sh[2]).toString(), sh[0].toString())).use { c ->
+                    while (c.moveToNext()) { tsL.add(c.getLong(0)); cl.add(g.cell(c.getDouble(1), c.getDouble(2)) ?: -1) }
+                }
+                val trips = ArrayList<DTrip>()
+                d.rawQuery("SELECT ts, pickup_ts, arrive_ts, accept_ts, fare FROM trips WHERE shift_id = ?", arrayOf(sh[0].toString())).use { c ->
+                    while (c.moveToNext()) trips.add(DTrip(c.getLong(0), if (c.isNull(1)) null else c.getLong(1), if (c.isNull(2)) null else c.getLong(2), if (c.isNull(3)) null else c.getLong(3), if (c.isNull(4)) null else c.getLong(4)))
+                }
+                val r = if (tsL.isEmpty()) emptyMap() else dwellShift(g, tsL.toLongArray(), cl.toIntArray(), trips, ::hourOf, near)
+                val j = JSONObject()
+                for ((k, a) in r) j.put(k.toString(), JSONArray().apply { for (x in a) put(JSONArray().apply { for (v in x) put(v) }) })
+                res = j
+                if (sh[2] >= 0) ed.putString(key, j.toString())
+            }
+            for (ks in res.keys()) {
+                val k = ks.toIntOrNull() ?: continue
+                if (k < 0 || k >= n) continue
+                val a = res.getJSONArray(ks)
+                for (bi in 0 until minOf(a.length(), BANDS.size)) {
+                    val x = a.getJSONArray(bi); val t = tot[k][bi]
+                    t[0] += x.getLong(0); t[1] += x.getLong(1); t[2] += x.getLong(2); t[3] += x.getLong(3); t[4] = maxOf(t[4], x.getLong(4))
+                }
+            }
+        }
+        ed.apply()
+        return tot
+    }
+
+    private fun dwellJson(a: Array<LongArray>): JSONObject {
+        val o = JSONObject()
+        for ((bi, b) in BANDS.withIndex()) o.put(b, JSONArray().apply { for (v in a[bi]) put(v) })
+        return o
+    }
+
+    const val OFFER_OUT = 1      // 권 외 (거절해도 수락률 영향 없음)
+    const val OFFER_EXEMPT = 2   // B마트·배민스토어·편의점·마트 (수락률 제외)
+    const val OFFER_UNKNOWN = 3  // 도착 동 모름
+
+    /**
+     * 동네별 콜 도착지: OFFER가 뜬 순간 내 위치가 근처(±1칸)인 동마다, 도착 동별 [수락, 거절, 결정 없음, 표시].
+     * 수락·거절 짝은 AcceptRate.decision 그대로. 결과: 동 → 시간대 → (도착 동 또는 "#ex"/"#unk") → IntArray(4)
+     */
+    internal fun dongOffers(g: Grid, evs: List<AcceptRate.Ev>, zone: AcceptRate.Zone?, hourOf: (Long) -> Int): Map<Int, Array<HashMap<String, IntArray>>> {
+        val out = HashMap<Int, Array<HashMap<String, IntArray>>>()
+        val used = HashSet<Int>()
+        val near = HashMap<Int, IntArray>()
+        for ((i, o) in evs.withIndex()) {
+            if (o.type != "OFFER") continue
+            val dec = AcceptRate.decision(evs, i, used)
+            if (o.lat == null || o.lng == null) continue
+            val cell = g.cell(o.lat, o.lng) ?: continue
+            val ks = nearDongs(g, cell, near)
+            if (ks.isEmpty()) continue
+            val drop = AcceptRate.dropDong(o.note)
+            val (key, flag) = when {
+                AcceptRate.exempt(o.name, o.note) -> "#ex" to OFFER_EXEMPT
+                drop == null -> "#unk" to OFFER_UNKNOWN
+                zone != null && drop !in zone.dongs -> drop to OFFER_OUT
+                else -> drop to 0
+            }
+            val col = when (dec?.type) { "ACCEPT" -> 0; "REJECT" -> 1; else -> 2 }
+            val bi = bandIdx(hourOf(o.ts))
+            for (k in ks) {
+                val arr = out.getOrPut(k) { Array(BANDS.size) { HashMap<String, IntArray>() } }
+                for (b in intArrayOf(0, bi)) {
+                    if (b < 0) continue
+                    val x = arr[b].getOrPut(key) { IntArray(4) }
+                    x[col]++; x[3] = flag
+                }
+            }
+        }
+        return out
+    }
+
+    private fun offersJson(a: Array<HashMap<String, IntArray>>?): JSONObject {
+        val o = JSONObject()
+        for ((bi, b) in BANDS.withIndex()) {
+            val m = a?.get(bi) ?: emptyMap<String, IntArray>()
+            o.put(b, JSONArray().apply {
+                for ((k, x) in m.entries.sortedByDescending { it.value[0] + it.value[1] + it.value[2] })
+                    put(JSONArray().put(k).put(x[0]).put(x[1]).put(x[2]).put(x[3]))
+            })
+        }
+        return o
     }
 
     /** 가게 도감: 첫·마지막 방문, 방문 횟수, 배달료 합·평균·최고, 평균 대기 */

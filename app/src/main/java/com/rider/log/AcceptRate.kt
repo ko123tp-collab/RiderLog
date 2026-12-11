@@ -70,10 +70,10 @@ object AcceptRate {
 
     private fun hourKst(ts: Long): Int { val c = Calendar.getInstance(KST); c.timeInMillis = ts; return c.get(Calendar.HOUR_OF_DAY) }
 
-    private class Ev(val ts: Long, val type: String, val name: String?, val note: String, val app: String?)
+    internal class Ev(val ts: Long, val type: String, val name: String?, val note: String, val app: String?, val lat: Double? = null, val lng: Double? = null)
 
-    private fun events(d: SQLiteDatabase, from: Long, to: Long): List<Ev> {
-        val sel = "SELECT e.ts, e.type, s.name, e.note%s FROM events e LEFT JOIN stores s ON s.id = e.store_id " +
+    internal fun events(d: SQLiteDatabase, from: Long, to: Long): List<Ev> {
+        val sel = "SELECT e.ts, e.type, s.name, e.note, e.lat, e.lng%s FROM events e LEFT JOIN stores s ON s.id = e.store_id " +
             "WHERE e.ts >= ? AND e.ts < ? AND e.type IN ('OFFER','ACCEPT','REJECT','ARRIVE','PICKUP','DELIVER') ORDER BY e.ts"
         val out = ArrayList<Ev>()
         val c = try { d.rawQuery(sel.format(", e.app"), arrayOf(from.toString(), to.toString())) }
@@ -82,7 +82,8 @@ object AcceptRate {
             while (it.moveToNext()) {
                 val note = if (it.isNull(3)) "" else it.getString(3)
                 val nm = if (!it.isNull(2)) it.getString(2) else note.substringBefore(" · ").trim().ifEmpty { null }
-                out.add(Ev(it.getLong(0), it.getString(1), nm, note, if (it.columnCount > 4 && !it.isNull(4)) it.getString(4) else null))
+                out.add(Ev(it.getLong(0), it.getString(1), nm, note, if (it.columnCount > 6 && !it.isNull(6)) it.getString(6) else null,
+                    if (it.isNull(4)) null else it.getDouble(4), if (it.isNull(5)) null else it.getDouble(5)))
             }
         }
         return out
@@ -100,6 +101,24 @@ object AcceptRate {
         }
         return m
     }
+
+    /** 결정: 같은 가게의 수락·거절이 2분 안 (묶음 콜은 가게마다 따로). OFFER를 시간순으로 돌며 부를 것 — 쓴 결정은 used에 넣음 */
+    internal fun decision(evs: List<Ev>, i: Int, used: HashSet<Int>): Ev? {
+        val o = evs[i]
+        for (j in i + 1 until evs.size) {
+            val x = evs[j]
+            if (x.ts - o.ts > WINDOW_MS) break
+            if ((x.type == "ACCEPT" || x.type == "REJECT") && j !in used && (x.name == null || o.name == null || x.name == o.name)) { used.add(j); return x }
+        }
+        return null
+    }
+
+    /** 수락률 제외 콜: B마트·배민스토어 표시 또는 가게 이름이 제외 규칙에 걸림 (지도 도착지 카드용) */
+    internal fun exempt(store: String?, note: String): Boolean =
+        EXEMPT.containsMatchIn(store ?: "") || note.contains("#B마트") || note.contains("#배민스토어")
+
+    /** 콜 메모의 '(○○동)' → 법정동 */
+    internal fun dropDong(note: String): String? = DROP.find(note)?.groupValues?.get(1)?.let { legal(it) }
 
     fun live(ctx: Context, now: Long = System.currentTimeMillis()): JSONObject {
         val z = zone(ctx)
@@ -125,14 +144,7 @@ object AcceptRate {
         var inA = 0; var inR = 0; var inC = 0; var outA = 0; var outR = 0; var unk = 0; var exempt = 0; var night = 0; var wait = 0
         for ((i, o) in evs.withIndex()) {
             if (o.type != "OFFER") continue
-            // 결정: 같은 가게의 수락·거절이 2분 안 (묶음 콜은 가게마다 따로)
-            var dec: Ev? = null
-            for (j in i + 1 until evs.size) {
-                val x = evs[j]
-                if (x.ts - o.ts > WINDOW_MS) break
-                if ((x.type == "ACCEPT" || x.type == "REJECT") && j !in used && (x.name == null || o.name == null || x.name == o.name)) { dec = x; used.add(j); break }
-            }
-            val dc = dec ?: run { if (now - o.ts < CANCEL_MS) wait++; null } ?: continue
+            val dc = decision(evs, i, used) ?: run { if (now - o.ts < CANCEL_MS) wait++; null } ?: continue
             if (z.platform == "baemin" && hourKst(o.ts) < 6) { night++; continue }
             val store = o.name ?: ""
             if (z.platform == "baemin" && EXEMPT.containsMatchIn(store)) { exempt++; continue }
