@@ -1536,7 +1536,8 @@ def zone_class(pick, drop, zone):
 def offer_places(data, atlas):
     """콜 제안마다 픽업지·도착지·결정·제외 가게. 수락한 건은 실제 GPS(가게 도착·픽업, 완료)를 우선."""
     by_offer = {}
-    for t in build_trips(data):
+    trips = build_trips(data)
+    for t in trips:
         if t.offer is not None:
             by_offer[id(t.offer)] = t
     names = {}
@@ -1549,6 +1550,7 @@ def offer_places(data, atlas):
     evs = data['events']
     out = []
     used = set()
+    last_ts = max([x['ts'] for x in evs] or [0])
 
     def nm(x):
         return store_name(data, x.get('store')) or x.get('shop') or (str(x.get('note') or '').split(' · ')[0] or None)
@@ -1608,12 +1610,34 @@ def offer_places(data, atlas):
             if m:
                 g = ADDR_GU_RE.search(note)
                 drop = {'dong': m.group(1), 'gu': g.group(1) if g else None, 'out': False}
+        # 결정 기록이 없는 콜 (2026-12-11 마스터: 카드를 열고 수락·거절 없이 사라지면 배민은 거절로 셈 — '결정 없음'은 없음).
+        # 앱 AcceptRate와 같은 규칙: 같은 가게 카드가 90초 안에 또 뜬 건 같은 콜(dup, 안 셈) / 그 콜로 간 배달이 있으면 수락(기록 누락) /
+        # 인식기가 수락 확인을 기다리는 60분이 지났으면 거절 / 안 지났으면 결정 대기(None)
+        inferred = None
+        if dec is None:
+            if en and any(p['type'] == 'OFFER' and nm(p) == en and 0 < e['ts'] - p['ts'] <= 90000 for p in evs[max(0, i - 30):i]):
+                continue
+            near = any(x['type'] in ('ACCEPT', 'REJECT') and 0 <= x['ts'] - e['ts'] <= 120000 for x in evs[i + 1:i + 40])
+            orphan = any(o.accept is None and o.offer is None and (o.arrive or o.pickup) and 0 < (o.arrive or o.pickup)['ts'] - e['ts'] <= 20 * 60000
+                         for o in trips)
+            if t is not None and (t.arrive or t.pickup or t.deliver):
+                dec, inferred = 'ACCEPT', 'accept_missed'
+            elif near or orphan:
+                # 2분 안에 결정 기록이 있는데 다른 카드에 짝지어졌거나(지인 기록은 결정에 가게 이름이 없어 짝이 모호),
+                # 수락 기록 없는 배달이 20분 안에 시작됨 → 어느 쪽인지 몰라 안 셈
+                pass
+            elif last_ts - e['ts'] > 3600000:
+                dec, inferred = 'REJECT', 'no_record'
         # 수락했는데 완료가 없으면 취소 의심(취소도 수락률에 들어감, 2026-12-07). 인식 누락일 수도 있음
         if dec == 'ACCEPT' and t is not None and t.deliver is None and t.pickup is None:
             dec = 'CANCEL'
-        out.append({'ts': e['ts'], 'store': store, 'decision': dec, 'app': e.get('app'),
+        out.append({'ts': e['ts'], 'store': store, 'decision': dec, 'app': e.get('app'), 'inferred': inferred,
                     'bundle': bool(offer_tags(e).get('bundle_n')) or '배민묶음' in note,
                     'exempt': bool(store and EXEMPT_RE.search(store)), 'pick': pick, 'drop': drop})
+    # 묶음 카드는 같은 묶음의 다른 카드에 실제 결정이 있으면 그걸 따름 (추정을 버림 — zone_units가 묶음 하나로 합칠 때 실제 결정이 쓰이게)
+    for o in out:
+        if o['inferred'] and o['bundle'] and any(x is not o and x['bundle'] and x['decision'] and not x['inferred'] and abs(x['ts'] - o['ts']) <= 2000 for x in out):
+            o['decision'] = o['inferred'] = None
     return out
 
 

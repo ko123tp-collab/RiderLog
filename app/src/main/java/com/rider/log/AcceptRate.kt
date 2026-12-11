@@ -144,21 +144,53 @@ object AcceptRate {
         val pickDong = storeDongs(ctx, d)
         val used = HashSet<Int>()
         var inA = 0; var inR = 0; var inC = 0; var outA = 0; var outR = 0; var unk = 0; var exempt = 0; var night = 0; var wait = 0
+        // 콜 카드마다 (판정, 결정)을 구한 뒤, 같은 순간에 뜬 묶음 카드는 콜 하나로 합침 (2026-12-09 마스터: 묶음은 1건,
+        // 한 곳이라도 권 외면 묶음 전체 권 외 — analyze.py zone_units와 같은 규칙, 앱엔 12/11 반영)
+        class Card(val ts: Long, val cls: String, val kind: String)
+        val cards = ArrayList<Card>()
         for ((i, o) in evs.withIndex()) {
             if (o.type != "OFFER") continue
-            val dc = decision(evs, i, used) ?: run { if (now - o.ts < CANCEL_MS) wait++; null } ?: continue
-            if (z.platform == "baemin" && hourKst(o.ts) < 6) { night++; continue }
+            // 결정 기록이 없는 콜 (2026-12-11 마스터: 카드를 열었는데 수락·거절 없이 사라지면 배민은 거절로 셈 — '결정 없음'은 없음)
+            // ① 같은 가게 카드가 90초 안에 또 뜬 것 = 같은 콜이 다시 그려진 것 → 안 셈 ② 그 가게 도착·픽업·완료가 있으면 수락(기록 누락)
+            // ③ 인식기가 수락 확인을 기다리는 60분(Recognizer.PENDING_MS)이 지났으면 거절, 안 지났으면 결정 대기
+            val dc0 = decision(evs, i, used)
+            val inferred: String? = if (dc0 != null) null else when {
+                o.name != null && evs.subList(0, i).any { it.type == "OFFER" && it.name == o.name && o.ts - it.ts in 1L..90_000L } -> continue
+                o.name != null && evs.any { it.ts > o.ts && it.ts - o.ts < 3 * CANCEL_MS && (it.type == "PICKUP" || it.type == "DELIVER" || it.type == "ARRIVE") && it.name == o.name } -> "ACCEPT"
+                now - o.ts < Recognizer.PENDING_MS -> { wait++; continue }
+                else -> "REJECT"
+            }
             val store = o.name ?: ""
-            if (z.platform == "baemin" && EXEMPT.containsMatchIn(store)) { exempt++; continue }
-            var kind = dc.type
-            if (kind == "ACCEPT" && now - dc.ts > CANCEL_MS &&
-                evs.none { it.ts > dc.ts && it.ts - dc.ts < 3 * CANCEL_MS && (it.type == "PICKUP" || it.type == "DELIVER" || it.type == "ARRIVE") && it.name == o.name && o.name != null }) kind = "CANCEL"
-            val pick = pickDong[store] ?: BRANCH_RE.find(store)?.groupValues?.get(1)?.let { BRANCH[it] }
-            val drop = DROP.find(o.note)?.groupValues?.get(1)?.let { legal(it) }
-            val a = pick?.let { it in z.dongs }
-            val b = drop?.let { it in z.dongs }
-            val cls = if (a == false || b == false) "out" else if (a == true && b == true) "in" else "unknown"
+            var kind = inferred ?: dc0!!.type
+            val dts = dc0?.ts ?: o.ts
+            if (kind == "ACCEPT" && now - dts > CANCEL_MS &&
+                evs.none { it.ts > dts && it.ts - dts < 3 * CANCEL_MS && (it.type == "PICKUP" || it.type == "DELIVER" || it.type == "ARRIVE") && it.name == o.name && o.name != null }) kind = "CANCEL"
+            val cls = if (z.platform == "baemin" && exempt(store, o.note)) "exempt" else {
+                val pick = pickDong[store] ?: BRANCH_RE.find(store)?.groupValues?.get(1)?.let { BRANCH[it] }
+                val drop = DROP.find(o.note)?.groupValues?.get(1)?.let { legal(it) }
+                val a = pick?.let { it in z.dongs }
+                val b = drop?.let { it in z.dongs }
+                if (a == false || b == false) "out" else if (a == true && b == true) "in" else "unknown"
+            }
+            cards.add(Card(o.ts, cls, kind))
+        }
+        var k = 0
+        while (k < cards.size) {
+            var e = k + 1
+            while (e < cards.size && cards[e].ts - cards[k].ts <= 2000) e++
+            val u = cards.subList(k, e)
+            k = e
+            if (z.platform == "baemin" && hourKst(u[0].ts) < 6) { night++; continue }
+            val cs = u.map { it.cls }
+            val cls = when {
+                "out" in cs -> "out"
+                cs.all { it == "in" } -> "in"
+                "exempt" in cs && cs.all { it == "in" || it == "exempt" } -> "exempt"
+                else -> "unknown"
+            }
+            val kind = u.map { it.kind }.let { ks -> if ("ACCEPT" in ks) "ACCEPT" else if ("REJECT" in ks) "REJECT" else ks[0] }
             when {
+                cls == "exempt" -> exempt++
                 cls == "in" && kind == "ACCEPT" -> inA++
                 cls == "in" && kind == "REJECT" -> inR++
                 cls == "in" -> inC++

@@ -685,7 +685,8 @@ class Db private constructor(ctx: Context, private val ver: Int) : SQLiteOpenHel
         ).use { c ->
             while (c.moveToNext()) pts.add(doubleArrayOf(c.getLong(0).toDouble(), c.getDouble(1), c.getDouble(2)))
         }
-        val step = maxOf(1, pts.size / 4000)
+        // 하루 최대 약 2만 점(4초 간격 22시간) — 4천 점이면 긴 날은 3점 중 1점만 갔음 (2026-12-11 v125)
+        val step = maxOf(1, pts.size / 20000)
         val arr = JSONArray()
         var i = 0
         while (i < pts.size) {
