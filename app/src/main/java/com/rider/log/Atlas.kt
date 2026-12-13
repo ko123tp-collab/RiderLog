@@ -550,7 +550,7 @@ object Atlas {
         val n = g.names.size
         val tot = Array(n) { Array(BANDS.size) { LongArray(5) } }
         val p = prefs(ctx)
-        // 격자(atlas.json ver)가 바뀌면 동 번호별 캐시가 옛 경계라 버린다 (2026-12-13 우면동 분리, ver 2)
+        // 격자(atlas.json ver)가 바뀌면 동 번호별 캐시가 옛 경계라 버린다 (2026-12-13 우면동 분리 ver 2, 나머지 법정동 분리 ver 3)
         if (p.getInt("atlas_ver", 1) != g.ver) {
             p.edit().apply { p.all.keys.filter { it.startsWith("dw_") }.forEach { remove(it) } }.putInt("atlas_ver", g.ver).apply()
         }
