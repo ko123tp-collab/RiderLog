@@ -86,3 +86,16 @@ test('미션 건수: 수락 시각 기준, 완료는 시간대 밖이어도 됨'
   page.ctx.__m = Object.assign({}, m, { prog: 1, progTs: f + 200 * M });
   assert.equal(page.run('missionState(__m, __d, ' + (f + 240 * M) + ').got'), 0);
 });
+
+test('짝 없는 조리완료(READY)만 있는 건은 빼고 묶는다 (2026-12-14, 지인 12/11 기록)', () => {
+  const t0 = seoul(2026, 12, 11, 12, 0);
+  page.ctx.__d = { stores: [], events: [
+    { id: 1, ts: t0, type: 'ACCEPT', note: '가게A', app: 'baemin' },
+    { id: 2, ts: t0 + 60000, type: 'READY', note: '28TO', app: 'baemin' },
+    { id: 3, ts: t0 + 120000, type: 'PICKUP', note: 'AB12', app: 'baemin' },
+    { id: 4, ts: t0 + 600000, type: 'DELIVER', note: 'AB12', amount: 4000, app: 'baemin' },
+  ] };
+  const trips = page.run('buildTrips(__d)');
+  assert.ok(trips.every(t => t.start != null), '시작 시각 없는 건이 남음');
+  assert.ok(trips.some(t => t.deliver && t.deliver.amount === 4000));
+});
