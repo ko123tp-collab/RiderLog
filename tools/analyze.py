@@ -237,6 +237,8 @@ def build_trips(data):
         if not t.store and nm: t.store = nm
         if t_ == 'DELIVER': remove(t)
 
+    # 조리완료(READY)만 있고 수락·도착·픽업·완료가 없는 건(짝을 못 찾은 조리완료)은 빼낸다 — JS buildTrips와 같게
+    trips[:] = [t for t in trips if t.accept or t.arrive or t.pickup or t.deliver]
     for i, t in enumerate(trips):
         t.no = i + 1
         t.start = (t.accept or t.arrive or t.pickup or t.deliver)['ts']

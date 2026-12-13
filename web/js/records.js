@@ -48,6 +48,8 @@ function buildTrips(data) {
     t[k] = e; if (c && !t.code) t.code = c; if (!t.store && nm) t.store = nm;
     if (e.type === 'DELIVER') open.splice(open.indexOf(t), 1);
   }
+  // 조리완료(READY)만 있고 수락·도착·픽업·완료가 없는 건(짝을 못 찾은 조리완료)은 빼낸다 — 시작 시각이 없어 계산이 깨짐
+  for (let i = trips.length - 1; i >= 0; i--) { const t = trips[i]; if (!(t.accept || t.arrive || t.pickup || t.deliver)) trips.splice(i, 1); }
   trips.forEach((t, i) => {
     t.no = i + 1;
     t.start = (t.accept || t.arrive || t.pickup || t.deliver).ts;
