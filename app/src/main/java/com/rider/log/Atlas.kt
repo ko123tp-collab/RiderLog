@@ -27,7 +27,8 @@ object Atlas {
 
     class Grid(
         val lat0: Double, val lng0: Double, val dlat: Double, val dlng: Double, val rows: Int, val cols: Int,
-        val grid: Array<String>, val names: List<String>, val gus: List<String>, val cellsIn: IntArray, val targets: DoubleArray
+        val grid: Array<String>, val names: List<String>, val gus: List<String>, val cellsIn: IntArray, val targets: DoubleArray,
+        val ver: Int = 1
     ) {
         fun cell(lat: Double, lng: Double): Int? {
             val r = Math.floor((lat - lat0) / dlat).toInt()
@@ -59,7 +60,8 @@ object Atlas {
             List(ds.length()) { ds.getJSONObject(it).getString("name") },
             List(ds.length()) { ds.getJSONObject(it).getString("gu") },
             IntArray(ds.length()) { ds.getJSONObject(it).getInt("cells") },
-            DoubleArray(ds.length()) { ds.getJSONObject(it).getDouble("target") }
+            DoubleArray(ds.length()) { ds.getJSONObject(it).getDouble("target") },
+            j.optInt("ver", 1)
         )
         gridCache = g
         return g
@@ -548,6 +550,10 @@ object Atlas {
         val n = g.names.size
         val tot = Array(n) { Array(BANDS.size) { LongArray(5) } }
         val p = prefs(ctx)
+        // 격자(atlas.json ver)가 바뀌면 동 번호별 캐시가 옛 경계라 버린다 (2026-12-13 우면동 분리, ver 2)
+        if (p.getInt("atlas_ver", 1) != g.ver) {
+            p.edit().apply { p.all.keys.filter { it.startsWith("dw_") }.forEach { remove(it) } }.putInt("atlas_ver", g.ver).apply()
+        }
         val ed = p.edit()
         val near = HashMap<Int, IntArray>()
         val shifts = ArrayList<LongArray>() // id, start, end(-1 진행 중)
