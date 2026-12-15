@@ -364,6 +364,38 @@ object Game {
         if (won) grant(d, now, "20분 계약 승리 ($wk)", msgs)
     }
 
+    /** 콜사 기록 바로잡기(2026-12-15, Adventure.repairDroughts): 날짜별 새 돌파 수로 '콜사 돌파' 퀘스트를 다시 판정하고
+     *  (못 깬 걸로 바뀌면 완료 취소 → 경험치 3천 빠짐), 주간 돌파가 5번 안 되는 주의 '콜사 돌파 5번' 배달권은 안 쓴 것만 회수 */
+    fun repairBreaks(ctx: Context, perDay: Map<String, Int>) {
+        val d = db(ctx)
+        val rows = ArrayList<Triple<String, Int, Int>>()
+        d.rawQuery("SELECT day, idx, target FROM quests WHERE kind='BREAK'", null).use { c ->
+            while (c.moveToNext()) rows.add(Triple(c.getString(0), c.getInt(1), c.getInt(2)))
+        }
+        for ((day, idx, target) in rows) {
+            val n = perDay[day] ?: 0
+            val cv = ContentValues()
+            cv.put("progress", n)
+            if (n < target) cv.putNull("done_ts")
+            d.update("quests", cv, "day=? AND idx=?", arrayOf(day, idx.toString()))
+        }
+        val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.KOREA)
+        val weeks = HashMap<String, Int>()
+        for ((day, n) in perDay) {
+            val ts = fmt.parse(day)!!.time + 12 * 3600_000L
+            val wk = weekKey(ts)
+            weeks[wk] = (weeks[wk] ?: 0) + n
+        }
+        val drop = ArrayList<Long>()
+        d.rawQuery("SELECT id, source FROM tickets WHERE source LIKE '콜사 돌파 5번 (%' AND used_ts IS NULL", null).use { c ->
+            while (c.moveToNext()) {
+                val wk = c.getString(1).substringAfter("(").substringBefore(")")
+                if ((weeks[wk] ?: 0) < 5) drop.add(c.getLong(0))
+            }
+        }
+        drop.forEach { d.delete("tickets", "id=?", arrayOf(it.toString())) }
+    }
+
     /** 같은 이유로는 한 번만. 5장 꽉 차 있으면 안 줌 (그 주 안에 자리 나면 다시 시도) */
     private fun grant(d: SQLiteDatabase, ts: Long, source: String, msgs: MutableList<String>): Boolean {
         if (BuildConfig.SHARE) return false // 지인용: 배달권 지급 안 함

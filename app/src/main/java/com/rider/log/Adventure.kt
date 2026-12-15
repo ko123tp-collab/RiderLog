@@ -180,9 +180,44 @@ object Adventure {
 
     // ---------------- 20초마다 ----------------
 
-    private class Ev(val id: Long, val ts: Long, val type: String, val amount: Int?)
+    internal class Ev(val id: Long, val ts: Long, val type: String, val amount: Int?)
 
     private val ACTIVE = setOf("ACCEPT", "ARRIVE", "PICKUP")
+
+    // ---------------- 콜사 시계 (2026-12-15 마스터 결정) ----------------
+    // 콜사는 '운행이 켜져 있는 동안 콜 없이 보낸 시간'. 일시 정지·퇴근으로 운행이 끝나면 짧든 길든 끊고,
+    // 다시 켜면 그 시각부터 새로 센다. (전에는 마지막 완료부터 시계 시간을 그대로 재서 쉰 시간까지 콜사로 셌음)
+
+    /** 운행 구간 [시작, 끝) — 진행 중인 운행은 끝 = Long.MAX_VALUE */
+    internal fun shiftsBetween(ctx: Context, a: Long, b: Long): List<LongArray> {
+        val out = ArrayList<LongArray>()
+        Db.get(ctx).readableDatabase.rawQuery("SELECT start_ts, end_ts FROM shifts WHERE start_ts < ? AND (end_ts IS NULL OR end_ts > ?) ORDER BY start_ts", arrayOf(b.toString(), a.toString())).use { c ->
+            while (c.moveToNext()) out.add(longArrayOf(c.getLong(0), if (c.isNull(1)) Long.MAX_VALUE else c.getLong(1)))
+        }
+        return out
+    }
+
+    /** 완료(delTs) 뒤 at 시각까지 이어진 콜사의 시작. at이 운행 밖이면 null(콜사 아님) */
+    internal fun droughtStart(delTs: Long, at: Long, shifts: List<LongArray>): Long? {
+        val sh = shifts.firstOrNull { it[0] <= at && at < it[1] } ?: return null
+        return maxOf(delTs, sh[0])
+    }
+
+    internal class Brk(val delId: Long, val gapMin: Long, val nextTs: Long)
+
+    /** 콜사 돌파: 손이 빈 완료 뒤, 같은 운행 안에서 15분 넘게 콜이 없다가 다음 콜을 잡은 것 */
+    internal fun breaksOf(evs: List<Ev>, shifts: List<LongArray>): List<Brk> {
+        val out = ArrayList<Brk>()
+        val delivers = evs.filter { it.type == "DELIVER" }
+        for (del in delivers) {
+            val next = evs.firstOrNull { it.type in ACTIVE && it.ts > del.ts } ?: continue
+            if (pickedOpen(evs, del.ts)) continue
+            val st = droughtStart(del.ts, next.ts, shifts) ?: continue
+            val gap = (next.ts - st) / 60_000L
+            if (gap >= DROUGHT_MIN) out.add(Brk(del.id, gap, next.ts))
+        }
+        return out
+    }
 
     @Synchronized
     fun poll(ctx: Context) {
@@ -190,6 +225,8 @@ object Adventure {
         val now = System.currentTimeMillis()
         val day = Money.dayKey(now)
         val from = Game.dayStart(now)
+        try { repairDroughts(ctx) } catch (e: Exception) {}
+        val shifts = shiftsBetween(ctx, from - 24 * 3600_000L, now + 1)
         val evs = ArrayList<Ev>()
         Db.get(ctx).readableDatabase.rawQuery(
             "SELECT id, ts, type, amount FROM events WHERE ts>=? AND ts<=? AND type IN ('ACCEPT','ARRIVE','PICKUP','DELIVER') ORDER BY ts, id",
@@ -290,7 +327,9 @@ object Adventure {
 
         // ---- 콜사: 게이지, 위로, 돌파 ----
         val lastDel = delivers.lastOrNull()
-        val idleMin = if (lastDel != null && evs.none { it.ts > lastDel.ts && it.type in ACTIVE }) (now - lastDel.ts) / 60_000L else -1L
+        // 운행 밖(일시 정지·퇴근)이면 콜사 아님, 다시 켜면 켠 시각부터
+        val idleMin = if (lastDel != null && evs.none { it.ts > lastDel.ts && it.type in ACTIVE })
+            droughtStart(lastDel.ts, now, shifts)?.let { (now - it) / 60_000L } ?: -1L else -1L
         d.put("idle", idleMin)
         if (idleMin >= 12 && lastDel != null && !d.optBoolean("data_${lastDel.id}")) {
             d.put("data_${lastDel.id}", true)
@@ -304,16 +343,13 @@ object Adventure {
         }
         if (idleMin >= 22 && !d.optBoolean("restSaid")) { d.put("restSaid", true); Secretary.say(ctx, "rest", 1, emptyMap()) }
         // 돌파: 콜사(15분+) 뒤 다음 콜을 잡음
-        for (i in delivers.indices) {
-            val del = delivers[i]
-            val next = evs.firstOrNull { it.type in ACTIVE && it.ts > del.ts } ?: continue
-            if (pickedOpen(evs, del.ts)) continue
-            val gap = (next.ts - del.ts) / 60_000L
-            if (gap < DROUGHT_MIN || d.optBoolean("brk_${del.id}")) continue
-            d.put("brk_${del.id}", true)
+        for (b in breaksOf(evs, shifts)) {
+            val gap = b.gapMin
+            if (d.optBoolean("brk_${b.delId}")) continue
+            d.put("brk_${b.delId}", true)
             inc(d, "breaks"); inc(l, "breaks")
             maxTo(d, "maxDrought", gap); maxTo(l, "maxDrought", gap)
-            if (now - next.ts < 10 * 60_000L) {
+            if (now - b.nextTs < 10 * 60_000L) {
                 val sit = if (hasTitle(ctx, "brk10") && Math.random() < 0.5) "breakthrough_pro" else "breakthrough"
                 Secretary.say(ctx, sit, 3, mapOf("wait" to "$gap"))
             }
@@ -422,6 +458,7 @@ object Adventure {
         val waits = ArrayList<Long>()
         val fares = ArrayList<Int>()
         val cal = Calendar.getInstance()
+        val shifts = shiftsBetween(ctx, 0L, Game.dayStart(sinceTs))
         for (i in rows.indices) {
             val r = rows[i]
             if (r.second != "DELIVER") continue
@@ -429,6 +466,8 @@ object Adventure {
             val h = cal.get(Calendar.HOUR_OF_DAY)
             if (Math.abs(h - hourNow) > 1 && Math.abs(h - hourNow) < 23) continue
             val next = (i + 1 until rows.size).firstOrNull { rows[it].second != "DELIVER" } ?: continue
+            // 같은 운행 안에서 이어진 기다림만 (일시 정지·퇴근을 끼면 쉰 시간이라 뺌)
+            if (droughtStart(r.first, rows[next].first, shifts) != r.first) continue
             val gap = rows[next].first - r.first
             if (gap < 10 * 60_000L || gap > 90 * 60_000L) continue
             waits.add(gap / 60_000L)
@@ -475,6 +514,52 @@ object Adventure {
 
     fun dayBestCombo(ctx: Context, dayFrom: Long): Int = dayObj(ctx, Money.dayKey(dayFrom + 60_000L)).optInt("bestCombo")
     fun dayBreaks(ctx: Context, dayFrom: Long): Int = dayObj(ctx, Money.dayKey(dayFrom + 60_000L)).optInt("breaks")
+
+    // ---------------- 콜사 기록 바로잡기 (한 번만, 2026-12-15) ----------------
+
+    private const val LAUNCH = "2026-11-29" // 모험 기록(콜사 돌파)을 처음 넣은 날
+
+    /** 쉰 시간까지 콜사로 센 옛 기록을 운행 기준으로 다시 계산: 날짜별·평생 돌파 수와 최장 콜사,
+     *  칭호, '콜사 돌파' 퀘스트 완료(경험치), 아직 안 쓴 '콜사 돌파 5번' 배달권 */
+    private fun repairDroughts(ctx: Context) {
+        val p = prefs(ctx)
+        if (p.getBoolean("drfix1", false)) return
+        val since = java.text.SimpleDateFormat("yyyy-MM-dd HH", java.util.Locale.KOREA).parse("$LAUNCH 06")!!.time
+        val now = System.currentTimeMillis()
+        val shifts = shiftsBetween(ctx, since - 24 * 3600_000L, now + 1)
+        val byDay = LinkedHashMap<String, ArrayList<Ev>>()
+        Db.get(ctx).readableDatabase.rawQuery(
+            "SELECT id, ts, type, amount FROM events WHERE ts>=? AND ts<=? AND type IN ('ACCEPT','ARRIVE','PICKUP','DELIVER') ORDER BY ts, id",
+            arrayOf(since.toString(), now.toString())
+        ).use { c -> while (c.moveToNext()) byDay.getOrPut(Money.dayKey(c.getLong(1))) { ArrayList() }.add(Ev(c.getLong(0), c.getLong(1), c.getString(2), if (c.isNull(3)) null else c.getInt(3))) }
+        val perDay = HashMap<String, Int>()
+        var total = 0
+        var mx = 0L
+        for ((day, evs) in byDay) {
+            val bs = breaksOf(evs, shifts)
+            perDay[day] = bs.size; total += bs.size
+            val dmx = bs.maxOfOrNull { it.gapMin } ?: 0L
+            mx = maxOf(mx, dmx)
+            if (p.contains("day_$day")) {
+                val d = dayObj(ctx, day)
+                d.keys().asSequence().filter { it.startsWith("brk_") }.toList().forEach { d.remove(it) }
+                bs.forEach { d.put("brk_${it.delId}", true) }
+                d.put("breaks", bs.size)
+                if (dmx > 0) d.put("maxDrought", dmx) else d.remove("maxDrought")
+                p.edit().putString("day_$day", d.toString()).apply()
+            }
+        }
+        val l = life(ctx)
+        l.put("breaks", total)
+        if (mx > 0) l.put("maxDrought", mx) else l.remove("maxDrought")
+        saveLife(ctx, l)
+        // 이제 못 받는 칭호는 목록에서 뺌 (다시 채우면 그때 다시 받음)
+        val had = (p.getString("titles", "") ?: "").split(',').filter { it.isNotEmpty() }.toMutableSet()
+        TITLES.filter { it.key == "breaks" || it.key == "maxDrought" }.forEach { if (l.optInt(it.key) < it.target) had.remove(it.id) }
+        if (p.contains("titles")) p.edit().putString("titles", had.joinToString(",")).apply()
+        Game.repairBreaks(ctx, perDay)
+        p.edit().putBoolean("drfix1", true).apply()
+    }
 
     // ---------------- 화면용 ----------------
 
