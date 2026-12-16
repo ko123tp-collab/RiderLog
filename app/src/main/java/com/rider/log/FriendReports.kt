@@ -21,7 +21,7 @@ object FriendReports {
 
     fun available(ctx: Context) = !BuildConfig.SHARE && Sync.configured(ctx)
 
-    private fun get(ctx: Context, path: String): Pair<Int, ByteArray?> {
+    internal fun get(ctx: Context, path: String): Pair<Int, ByteArray?> {
         val p = Sync.prefs(ctx)
         val repo = p.getString("repo", "") ?: ""
         val token = p.getString("token", "") ?: ""

@@ -857,8 +857,36 @@ function focusDong(i) { st.focusDong = i; if (st.tab !== 'map') setTab('map'); e
 /* ================= 화면: 도감 ================= */
 function renderDexTab() {
   const v = st.dexView || 'stores';
-  let h = '<div class="seg">' + [['stores', '가게'], ['regions', '지역'], ['records', '기록'], ['achieve', '업적']].map(m => '<button class="' + (v === m[0] ? 'on' : '') + '" onclick="st.dexView=\'' + m[0] + '\';render()">' + m[1] + '</button>').join('') + '</div>';
-  return h + ({ stores: dexStores, regions: dexRegions, records: dexRecords, achieve: dexAchieve }[v])();
+  let h = '<div class="seg">' + [['stores', '가게'], ['regions', '지역'], ['records', '기록'], ['playbook', '공략집'], ['achieve', '업적']].map(m => '<button class="' + (v === m[0] ? 'on' : '') + '" onclick="st.dexView=\'' + m[0] + '\';render()">' + m[1] + '</button>').join('') + '</div>';
+  return h + ({ stores: dexStores, regions: dexRegions, records: dexRecords, playbook: dexPlaybook, achieve: dexAchieve }[v] || dexStores)();
+}
+/* 공략집 (2026-12-17): 규칙 단위로 쌓이는 검증 결과. riderlog-data insights/playbook.json을 브리핑이 갱신, 앱은 읽기만 */
+const PB_COL = { '가설': 'var(--sub)', '실험 중': 'var(--acc)', '확인됨': 'var(--ok)', '틀림': '#E5484D', '판단 불가': '#B7791F' };
+function dexPlaybook() {
+  let v = {}; try { v = JSON.parse(A.getPlaybook ? A.getPlaybook() : '{}'); } catch (e) {}
+  const pb = v.playbook, items = (pb && pb.items) || [], ex = v.exp;
+  const cnt = s => items.filter(x => x.status === s).length;
+  let h = '<div class="card game"><div style="position:relative;z-index:1"><div style="font-size:12px;opacity:.7">📘 공략집' + (pb && pb.updated ? ' · ' + esc(pb.updated) + ' 갱신' : '') + '</div>' +
+    '<div style="font-size:30px;font-weight:900;letter-spacing:-1px">확인된 규칙 ' + cnt('확인됨') + '개</div>' +
+    '<div style="font-size:12px;opacity:.75;margin-top:4px">실험 중 ' + cnt('실험 중') + ' · 가설 ' + cnt('가설') + ' · 틀림 ' + cnt('틀림') + ' · 판단 불가 ' + cnt('판단 불가') + '</div></div></div>';
+  if (!items.length) return h + '<div class="card"><div class="empty">공략집을 받아 오는 중이에요</div><button class="btn" onclick="A.playbookRefresh&&A.playbookRefresh();setTimeout(render,3000)">다시 받기</button></div>';
+  const order = ['확인됨', '실험 중', '틀림', '판단 불가', '가설'];
+  const sorted = items.slice().sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status));
+  h += '<div class="card">';
+  for (const x of sorted) {
+    const c = x.cond || {}, cond = [c.time, c.place].filter(Boolean).join(' · ');
+    h += '<div class="quest" style="align-items:flex-start"><div style="flex:1;min-width:0"><div class="row between" style="gap:8px;align-items:flex-start"><b style="font-size:14px">' + esc(x.rule) + '</b>' +
+      '<span class="reward" style="color:' + (PB_COL[x.status] || 'var(--sub)') + '">' + esc(x.status) + '</span></div>' +
+      (cond ? '<div class="muted" style="font-size:12px;margin-top:4px">조건 · ' + esc(cond) + '</div>' : '') +
+      (x.evidence ? '<div style="font-size:12px;margin-top:4px">근거 · ' + esc(x.evidence) + '</div>' : '') +
+      '<div class="muted" style="font-size:11px;margin-top:4px">출처 · ' + esc(x.source || '-') + (x.progress ? ' · A ' + x.progress.A + ' · B ' + x.progress.B + ' / 목표 각 ' + (x.progress.target || 15) : '') + '</div>';
+    if (ex && x.exp && x.exp === ex.id) {
+      h += '<div style="font-size:12px;margin-top:6px;padding:8px 10px;background:var(--card2);border-radius:10px"><b>이번 실험의 외곽</b> (' + esc(ex.started) + ' 계산, 실험 끝까지 고정)<br>' + esc((ex.outer || []).join(', ') || '-') +
+        '<div class="muted" style="margin-top:4px">안쪽: ' + esc((ex.inner || []).join(', ') || '-') + '</div></div>';
+    }
+    h += '</div></div>';
+  }
+  return h + '</div><div class="muted" style="font-size:12px;margin:0 4px 12px">쪽마다 비교할 수 있는 기록이 15번 모이면 판정해요. 차이가 작거나 지표끼리 엇갈리면 \'판단 불가\'로 솔직하게 둬요.</div>';
 }
 function dexStores() {
   const list = JSON.parse(A.getStoreDex()); st.storeList = list;

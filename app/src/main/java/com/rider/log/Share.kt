@@ -212,6 +212,8 @@ object Share {
             if (e.optString("type") == "LAPSE" && e.optString("note", "") == LATE) n.put("note", LATE)
             // 배너 NOTIFY는 '+N초'(알림 뒤 N초 만에 봄)·'추정'만 — 콜이 온 순간을 거꾸로 계산하는 데 씀 (2026-12-09 v116)
             if (e.optString("type") == "NOTIFY") notifyNote(e.optString("note", ""))?.let { n.put("note", it) }
+            // 실험 퀘스트 기록(배정·목적지 동·따름)은 메모(JSON) 그대로 — 주소·가게 정보 없음 (2026-12-17)
+            if (ty == "EXP") n.put("note", note)
             if (!e.isNull("store")) used.add(e.getLong("store"))
             evs.put(n)
         }

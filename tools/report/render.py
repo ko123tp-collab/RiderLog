@@ -15,6 +15,7 @@ text.json (모든 문장은 일반 글자. **굵게** 만 쓸 수 있고, 나머
    "trips":  {"h2": "...", "items": ["..."]},
    "idle":   {"h2": "...", "items": ["..."]},
    "dispatch": {"h2": "...", "items": ["..."]},                 # 선택: 콜이 온 상황별 표(자동)에 붙일 말
+   "exp":    {"h2": "...", "items": ["..."], "note": "..."},     # 선택: 이번 주 실험(실험 퀘스트·공략집 변화, 2026-12-17)
    "extra":  [{"h2": "...", "items": ["..."], "note": "..."}],   # 선택: 그날 더 할 말
    "tips":   ["시간 + 장소 + 행동", ...],
    "record": {"items": ["..." 또는 {"text": "...", "sub": ["..."]}], "question": "..."},
@@ -346,6 +347,10 @@ def render(a, day, text):
   <table><thead><tr><th>그때 상태</th><th>콜</th><th>수락</th><th>권 밖</th><th>조리완료</th><th>묶음</th></tr></thead><tbody>{rows}</tbody></table>
   {lapse_tbl(dsp.get("lapse"), e)}
   {ul(t.get("items"))}''')
+
+    x = text.get('exp')
+    if x and (x.get('items') or x.get('note')):
+        sec(f'<h2>{rich(x.get("h2") or "🧪 이번 주 실험")}</h2>{ul(x.get("items"))}' + (f'<div class="note">{rich(x["note"])}</div>' if x.get('note') else ''))
 
     for x in text.get('extra') or []:
         sec(f'<h2>{rich(x.get("h2", ""))}</h2>{ul(x.get("items"))}' + (f'<div class="note">{rich(x["note"])}</div>' if x.get('note') else ''))

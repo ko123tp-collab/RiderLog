@@ -337,7 +337,8 @@ object Adventure {
         }
         // 콜사가 길어지면 숫자 대신 '어디로 가 볼지' (지난 4주 같은 시간대에 콜을 많이 잡은 동)
         // 시점은 13~18분 사이 무작위(마스터 결정: 고정이면 "벌써 ○분째"로 느껴짐). 같은 콜사 안에선 같은 값
-        if (lastDel != null && idleMin >= 13 + java.util.Random(lastDel.id).nextInt(6) && !d.optBoolean("move_${lastDel.id}")) {
+        // 외곽 콜사는 실험 퀘스트 안내가 대신함(2026-12-17) → 안쪽 콜사만 기존 동네 안내
+        if (lastDel != null && idleMin >= 13 + java.util.Random(lastDel.id).nextInt(6) && !d.optBoolean("move_${lastDel.id}") && !Experiment.outerFor(ctx, lastDel.id)) {
             d.put("move_${lastDel.id}", true)
             hotDong(ctx, now, lastDel.id)?.let { (sit, dong) -> Secretary.say(ctx, sit, 2, mapOf("dong" to dong)) }
         }

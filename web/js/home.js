@@ -20,15 +20,24 @@ function gameCard() {
   h += '<div class="chips"><button class="chip" onclick="setTab(\'adv\')"><div class="k">🗼 모험 기록</div><div class="v">' + esc(advChipText()) + '</div></button>' +
     (appInfo().share ? '' : '<button class="chip" onclick="setTab(\'vault\')"><div class="k">🍔 배달권</div><div class="v">' + unused + ' / ' + (g.ticketMax || 5) + '장</div></button>') + '</div></div>';
   h = deliveryCard(g) + h;
-  h += '<div class="card"><div class="row between" style="margin-bottom:2px"><h2 style="margin:0">오늘의 퀘스트</h2><span class="muted" style="font-size:12px">완료 시 +3,000 XP</span></div>';
-  for (const q of g.quests) {
-    const p = Math.min(1, q.progress / q.target);
-    h += '<div class="quest' + (q.done ? ' done' : '') + '"><div class="qicon">' + (q.done ? '✅' : (QICON[q.kind] || '⭐')) + '</div><div style="flex:1;min-width:0"><div class="row between"><b style="font-size:14px">' + esc(q.title) + '</b><span class="reward">' + (q.done ? '완료' : '+3천 XP') + '</span></div>' +
-      '<div class="qbar"><i style="width:' + (p * 100).toFixed(0) + '%"></i></div><div class="muted" style="font-size:11px;margin-top:3px">' + (q.kind === 'INCOME' ? num(Math.min(q.progress, q.target)) + ' / ' + num(q.target) + '원' : Math.min(q.progress, q.target) + ' / ' + q.target) + '</div></div></div>';
-  }
-  if (!g.quests.length) h += '<div class="empty">퀘스트를 준비하고 있어요</div>';
-  h += '</div>';
+  h += expQuestCard(g);
   levelUpCheck(g);
+  return h;
+}
+/* 실험 퀘스트 (2026-12-17, 일일 퀘스트 대체): 실험 이름 · A/B 기록 수 / 목표 · 오늘 참여 · 판정 상태.
+   어느 쪽이 나은지(결과 숫자)는 판정 전까지 보여 주지 않음 — 중간 결과를 보고 행동이 쏠리지 않게 */
+function expQuestCard(g) {
+  const e = g && g.exp;
+  let h = '<div class="card" onclick="st.dexView=\'playbook\';setTab(\'dex\')"><div class="row between" style="margin-bottom:2px"><h2 style="margin:0">🧪 실험 퀘스트</h2>' +
+    '<span class="reward">' + esc(e && e.ready ? e.status : '준비 중') + '</span></div>';
+  if (!e || !e.ready) return h + '<div class="empty">실험을 준비하고 있어요</div></div>';
+  const t = e.target || 15, bar = n => '<div class="qbar"><i style="width:' + Math.min(100, n / t * 100).toFixed(0) + '%"></i></div>';
+  h += '<div style="font-weight:800;font-size:14px;margin:6px 0 2px">' + esc(e.name) + '</div>' +
+    '<div class="row" style="gap:10px;margin-top:10px"><div style="flex:1"><b style="font-size:13px">A · 가까운 안쪽 ' + e.A + '</b>' + bar(e.A) + '</div>' +
+    '<div style="flex:1"><b style="font-size:13px">B · 콜 많던 안쪽 ' + e.B + '</b>' + bar(e.B) + '</div></div>' +
+    '<div class="muted" style="font-size:11px;margin-top:4px">비교할 수 있는 기록 / 목표 각 ' + t + '번' + (e.updated ? ' · ' + esc(e.updated) + ' 집계' : '') + '</div>' +
+    '<div class="row between" style="margin-top:10px;font-size:13px"><span>오늘 참여 <b>' + e.today + '번</b>' + (e.todayFollowed ? ' · 따름 ' + e.todayFollowed + '번' : '') + '</span>' +
+    '<span class="muted" style="font-size:11px">기록 +1천 · 따르면 +2천 · 판정 +3만 XP</span></div></div>';
   return h;
 }
 function advChipText() {

@@ -258,6 +258,7 @@ class MainActivity : Activity() {
         super.onResume()
         Replay.visible = true
         refreshWeb()
+        Experiment.refreshAsync(this) // 실험·공략집 파일 (30분에 한 번)
     }
 
     override fun onPause() {
@@ -610,6 +611,12 @@ class MainActivity : Activity() {
 
         @JavascriptInterface
         fun getRecords(): String = Atlas.recordsJson(this@MainActivity)
+
+        @JavascriptInterface
+        fun getPlaybook(): String = try { Experiment.playbookView(this@MainActivity) } catch (e: Exception) { "{}" }
+
+        @JavascriptInterface
+        fun playbookRefresh() = Experiment.refreshAsync(this@MainActivity, true)
 
         @JavascriptInterface
         fun getProfile(): String = Atlas.profileJson(this@MainActivity)
