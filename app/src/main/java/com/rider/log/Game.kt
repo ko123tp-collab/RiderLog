@@ -9,7 +9,6 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
-import kotlin.random.Random
 
 /**
  * 게임 시스템: 레벨·경험치, 일일 랜덤 퀘스트, 보상 금고, 조기 퇴근권, 동네 정복 지도, 가게 도감.
@@ -56,16 +55,6 @@ object Game {
     val ROWS = Math.ceil((LAT1 - LAT0) / DLAT).toInt()
     val COLS = Math.ceil((LNG1 - LNG0) / DLNG).toInt()
 
-    // 동네 탐방 퀘스트용 동 중심(대략)
-    private val AREAS = listOf(
-        Triple("역삼동", 37.5006, 127.0365), Triple("논현동", 37.5110, 127.0285), Triple("신사동", 37.5205, 127.0225),
-        Triple("압구정동", 37.5272, 127.0285), Triple("청담동", 37.5245, 127.0470), Triple("삼성동", 37.5140, 127.0560),
-        Triple("대치동", 37.4995, 127.0600), Triple("도곡동", 37.4880, 127.0465), Triple("개포동", 37.4810, 127.0620),
-        Triple("일원동", 37.4890, 127.0840), Triple("반포동", 37.5050, 127.0050), Triple("잠원동", 37.5130, 127.0130),
-        Triple("서초동", 37.4900, 127.0150), Triple("방배동", 37.4810, 126.9930), Triple("양재동", 37.4700, 127.0380),
-        Triple("우면동", 37.4680, 127.0240), Triple("수서동", 37.4875, 127.1020)
-    )
-
     // ---------------- 저장소 ----------------
 
     @Volatile
@@ -102,91 +91,15 @@ object Game {
         val fares = scalarLong(d, "SELECT SUM(amount) FROM events WHERE type='DELIVER' AND amount IS NOT NULL")
         val quests = scalarLong(d, "SELECT COUNT(*) FROM quests WHERE done_ts IS NOT NULL")
         val checks = try { Money.checkXp(ctx) + Money.bossXp(ctx) } catch (e: Exception) { 0L }
-        return fares + quests * QUEST_XP + Atlas.bonusXp(ctx) + checks
+        val exp = try { Experiment.xp(ctx) } catch (e: Exception) { 0L }
+        return fares + quests * QUEST_XP + Atlas.bonusXp(ctx) + checks + exp
     }
 
     // ---------------- 퀘스트 ----------------
 
-    private data class Q(val kind: String, val target: Int, val param: String?, val title: String)
-
-    /** 지난 14일 평균 (없으면 기본값) */
-    private fun averages(ctx: Context, now: Long): DoubleArray {
-        val d = db(ctx)
-        val from = dayStart(now) - 14 * 24 * 3600_000L
-        val to = dayStart(now)
-        val days = scalarLong(d, "SELECT COUNT(DISTINCT (ts - 21600000) / 86400000) FROM events WHERE type='DELIVER' AND ts >= ? AND ts < ?", from.toString(), to.toString()).coerceAtLeast(0)
-        if (days < 2) return doubleArrayOf(25.0, 120_000.0)
-        val cnt = scalarLong(d, "SELECT COUNT(*) FROM events WHERE type='DELIVER' AND ts >= ? AND ts < ?", from.toString(), to.toString())
-        val inc = scalarLong(d, "SELECT SUM(amount) FROM events WHERE type='DELIVER' AND ts >= ? AND ts < ?", from.toString(), to.toString())
-        return doubleArrayOf(cnt.toDouble() / days, inc.toDouble() / days)
-    }
-
-    private fun round(v: Double, step: Int): Int = (Math.round(v / step) * step).toInt().coerceAtLeast(step)
-
-    private fun pool(ctx: Context, now: Long, rnd: Random): List<Q> {
-        val avg = averages(ctx, now)
-        val avgCnt = avg[0]
-        val avgInc = avg[1]
-        val scale = listOf(0.8, 0.9, 1.0, 1.1)[rnd.nextInt(4)]
-        val area = AREAS[rnd.nextInt(AREAS.size)]
-        val n = { a: Int, b: Int -> a + rnd.nextInt(b - a + 1) }
-        val dCnt = round(avgCnt * scale, 1).coerceIn(5, 60)
-        val dInc = round(avgInc * scale, 10_000).coerceIn(30_000, 400_000)
-        val peak = n(4, 8)
-        val late = n(3, 6)
-        val newStores = n(2, 4)
-        val distinct = n(6, 12)
-        val bundle = n(1, 3)
-        val combo = n(4, 7)
-        val km = n(4, 8) * 10
-        val cells = n(8, 25)
-        val ready = n(2, 4)
-        val rare = n(1, 3)
-        val fareTh = listOf(6000, 7000, 8000)[rnd.nextInt(3)]
-        val cam = n(2, 5)
-        return listOf(
-            Q("DELIVERIES", dCnt, null, "오늘 배달 ${dCnt}건 완료"),
-            Q("INCOME", dInc, null, "오늘 수입 ${"%,d".format(dInc)}원 달성"),
-            Q("NEW_STORES", newStores, null, "처음 가 보는 가게 ${newStores}곳 방문"),
-            Q("DISTINCT", distinct, null, "서로 다른 가게 ${distinct}곳에서 픽업"),
-            Q("REPEAT", 2, null, "같은 가게에서 두 번 픽업 (단골 만들기)"),
-            Q("BUNDLE", bundle, null, "묶음 배달 ${bundle}번 해내기"),
-            Q("COMBO", combo, null, "콜 사이 10분 안쪽으로 ${combo}콤보 잇기"),
-            Q("BREAK", 1, null, "콜사 15분 넘게 버티고 다음 콜 잡기"),
-            Q("PEAK", peak, null, "저녁 피크(18~21시)에 ${peak}건 완료"),
-            Q("LATE", late, null, "밤 11시 이후 ${late}건 완료"),
-            Q("KM", km, null, "오늘 ${km}km 달리기"),
-            Q("CELLS", cells, null, "지도에서 새 칸 ${cells}개 밝히기"),
-            Q("READY", ready, null, "음식 조리완료 상태로 도착 ${ready}번"),
-            Q("RARE", rare, fareTh.toString(), "배달료 ${"%,d".format(fareTh)}원 이상 콜 ${rare}건 완료"),
-            Q("AREA", 1, "${area.first}|${area.second}|${area.third}", "오늘의 탐방: ${area.first} 들르기"),
-            Q("CAMSAFE", cam, null, "후면 카메라 구간 제한속도 지키며 ${cam}번 통과")
-        )
-    }
-
-    /** 오늘 퀘스트 3개 (날짜 기준 랜덤, 하루 동안 고정) */
-    fun ensureQuests(ctx: Context, now: Long): String {
-        val d = db(ctx)
-        val day = dayKey(now)
-        if (scalarLong(d, "SELECT COUNT(*) FROM quests WHERE day=?", day) > 0) return day
-        val rnd = Random(day.hashCode() * 31 + 7)
-        val all = pool(ctx, now, rnd).shuffled(rnd)
-        // 같은 종류 계열이 겹치지 않게 (건수/수입 중 하나만)
-        val picked = ArrayList<Q>()
-        for (q in all) {
-            if (picked.size == 3) break
-            if (q.kind == "INCOME" && picked.any { it.kind == "DELIVERIES" }) continue
-            if (q.kind == "DELIVERIES" && picked.any { it.kind == "INCOME" }) continue
-            picked.add(q)
-        }
-        picked.forEachIndexed { i, q ->
-            val cv = ContentValues()
-            cv.put("day", day); cv.put("idx", i); cv.put("kind", q.kind); cv.put("target", q.target)
-            cv.put("param", q.param); cv.put("title", q.title); cv.put("progress", 0)
-            d.insertWithOnConflict("quests", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
-        }
-        return day
-    }
+    /** 오늘 퀘스트 날짜. 랜덤 일일 퀘스트는 실험 퀘스트로 바뀌어 더는 만들지 않음 (2026-12-17 명세).
+     *  지난날 퀘스트 기록(완료 경험치)은 그대로 둔다 */
+    fun ensureQuests(ctx: Context, now: Long): String = dayKey(now)
 
     private fun cellOf(lat: Double, lng: Double): String? {
         if (lat < LAT0 || lat >= LAT1 || lng < LNG0 || lng >= LNG1) return null
@@ -441,6 +354,8 @@ object Game {
             )
         }
         o.put("quests", qs)
+        // 일일 퀘스트 자리는 실험 퀘스트 카드 (2026-12-17)
+        try { o.put("exp", Experiment.cardJson(ctx)) } catch (e: Exception) {}
         val total = scalarLong(d, "SELECT SUM(amount) FROM vault WHERE amount > 0")
         val paid = -scalarLong(d, "SELECT SUM(amount) FROM vault WHERE amount < 0")
         o.put("vault", JSONObject().put("total", total).put("paid", paid).put("pending", total - paid))

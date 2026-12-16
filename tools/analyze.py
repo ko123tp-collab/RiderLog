@@ -2204,9 +2204,380 @@ def check_suggestion(sg, data, atlas, now):
     return {'suggestion': sg, 'status': '모르는 형식'}
 
 
+# ---------- 실험 퀘스트 (2026-12-17 명세 '실험 퀘스트 · 공략집') ----------
+# 외곽/안쪽 자동 분류와 실험 에피소드 집계. 앱(Experiment.kt)은 외곽 콜사가 시작될 때 'EXP' 기록(배정·목적지)만 남기고,
+# 나머지 측정(배너·흘림·거절·다음 콜·60분 수입·다시 외곽 콜사·제외 사유)은 여기서 원본 기록으로 계산한다.
+EXP_DAYS = 28                 # 분류 기준 기간 (분류를 만드는 날 전 28일)
+EXP_HOURS = (6, 22)           # 주간 06:00~22:00
+EXP_DWELL_PCT = 0.03          # 체류 시간이 전체의 3% 미만 → 외곽(잘 안 간 곳)
+EXP_DENSITY_PCT = 0.6         # 콜 밀도가 대상 동 중앙값의 60% 미만 → 외곽(콜이 잘 안 뜬 곳)
+EXP_DENSITY_MIN_MS = 30 * 60_000  # 배너 기록이 있는 날 체류가 이보다 짧으면 밀도는 판단 안 함(3% 규칙만)
+EXP_TARGET = 15               # 쪽마다 비교 가능한 에피소드
+EXP_ZONE = '배민 서초A'
+EXP_STOP_MS = 20 * 60_000     # 같은 자리 20분 이상 정차 = 식사·휴식
+EXP_STOP_M = 100
+EXP_AFTER_MS = 60 * 60_000    # 수락 후 60분
+# 마스터가 이 권역을 탄 첫 근무일 (2026-12-11 강남A 야간 → 서초A 주간). 그 전 기록은 다른 권역이라 분류에 안 씀
+MASTER_ZONE_FROM = {'배민 서초A': '2026-12-11'}
+DWELL_GAP_MS = 5 * 60_000     # Atlas.kt DWELL_GAP
+DWELL_MIN_MS = 10 * 60_000    # Atlas.kt DWELL_MIN
+
+
+def exp_sources(data_dir, share_dir, zcfg, zone_name=EXP_ZONE):
+    """실험 참여자: zones.json riders에서 그 권역인 사람 (마스터 + 지인). [(who, src, 첫 근무일 또는 None)]"""
+    out = []
+    for who, zn in (zcfg.get('riders') or {}).items():
+        if zn != zone_name:
+            continue
+        if who == 'master':
+            if data_dir:
+                out.append(('master', {'kind': 'master', 'dir': data_dir, 'stores': read_json(os.path.join(data_dir, 'stores.json')) or [],
+                                       'pool_share': [share_dir] if share_dir else []}, MASTER_ZONE_FROM.get(zone_name)))
+        elif share_dir and os.path.isdir(os.path.join(share_dir, 'riders', who)):
+            ms = read_json(os.path.join(data_dir, 'stores.json')) if data_dir else None
+            out.append((who, {'kind': 'share', 'dir': share_dir, 'rider': who, 'pool_master': ms or []}, None))
+    return out
+
+
+def _grid_rc(atlas, lat, lng):
+    if lat is None or lng is None:
+        return None
+    r = math.floor((lat - atlas.lat0) / atlas.dlat)
+    c = math.floor((lng - atlas.lng0) / atlas.dlng)
+    if r < 0 or r >= atlas.rows or c < 0 or c >= atlas.cols:
+        return None
+    return r, c
+
+
+def _cell_dong(atlas, r, c):
+    ch = atlas.grid[r][c]
+    return None if ch == '.' else atlas.names[ord(ch) - 48]
+
+
+def _near_dongs(atlas, rc, cache):
+    """Atlas.nearDongs: 칸에서 가로·세로·대각선 1칸 안에 걸친 동 (경계 밖 약 150m까지)"""
+    if rc not in cache:
+        r, c = rc
+        s = set()
+        for dr in (-1, 0, 1):
+            for dc in (-1, 0, 1):
+                rr, cc = r + dr, c + dc
+                if 0 <= rr < atlas.rows and 0 <= cc < atlas.cols:
+                    k = _cell_dong(atlas, rr, cc)
+                    if k:
+                        s.add(k)
+        cache[rc] = s
+    return cache[rc]
+
+
+def _hour_kst(ts):
+    return kst(ts).hour
+
+
+def dwell_intervals(data, trips, atlas, hours=EXP_HOURS, cache=None):
+    """Atlas.dwellShift(머문 시급)와 같은 체류 구간 규칙으로 동별 '머문 시간' 구간 [[a, z], ...] (hours 안만).
+    그 동(+경계 밖 1칸) 근처 점이 5분 넘게 끊기면 새 구간, 10분 미만 구간은 버림, 안에서 잡은 콜은 완료까지 늘림,
+    밖에서 잡은 콜만 들고 있는 때는 뺌."""
+    cache = {} if cache is None else cache
+    dt = []
+    for t in trips:
+        if t.deliver is None:
+            continue
+        caught = next((x['ts'] for x in (t.pickup, t.arrive, t.accept) if x is not None), None)
+        hold = t.accept['ts'] if t.accept is not None else caught
+        dt.append((t.deliver['ts'], caught, hold))
+    out = {}
+    for sh in data['shifts']:
+        a0 = sh.get('start')
+        z0 = sh.get('end') or data['to']
+        if a0 is None:
+            continue
+        segs, cur = {}, {}
+        for p in _pts(data['points'], a0, z0):
+            rc = _grid_rc(atlas, p[1], p[2])
+            if rc is None:
+                continue
+            for k in _near_dongs(atlas, rc, cache):
+                c = cur.get(k)
+                if c is None or p[0] - c[1] > DWELL_GAP_MS:
+                    if c is not None and c[1] - c[0] >= DWELL_MIN_MS:
+                        segs.setdefault(k, []).append(c)
+                    cur[k] = [p[0], p[0]]
+                else:
+                    c[1] = p[0]
+        for k, c in cur.items():
+            if c[1] - c[0] >= DWELL_MIN_MS:
+                segs.setdefault(k, []).append(c)
+        for k, ss in segs.items():
+            inside, ext = set(), []
+            for sg in ss:
+                end = sg[1]
+                for i, (dv, caught, hold) in enumerate(dt):
+                    if caught is None or caught < sg[0] or caught > sg[1] or i in inside:
+                        continue
+                    inside.add(i)
+                    end = max(end, dv)
+                ext.append((sg[0], end))
+            in_hold = [(min(h, dv), dv) for i, (dv, c, h) in enumerate(dt) if i in inside and h is not None]
+            out_hold = [(min(h, dv), dv) for i, (dv, c, h) in enumerate(dt) if i not in inside and h is not None]
+            bs = set()
+            for e0, e1 in ext:
+                bs.add(e0); bs.add(e1)
+                h = (e0 // H + 1) * H
+                while h < e1:
+                    bs.add(h); h += H
+            for e0, e1 in in_hold + out_hold:
+                bs.add(e0); bs.add(e1)
+            b = sorted(bs)
+            cover = lambda lst, x, y: any(u <= x and y <= v for u, v in lst)
+            for x, y in zip(b, b[1:]):
+                if not cover(ext, x, y):
+                    continue
+                if cover(out_hold, x, y) and not cover(in_hold, x, y):
+                    continue
+                if not (hours[0] <= _hour_kst(x) < hours[1]):
+                    continue
+                lst = out.setdefault(k, [])
+                if lst and lst[-1][1] == x:
+                    lst[-1][1] = y
+                else:
+                    lst.append([x, y])
+    return out
+
+
+def _in_iv(ivs, ts):
+    return any(a <= ts < b for a, b in ivs)
+
+
+def exp_init(exp_id, name, start, data_dir, share_dir, zcfg, atlas, now=None):
+    """실험 시작 때 한 번: 외곽/안쪽 분류 + 목적지 후보(안쪽 동 격자 중 픽업 시작이 있었던 곳).
+    결과는 그 실험이 끝날 때까지 고정 (riderlog-data exp/current.json)."""
+    now = now or int(time.time() * 1000)
+    zone = (zcfg.get('zones') or {})[EXP_ZONE]
+    srcs = exp_sources(data_dir, share_dir, zcfg)
+    days = [start - timedelta(days=i) for i in range(EXP_DAYS, 0, -1)]
+    dwell, bdwell, banners, seen, cache = {}, {}, {}, set(), {}
+    picks, labels, used_days = {}, {}, {}
+    for who, src, frm in srcs:
+        n = 0
+        for d in days:
+            if frm and d.isoformat() < frm:
+                continue
+            data = load_day(src, d)
+            if data is None:
+                continue
+            n += 1
+            trips = build_trips(data)
+            ivs = dwell_intervals(data, trips, atlas, cache=cache)
+            has_banner = any(e['type'] == 'NOTIFY' for e in data['events'])
+            arr = call_arrivals(data['events']) if has_banner else []
+            for k, lst in ivs.items():
+                ms = sum(b - a for a, b in lst)
+                dwell[k] = dwell.get(k, 0) + ms
+                if has_banner:
+                    bdwell[k] = bdwell.get(k, 0) + ms
+                    banners[k] = banners.get(k, 0) + sum(1 for t in arr if _in_iv(lst, t))
+            for p in data['points']:
+                if EXP_HOURS[0] <= _hour_kst(p[0]) < EXP_HOURS[1]:
+                    dg = atlas.dong(p[1], p[2])
+                    if dg:
+                        seen.add(dg)
+            for t in trips:
+                ev = t.pickup or t.arrive
+                if ev is None:
+                    continue
+                h = _hour_kst(ev['ts'])
+                if not (EXP_HOURS[0] <= h < EXP_HOURS[1]):
+                    continue
+                rc = _grid_rc(atlas, *loc(data, ev))
+                if rc is None:
+                    continue
+                c = picks.setdefault(rc, {'wd': [0] * 24, 'we': [0] * 24})
+                c['we' if kst(ev['ts']).weekday() >= 5 else 'wd'][h] += 1
+                if t.store:
+                    lb = labels.setdefault(rc, {})
+                    lb[t.store] = lb.get(t.store, 0) + 1
+        used_days[who] = n
+    # 대상 범위: 권역 동 + 권역에 맞닿은 동 중 두 사람 기록에 한 번이라도 나온 동
+    zone_dongs = {nm for nm in atlas.names if legal_dong(nm) in (zone.get('dongs') or [])}
+    adj = set()
+    for r in range(atlas.rows):
+        for c in range(atlas.cols):
+            k = _cell_dong(atlas, r, c)
+            if k in zone_dongs:
+                adj |= _near_dongs(atlas, (r, c), cache)
+    target = sorted(zone_dongs | {k for k in adj - zone_dongs if k in seen or dwell.get(k)})
+    total = sum(dwell.get(k, 0) for k in target)
+    dens = {k: banners.get(k, 0) / (bdwell[k] / H) for k in target if bdwell.get(k, 0) >= EXP_DENSITY_MIN_MS}
+    med = _med(dens.values())
+    dongs = {}
+    for k in target:
+        why = []
+        if total <= 0 or dwell.get(k, 0) < EXP_DWELL_PCT * total:
+            why.append('잘 안 간 곳')
+        if med and k in dens and dens[k] < EXP_DENSITY_PCT * med:
+            why.append('콜이 잘 안 뜬 곳')
+        dongs[k] = {'outer': bool(why), 'why': why, 'dwell_h': round(dwell.get(k, 0) / H, 1),
+                    'dwell_pct': round(dwell.get(k, 0) / total * 100, 1) if total else 0,
+                    'density': round(dens[k], 1) if k in dens else None}
+    cand = []
+    for (r, c), cnt in sorted(picks.items()):
+        k = _cell_dong(atlas, r, c)
+        if not k or k not in dongs or dongs[k]['outer']:
+            continue
+        lb = labels.get((r, c)) or {}
+        cand.append({'lat': round(atlas.lat0 + (r + 0.5) * atlas.dlat, 6), 'lng': round(atlas.lng0 + (c + 0.5) * atlas.dlng, 6),
+                     'dong': k, 'label': max(lb, key=lb.get) if lb else None, 'wd': cnt['wd'], 'we': cnt['we']})
+    return {'id': exp_id, 'name': name, 'started': start.isoformat(), 'target': EXP_TARGET, 'zone': EXP_ZONE,
+            'arms': {'A': '가장 가까운 안쪽', 'B': '콜이 가장 많았던 안쪽'},
+            'rule': {'days': EXP_DAYS, 'hours': list(EXP_HOURS), 'dwell_pct': EXP_DWELL_PCT, 'density_pct': EXP_DENSITY_PCT,
+                     'move_max_min': 10, 'start_after_min': 5},
+            'basis': {'from': days[0].isoformat(), 'to': days[-1].isoformat(), 'days_used': used_days,
+                      'total_dwell_h': round(total / H, 1), 'density_median': round(med, 1) if med else None},
+            'dongs': dongs, 'outer': sorted(k for k, v in dongs.items() if v['outer']),
+            'inner': sorted(k for k, v in dongs.items() if not v['outer']), 'cand': cand,
+            'generated': datetime.now(KST).isoformat(timespec='seconds')}
+
+
+def exp_notes(evs, exp_id):
+    """EXP 기록 메모(JSON) → (시작들, 따름 판정 {시작 ms: ok})"""
+    starts, follow = [], {}
+    for e in evs:
+        if e['type'] != 'EXP':
+            continue
+        try:
+            n = json.loads(e.get('note') or '{}')
+        except ValueError:
+            continue
+        if n.get('x') != exp_id:
+            continue
+        if n.get('k') == 's':
+            starts.append(dict(n, ts=e['ts'], st=n.get('st') or e['ts']))
+        elif n.get('k') == 'f':
+            follow[n.get('st')] = bool(n.get('ok'))
+    return starts, follow
+
+
+def _stopped_long(points, a, b):
+    """[a,b] 안에 같은 자리(100m) 20분 이상 머문 적이 있나"""
+    ps = _pts(points, a, b)
+    j = 0
+    for i in range(len(ps)):
+        j = max(j, i)
+        while j + 1 < len(ps) and hav(ps[i][1], ps[i][2], ps[j + 1][1], ps[j + 1][2]) <= EXP_STOP_M:
+            j += 1
+        if ps[j][0] - ps[i][0] >= EXP_STOP_MS:
+            return True
+    return False
+
+
+def exp_episode(data, trips, n, follow, starts, atlas, zone):
+    st = n['st']
+    acc = next((e for e in data['events'] if e['type'] == 'ACCEPT' and e['ts'] > st), None)
+    end = acc['ts'] if acc else None
+    stop = end if end is not None else data['to']
+    evs = [e for e in data['events'] if st <= e['ts'] < stop]
+    excl = []
+    if n.get('arm') not in ('A', 'B'):
+        excl.append({'single': '단일 후보', 'none': '후보 없음'}.get(n.get('why'), '배정 없음'))
+    if end is None:
+        excl.append('다음 콜 없음')
+    if any(e['type'] == 'DISPATCH_OFF' for e in evs):
+        excl.append('배차 끄기')
+    sh = next((s for s in data['shifts'] if s.get('start') is not None and s['start'] <= st and (s.get('end') is None or st < s['end'])), None)
+    if sh is None or (sh.get('end') is not None and sh['end'] < stop):
+        excl.append('일시정지·운행 종료')
+    if _stopped_long(data['points'], st, stop):
+        excl.append('20분 이상 정차')
+    arr = [t for t in call_arrivals(data['events']) if st <= t < stop]
+    ep = {'time': clock(st), 'st': st, 'dong': n.get('dong'), 'outer': bool(n.get('out')), 'arm': n.get('arm'),
+          'to': n.get('to'), 'to_min': n.get('min'), 'followed': follow.get(st),
+          'banners': len(arr), 'lapses': sum(1 for e in evs if e['type'] == 'LAPSE'),
+          'rejects': sum(1 for e in evs if e['type'] == 'REJECT'), 'missed': None,
+          'next_min': mins(end - st) if end is not None else None, 'excluded': excl, 'comparable': not excl}
+    if acc is not None:
+        t = next((t for t in trips if t.accept is acc), None)
+        if t is not None:
+            pk = loc(data, t.pickup or t.arrive)
+            dv = loc(data, t.deliver)
+            pp, dp = place_gps(atlas, *pk), place_gps(atlas, *dv)
+            ep['first'] = {'pick': atlas.dong(*pk), 'drop': atlas.dong(*dv),
+                           'out_zone': (zone_class(pp, dp, zone) == 'out') if zone else None,
+                           'fare': t.deliver.get('amount') if t.deliver else None}
+        dl = [e for e in data['events'] if e['type'] == 'DELIVER' and end <= e['ts'] < end + EXP_AFTER_MS]
+        ep['gross60'] = sum(e.get('amount') or 0 for e in dl)
+        ep['done60'] = len(dl)
+        ep['reouter60'] = any(o['st'] != st and o.get('out') and end < o['st'] <= end + EXP_AFTER_MS for o in starts)
+    return ep
+
+
+def exp_report(exp, data_dir, share_dir, zcfg, atlas, until):
+    """실험 시작일부터 until(근무일)까지 참여자 모두의 에피소드와 쪽별 집계"""
+    zone = (zcfg.get('zones') or {}).get(exp.get('zone') or EXP_ZONE)
+    start = Date.fromisoformat(exp['started'])
+    eps = []
+    for who, src, frm in exp_sources(data_dir, share_dir, zcfg, exp.get('zone') or EXP_ZONE):
+        d = start
+        while d <= until:
+            data = load_day(src, d)
+            if data is not None:
+                starts, follow = exp_notes(data['events'], exp['id'])
+                if starts:
+                    trips = build_trips(data)
+                    for n in starts:
+                        eps.append(dict(exp_episode(data, trips, n, follow, starts, atlas, zone), who=who, date=d.isoformat()))
+            d += timedelta(days=1)
+    arms = {}
+    for a in ('A', 'B'):
+        xs = [e for e in eps if e['arm'] == a and e['comparable']]
+        arms[a] = {'n': len(xs), 'next_min_med': _med(e['next_min'] for e in xs),
+                   'hourly60': round(sum(e.get('gross60', 0) for e in xs) / len(xs)) if xs else None,
+                   'done60': round(sum(e.get('done60', 0) for e in xs) / len(xs), 2) if xs else None,
+                   'reouter_pct': round(sum(1 for e in xs if e.get('reouter60')) / len(xs) * 100) if xs else None,
+                   'follow_pct': round(sum(1 for e in xs if e['followed']) / len(xs) * 100) if xs else None,
+                   'out_zone_first_pct': round(sum(1 for e in xs if (e.get('first') or {}).get('out_zone')) / len(xs) * 100) if xs else None}
+    by_day = {}
+    for e in eps:
+        k = (e['date'], e['who'])
+        b = by_day.setdefault(k, {'date': e['date'], 'who': e['who'], 'episodes': 0, 'A': 0, 'B': 0, 'followed': 0, 'excluded': 0})
+        b['episodes'] += 1
+        if e['arm'] in ('A', 'B'):
+            b[e['arm']] += 1
+        b['followed'] += 1 if e['followed'] else 0
+        b['excluded'] += 0 if e['comparable'] else 1
+    ready = all(arms[a]['n'] >= exp.get('target', EXP_TARGET) for a in ('A', 'B'))
+    return {'version': 1, 'exp': {k: exp.get(k) for k in ('id', 'name', 'started', 'target', 'arms')}, 'until': until.isoformat(),
+            'progress': {'A': arms['A']['n'], 'B': arms['B']['n'], 'target': exp.get('target', EXP_TARGET)},
+            'ready': ready, 'arms': arms, 'by_day': sorted(by_day.values(), key=lambda x: (x['date'], x['who'])),
+            'episodes': eps, 'generated': datetime.now(KST).isoformat(timespec='seconds')}
+
+
+def exp_main(a):
+    atlas = Atlas(a.atlas)
+    zp = a.zones or (os.path.join(a.data, 'config', 'zones.json') if a.data else None)
+    zcfg = read_json(zp) if zp else None
+    if not zcfg:
+        sys.exit('analyze.py: --zones(zones.json)가 필요해요')
+    if a.exp_init:
+        start = Date.fromisoformat(a.date) if a.date else datetime.now(KST).date()
+        out = exp_init(a.exp_init, a.exp_name or a.exp_init, start, a.data, a.share, zcfg, atlas)
+    else:
+        exp = read_json(a.exp_report)
+        if not exp:
+            sys.exit('analyze.py: 실험 파일이 없어요: ' + a.exp_report)
+        until = Date.fromisoformat(a.date) if a.date else (datetime.now(KST) - timedelta(hours=CUT_HOUR)).date() - timedelta(days=1)
+        out = exp_report(exp, a.data, a.share, zcfg, atlas, until)
+    txt = json.dumps(out, ensure_ascii=False, indent=1)
+    if a.out:
+        with open(a.out, 'w', encoding='utf-8') as f:
+            f.write(txt)
+    else:
+        sys.stdout.write(txt + '\n')
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--date', required=True)
+    ap.add_argument('--date', help='근무일 (실험 모드: --exp-init 시작일 / --exp-report 마지막 근무일)')
     ap.add_argument('--data', help='riderlog-data 폴더 (마스터)')
     ap.add_argument('--share', help='riderlog-share 폴더 (지인)')
     ap.add_argument('--rider')
@@ -2219,7 +2590,14 @@ def main():
     ap.add_argument('--master-stores', help='지인 분석에 쓸 마스터 stores.json (가게 위치 공유). 없으면 --zones 옆 riderlog-data에서 찾음')
     ap.add_argument('--pool-share', help='실질 시급 표에 합칠 riderlog-share 폴더 (zones.json riders의 지인)')
     ap.add_argument('--suggest', help='어제 브리핑이 남긴 제안 JSON (suggest/<전 근무일>.json) — 이 날 기록으로 판정')
+    ap.add_argument('--exp-init', help='실험 퀘스트: 외곽 분류·목적지 후보를 만들 실험 id (--data·--share·--zones, --date = 시작일)')
+    ap.add_argument('--exp-name', help='--exp-init 실험 이름')
+    ap.add_argument('--exp-report', help='실험 퀘스트: exp/current.json 경로 → 시작일부터 --date까지 에피소드 집계')
     a = ap.parse_args()
+    if a.exp_init or a.exp_report:
+        return exp_main(a)
+    if not a.date:
+        ap.error('--date 가 필요해요')
     d = Date.fromisoformat(a.date)
     now = a.now or int(time.time() * 1000)
     atlas = Atlas(a.atlas)

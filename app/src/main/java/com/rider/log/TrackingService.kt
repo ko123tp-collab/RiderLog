@@ -269,9 +269,11 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
         val r = try { Money.raid(this) } catch (e: Exception) { null }
         // 이번 주 권 내 수락률·시간당 완료 (2026-12-09): 알림 머리줄에 늘 보이게
         val acc = try { AcceptRate.line(AcceptRate.live(this)) } catch (e: Exception) { "" }
+        // 실험 퀘스트 안내 한 줄은 10분 동안 알림 본문 맨 위에
+        val exp = expLine?.takeIf { System.currentTimeMillis() < expLineUntil }
         val b = Notification.Builder(this, CHANNEL)
             .setContentTitle(r?.title ?: "Rider Log · 운행 중")
-            .setContentText(r?.text ?: "이동 경로와 배달 기록을 저장하고 있어요")
+            .setContentText(exp ?: r?.text ?: "이동 경로와 배달 기록을 저장하고 있어요")
             .setSmallIcon(R.drawable.ic_stat_r)
             .setContentIntent(intent)
             .setOngoing(true)
@@ -286,11 +288,15 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
         } catch (e: Exception) {
         }
         if (r != null) {
-            b.setStyle(Notification.BigTextStyle().bigText(if (acc.isNotEmpty()) r.big + "\n" + acc else r.big))
+            val big = (if (exp != null) exp + "\n" else "") + r.big
+            b.setStyle(Notification.BigTextStyle().bigText(if (acc.isNotEmpty()) big + "\n" + acc else big))
             if (r.max > 0) b.setProgress(r.max, r.prog.coerceIn(0, r.max), false)
         }
         return b.build()
     }
+
+    @Volatile private var expLine: String? = null
+    @Volatile private var expLineUntil = 0L
 
     private fun refreshNotif() {
         if (!running) return
@@ -373,6 +379,17 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
             Thread {
                 try { Adventure.poll(this@TrackingService) } catch (e: Exception) {}
                 try { Secretary.poll(this@TrackingService) } catch (e: Exception) {}
+                // 실험 퀘스트: 외곽 콜사 안내는 한 번만, 음성(음성 안내가 켜져 있을 때) + 알림줄 (2026-12-17)
+                try {
+                    Experiment.poll(this@TrackingService) { voice, line ->
+                        main.post {
+                            if (!running) return@post
+                            expLine = line; expLineUntil = System.currentTimeMillis() + Experiment.FOLLOW_MS
+                            alerter?.speak(voice)
+                            refreshNotif()
+                        }
+                    }
+                } catch (e: Exception) {}
             }.start()
             main.postDelayed(this, 20_000L)
         }

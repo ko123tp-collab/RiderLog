@@ -124,16 +124,8 @@ function renderAdv() {
       '<div class="muted" style="font-size:11px;margin-top:6px">S 2만 5천 이상 · A 1만 8천 · B 1만 2천 · C 그 아래 (40분 넘게 운행한 시간만)</div>';
   } else h += '<div class="muted" style="font-size:12px;margin-top:10px">⏱️ 시간 성적표는 운행 중 정각마다 지난 한 시간을 S·A·B·C로 매겨요.</div>';
   h += '</div>';
-  // 오늘의 미션 (퀘스트)
-  try {
-    const g = st.game || JSON.parse(A.getGame());
-    h += '<div class="card"><div class="row between"><h2 style="margin:0">📋 오늘의 미션</h2><span class="muted" style="font-size:12px">완료 시 +3,000 XP</span></div>';
-    for (const q of g.quests) {
-      const p = Math.min(1, q.progress / q.target);
-      h += '<div class="quest' + (q.done ? ' done' : '') + '"><div class="qicon">' + (q.done ? '✅' : (QICON[q.kind] || '⭐')) + '</div><div style="flex:1;min-width:0"><b style="font-size:14px">' + esc(q.title) + '</b><div class="qbar"><i style="width:' + (p * 100).toFixed(0) + '%"></i></div><div class="muted" style="font-size:11px;margin-top:3px">' + (q.kind === 'INCOME' ? num(Math.min(q.progress, q.target)) + ' / ' + num(q.target) + '원' : Math.min(q.progress, q.target) + ' / ' + q.target) + '</div></div></div>';
-    }
-    h += '</div>';
-  } catch (e) {}
+  // 실험 퀘스트 (2026-12-17, 일일 퀘스트 대체)
+  try { h += expQuestCard(st.game || JSON.parse(A.getGame())); } catch (e) {}
   // 연속 기록
   try {
     const C = st.mc || moneyCtx(), r = C.rank;
