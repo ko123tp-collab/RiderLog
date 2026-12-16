@@ -1942,7 +1942,35 @@ function replayPlan(data, track, from, to, now) {
     items.push(it);
   }
   const counts = items.map(x => x.countP).sort((a, b) => a - b);
-  return { segs, total, first: segs.length ? segs[0][0] : null, last: segs.length ? segs[segs.length - 1][1] : null, pts, items, counts, N: items.length, km };
+  return { segs, total, first: segs.length ? segs[0][0] : null, last: segs.length ? segs[segs.length - 1][1] : null, pts, items, counts, N: items.length, km, warp: rpWarpOf(pts, total) };
+}
+/** 멈춘 시간 줄이기 (v133): 움직인 구간(초속 1.5m 넘게)은 그대로, 멈춘 구간·GPS가 빈 구간은 4%만 써서 화면이 끊김 없이 움직이게.
+ *  숫자(건수·거리·경과 시간)는 그대로 실제 운행 시각(p) 기준이라, 멈춘 구간에서는 경과 시간이 빨리 넘어감 */
+const RP_STILL = 0.04;
+function rpWarpOf(pts, total) {
+  if (!pts.length || !total) return null;
+  const ps = [0], ws = [0];
+  let w = 0, lastP = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const q = pts[i]; if (q.p <= lastP) continue;
+    const a = i ? pts[i - 1] : null;
+    let move = false;
+    if (a && a.c === q.c && q.ts > a.ts && a.p >= lastP - 1) move = hav(a.lat, a.lng, q.lat, q.lng) / ((q.ts - a.ts) / 1000) > 1.5;
+    w += (q.p - lastP) * (move ? 1 : RP_STILL); ps.push(q.p); ws.push(w); lastP = q.p;
+  }
+  if (total > lastP) { w += (total - lastP) * RP_STILL; ps.push(total); ws.push(w); }
+  return w > 0 ? { ps, ws: ws.map(x => x / w) } : null;
+}
+/** 재생 시각 p → 화면 진행 비율 f(0~1), 그 반대 */
+function rpWarp(plan, p) {
+  const W = plan.warp; if (!W) return plan.total ? Math.max(0, Math.min(1, p / plan.total)) : 0;
+  const i = Math.max(0, Math.min(W.ps.length - 2, rpLE(W.ps, p, x => x)));
+  const a = W.ps[i], b = W.ps[i + 1]; return Math.max(0, Math.min(1, W.ws[i] + (W.ws[i + 1] - W.ws[i]) * (b > a ? Math.max(0, Math.min(1, (p - a) / (b - a))) : 0)));
+}
+function rpUnwarp(plan, f) {
+  const W = plan.warp; if (!W) return f * plan.total;
+  const i = Math.max(0, Math.min(W.ws.length - 2, rpLE(W.ws, f, x => x)));
+  const a = W.ws[i], b = W.ws[i + 1]; return W.ps[i] + (W.ps[i + 1] - W.ps[i]) * (b > a ? Math.max(0, Math.min(1, (f - a) / (b - a))) : 0);
 }
 /** 재생 시각 p 에서의 숫자: 건수·누적 거리·경과 시간 */
 function rpAt(plan, p) {
@@ -1958,7 +1986,7 @@ function rpAt(plan, p) {
 }
 
 /* 카메라 (v132): 동 단위로 따라가며 앞으로 갈 길이 다 보이게 확대·축소. 재생 화면과 영상이 같은 계산을 씀 */
-const RP_ZMIN = 14, RP_ZMAX = 16, RP_INTRO = 2200, RP_OUTRO = 2800, RP_OUTRO_ALL = 1500;
+const RP_ZMIN = 14, RP_ZMAX = 16, RP_OUTRO = 2800, RP_OUTRO_ALL = 1500;
 function rpMpp(mpp15, z) { return mpp15 * Math.pow(2, 15 - z); }
 /** 위경도 묶음이 화면(W×H css px, 위쪽 UI만큼 뺀 칸)에 들어가는 확대 단계(소수) */
 function rpFitZoom(box, lat, W, H, mpp15) {
@@ -1989,7 +2017,7 @@ function rpCamTrack(plan, W, H, mpp15) {
   const K = 400, S = [];
   if (!pts.length || !plan.total) return { over, S: [], mpp15, K };
   for (let k = 0; k <= K; k++) {
-    const p = plan.total * k / K, real = rpRealOf(plan.segs, p);
+    const p = rpUnwarp(plan, k / K), real = rpRealOf(plan.segs, p);
     const a = Math.max(0, rpLE(pts, real - 3 * 60000, x => x.ts)), c = Math.max(0, rpLE(pts, real, x => x.ts)), e = Math.max(c, rpLE(pts, real + 9 * 60000, x => x.ts));
     const win = pts.slice(a, e + 1); const cur = pts[c];
     const b = rpBox(win.length ? win : [cur]);
@@ -2012,29 +2040,30 @@ function rpCamTrack(plan, W, H, mpp15) {
   S.forEach((s, k) => { s.z = zs[k]; });
   // 빨간 점이 화면 가장자리 밖으로 나가지 않게 중심을 당김
   S.forEach(s => {
-    const m = rpMpp(mpp15, s.z), hx = W * 0.38 * m / (111320 * Math.cos(s.cl * Math.PI / 180)), hy = (H - RP_TOPUI) * 0.34 * m / 110540;
+    const m = rpMpp(mpp15, s.z), hx = W * 0.3 * m / (111320 * Math.cos(s.cl * Math.PI / 180)), hy = (H - RP_TOPUI) * 0.25 * m / 110540;
     s.lat = Math.max(s.cl - hy, Math.min(s.cl + hy, s.lat)); s.lng = Math.max(s.cg - hx, Math.min(s.cg + hx, s.lng));
     s.lat = rpShift(s.lat, s.z, mpp15);
   });
   return { over, S, mpp15, K };
 }
-function rpCamAt(cam, p, total) {
+/** 카메라: 화면 진행 비율 fr(0~1)에서 */
+function rpCamAt(cam, fr) {
   const S = cam.S; if (!S.length) return cam.over;
-  const f = total ? Math.max(0, Math.min(cam.K, p / total * cam.K)) : 0, k = Math.floor(f), r = f - k, a = S[k], b = S[Math.min(cam.K, k + 1)];
+  const f = Math.max(0, Math.min(cam.K, fr * cam.K)), k = Math.floor(f), r = f - k, a = S[k], b = S[Math.min(cam.K, k + 1)];
   return { lat: a.lat + (b.lat - a.lat) * r, lng: a.lng + (b.lng - a.lng) * r, z: a.z + (b.z - a.z) * r };
 }
 function rpEase(x) { x = Math.max(0, Math.min(1, x)); return x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2; }
 function rpMix(a, b, r) { return { lat: a.lat + (b.lat - a.lat) * r, lng: a.lng + (b.lng - a.lng) * r, z: a.z + (b.z - a.z) * r }; }
-/** 영상 시간 t(ms) → 재생 시각 p와 카메라. 따라가기: 전체 1.2초 → 1초 동안 확대해 들어감 → 재생 → 0.8초 동안 전체로 빠짐 → 2초 멈춤 */
-function rpTL(speed, view) { const f = view !== 'all'; return { I: f ? RP_INTRO : 0, D: RP_BASE / speed, O: f ? RP_OUTRO : RP_OUTRO_ALL }; }
+/** 영상 시간 t(ms) → 재생 시각 p와 카메라. 따라가기: 첫 위치에서 바로 재생(시작 연출은 v133에서 뺌) → 끝나면 0.8초 동안 전체로 빠짐 → 2초 멈춤.
+ *  재생 구간은 멈춘 시간을 줄인 진행 비율(rpWarp)로 움직임 */
+function rpTL(speed, view) { const f = view !== 'all'; return { I: 0, D: RP_BASE / speed, O: f ? RP_OUTRO : RP_OUTRO_ALL }; }
 function rpFrameAt(plan, cam, speed, view, t) {
   const L = rpTL(speed, view), tot = L.I + L.D + L.O;
   t = Math.max(0, Math.min(tot, t));
   const follow = view !== 'all' && cam && cam.S.length;
-  if (t < L.I) return { p: 0, cam: !follow ? cam && cam.over : t < 1200 ? cam.over : rpMix(cam.over, rpCamAt(cam, 0, plan.total), rpEase((t - 1200) / (L.I - 1200))), phase: 'intro' };
-  if (t < L.I + L.D) { const p = (t - L.I) / L.D * plan.total; return { p, cam: follow ? rpCamAt(cam, p, plan.total) : cam && cam.over, phase: 'play' }; }
+  if (t < L.I + L.D) { const f = (t - L.I) / L.D; return { p: rpUnwarp(plan, f), f, cam: follow ? rpCamAt(cam, f) : cam && cam.over, phase: 'play' }; }
   const o = t - L.I - L.D;
-  return { p: plan.total, cam: follow ? rpMix(rpCamAt(cam, plan.total, plan.total), cam.over, rpEase(o / 800)) : cam && cam.over, phase: 'outro' };
+  return { p: plan.total, f: 1, cam: follow ? rpMix(rpCamAt(cam, 1), cam.over, rpEase(o / 800)) : cam && cam.over, phase: 'outro' };
 }
 
 let RP = null;
@@ -2130,7 +2159,7 @@ function rpRetime(R, fn) {
   const L0 = rpTL(R.speed, R.view), ph = R.t < L0.I ? 0 : R.t < L0.I + L0.D ? 1 : 2;
   fn();
   const L = rpTL(R.speed, R.view);
-  R.t = ph === 0 ? Math.min(R.t, L.I) : ph === 1 ? L.I + (R.plan.total ? R.p / R.plan.total : 0) * L.D : L.I + L.D + Math.min(R.t - L0.I - L0.D, L.O);
+  R.t = ph === 0 ? Math.min(R.t, L.I) : ph === 1 ? L.I + rpWarp(R.plan, R.p) * L.D : L.I + L.D + Math.min(R.t - L0.I - L0.D, L.O);
 }
 function rpSpeed(x) { const R = RP; if (!R) return; rpRetime(R, () => { R.speed = x; }); rpUi(); }
 function rpViewToggle() {
@@ -2146,7 +2175,7 @@ function rpResize() {
   const box = document.getElementById('rpmapin'); if (!box) return;
   try { R.map.setSize(new naver.maps.Size(box.clientWidth, box.clientHeight)); } catch (e) {}
   R.cam = rpCamTrack(R.plan, box.clientWidth || 400, box.clientHeight || 800, R.mpp15);
-  R.vz = null; rpRedraw(true);
+  R.vz = null; R.vc = null; rpRedraw(true);
 }
 if (window.addEventListener) window.addEventListener('resize', () => { if (RP && !RP.video) setTimeout(rpResize, 120); });
 function rpCue(k) {
@@ -2166,7 +2195,8 @@ function rpMap() {
   const P = R.plan;
   box.innerHTML = '';
   const c0 = P.pts.length ? P.pts[0] : (P.items.map(it => it.pick || it.drop || it.cx).find(x => x) || { lat: 37.497, lng: 127.027 });
-  const map = new naver.maps.Map(box, { zoom: 15, center: LL(c0.lat, c0.lng), scaleControl: false, mapDataControl: false, tileTransition: false });
+  // 앱 화면: 주변 지도 조각을 미리 받아(tileSpare) 따라갈 때 빈 칸을 줄임. 영상: 조각 서서히 나타나기 끔(장면마다 다 뜬 뒤 찍음)
+  const map = new naver.maps.Map(box, Object.assign({ zoom: 15, center: LL(c0.lat, c0.lng), scaleControl: false, mapDataControl: false }, R.video ? { tileTransition: false } : { tileSpare: 3 }));
   R.map = map;
   // 이 폰에서 확대 15단계의 1px이 몇 m인지 (네이버 좌표계 기준으로 재서 카메라 계산에 씀)
   try {
@@ -2197,13 +2227,14 @@ function rpReset() {
   R.t = 0; R.p = 0; R.ev = 0; R.live = []; R.started = false; R.endCued = false;
   R.marks.forEach(m => m.setMap(null)); R.marks = [];
   R.plan.items.forEach(it => { delete it._pick; delete it._drop; delete it._cancel; });
-  R.lines.forEach(L => { if (L.poly) L.poly.setMap(null); L.poly = null; L.done = false; });
+  R.lines.forEach(L => { if (L.poly) L.poly.setMap(null); L.poly = null; L.done = false; L.arr = null; });
   if (R.recent) { R.recent.setMap(null); R.recent = null; }
   R.lastDraw = -1; rpRedraw(true);
 }
 /** 확대 단계 z(소수 가능)로 지도 보기: 정수 단계는 네이버 지도, 남는 소수는 CSS 배율 (배지·선 굵기는 거꾸로 보정) */
 function rpSetView(R, v) {
   if (!R.map || !v) return;
+  if (!R.video) return rpSetViewLive(R, v);
   const zi = Math.floor(v.z + 1e-6), s = Math.pow(2, v.z - zi);
   if (R.vz !== zi) { R.map.setZoom(zi, false); R.vz = zi; }
   R.map.setCenter(LL(v.lat, v.lng));
@@ -2215,6 +2246,21 @@ function rpSetView(R, v) {
     R.lines.forEach(L => { if (L.poly) L.poly.setOptions({ strokeWeight: 5 / s2 }); });
     if (R.recent) R.recent.setOptions({ strokeWeight: 6 / s2 });
   }
+}
+/** 앱 화면 (v133 깜빡임 수정): 확대 단계가 바뀔 땐 네이버 지도 자체 애니메이션(morph)으로 — 옛 조각을 늘려 보여 주다 새 조각으로 바꿔서 빈 칸이 안 보임.
+ *  (영상은 장면마다 지도 조각을 기다리니 CSS 배율 방식 그대로) 중심은 0.5px 넘게 움직일 때만 옮김 */
+function rpSetViewLive(R, v) {
+  const zi = Math.round(v.z), now = performance.now();
+  if (R.vz == null) { R.map.setZoom(zi, false); R.map.setCenter(LL(v.lat, v.lng)); R.vz = zi; R.vc = v; return; }
+  if (R.vz !== zi) {
+    R.vz = zi; R.vc = v; R.morphUntil = now + 520;
+    try { R.map.morph(LL(v.lat, v.lng), zi, { duration: 500, easing: 'easeOutCubic' }); } catch (e) { R.map.setZoom(zi, true); }
+    return;
+  }
+  if (R.morphUntil && now < R.morphUntil) return;
+  const m = rpMpp(R.mpp15 || 4.77, zi), c = R.vc;
+  if (c && Math.abs(c.lat - v.lat) * 110540 / m < 0.5 && Math.abs(c.lng - v.lng) * 88000 / m < 0.5) return;
+  R.vc = v; R.map.setCenter(LL(v.lat, v.lng));
 }
 function rpPoly(R, path, color, w, z) { return new naver.maps.Polyline({ map: R.map, path, strokeColor: color, strokeWeight: w / (R.vs || 1), strokeOpacity: 1, strokeLineCap: 'round', strokeLineJoin: 'round', zIndex: z }); }
 function rpRedraw(force) {
@@ -2235,45 +2281,52 @@ function rpRedraw(force) {
     if (!R.map) continue;
     const m = new naver.maps.Marker({ map: R.map, position: LL(q.lat, q.lng), icon: rpIcon(rpBadge(it, x.k === 'cancel' ? 'pick' : x.k, x.k !== 'cancel')), zIndex: 100 + R.marks.length });
     R.marks.push(m); it['_' + x.k] = m;
-    if (x.k !== 'cancel') R.live.push({ it, k: x.k, m, at: R.p });
+    if (x.k !== 'cancel') R.live.push({ it, k: x.k, m, at: F.f });
     if (x.k === 'drop' && it._pick) it._pick.setIcon(rpIcon(rpBadge(it, 'pick', false)));
   }
   if (!R.map) return;
   // 진행 중 라벨: 픽업은 전달 전까지, 전달은 잠깐(재생 길이의 3%)
   R.live = R.live.filter(L => {
-    const off = L.k === 'pick' ? (!L.it.drop || L.it._drop != null) : R.p - L.at > P.total * 0.03;
+    const off = L.k === 'pick' ? (!L.it.drop || L.it._drop != null) : F.f - L.at > 0.03;
     if (off) { if (!(L.k === 'pick' && L.it._drop)) L.m.setIcon(rpIcon(rpBadge(L.it, L.k, false))); return false; }
     return true;
   });
   // 카메라: 재생 중이거나 처음·끝 연출 때만 (멈추면 손으로 지도를 움직일 수 있게 그대로 둠)
   if (R.video || R.playing || force) rpSetView(R, F.cam);
-  // 경로: 0.07초마다만 다시 그림 (저사양 폰). 영상은 매 장면
-  const now = R.video ? 0 : performance.now();
-  if (!force && !R.video && R.lastDraw > 0 && now - R.lastDraw < 70) return;
-  R.lastDraw = now;
   const pts = P.pts; if (!pts.length) return;
+  if (!P.ll) P.ll = pts.map(q => LL(q.lat, q.lng));
   const i = rpLE(pts, R.p, x => x.p);
+  // 현재 위치: 두 GPS 점 사이를 이어서 매 장면 부드럽게
+  let tail = null;
+  if (i >= 0) {
+    const a = pts[i], b = pts[i + 1];
+    tail = b && b.c === a.c && b.p > a.p ? LL(a.lat + (b.lat - a.lat) * Math.min(1, (R.p - a.p) / (b.p - a.p)), a.lng + (b.lng - a.lng) * Math.min(1, (R.p - a.p) / (b.p - a.p))) : P.ll[i];
+    if (R.cur) R.cur.setPosition(tail);
+  }
+  // 경로: 앱 화면은 0.033초마다(초당 30번), 영상은 매 장면. 지나온 점은 쌓아 두고 새 점만 붙임
+  const now = R.video ? 0 : performance.now();
+  if (!force && !R.video && R.lastDraw > 0 && now - R.lastDraw < 33) return;
+  R.lastDraw = now;
   const real = rpRealOf(P.segs, R.p);
   for (const L of R.lines) {
     if (L.done || i < L.i0) continue;
+    if (!L.arr) { L.arr = []; L.n = L.i0; }
+    const upto = Math.min(i, L.i1);
+    while (L.n <= upto) L.arr.push(P.ll[L.n++]);
     if (i >= L.i1) {
-      const path = pts.slice(L.i0, L.i1 + 1).map(p => LL(p.lat, p.lng));
-      if (L.poly) L.poly.setPath(path); else if (path.length > 1) L.poly = rpPoly(R, path, '#3B82F6', 5, 1);
+      if (L.poly) L.poly.setPath(L.arr); else if (L.arr.length > 1) L.poly = rpPoly(R, L.arr, '#3B82F6', 5, 1);
       L.done = true; continue;
     }
-    const path = pts.slice(L.i0, i + 1).map(p => LL(p.lat, p.lng));
-    const b = pts[i + 1];
-    if (b && b.c === pts[i].c && b.p > pts[i].p) { const f = Math.min(1, (R.p - pts[i].p) / (b.p - pts[i].p)); path.push(LL(pts[i].lat + (b.lat - pts[i].lat) * f, pts[i].lng + (b.lng - pts[i].lng) * f)); }
+    const path = tail ? L.arr.concat([tail]) : L.arr;
     if (path.length < 2) continue;
     if (L.poly) L.poly.setPath(path); else L.poly = rpPoly(R, path, '#3B82F6', 5, 1);
   }
   // 가장 최근 구간 (실제 시간 3분 또는 재생 1초어치)
   const win = Math.max(3 * 60000, P.total / 60);
   const j0 = Math.max(0, rpLE(pts, real - win, x => x.ts) + 1), rc = [];
-  if (i >= 0) for (let k = j0; k <= i; k++) if (pts[k].c === pts[i].c) rc.push(LL(pts[k].lat, pts[k].lng));
+  if (i >= 0) { for (let k = j0; k <= i; k++) if (pts[k].c === pts[i].c) rc.push(P.ll[k]); if (tail) rc.push(tail); }
   if (rc.length > 1) { if (R.recent) R.recent.setPath(rc); else R.recent = rpPoly(R, rc, '#7DB4FF', 6, 5); }
   else if (R.recent) { R.recent.setMap(null); R.recent = null; }
-  if (R.cur && i >= 0) R.cur.setPosition(LL(pts[i].lat, pts[i].lng));
 }
 /* 영상 저장 (v132): 화면 녹화 대신, 앱이 안 보이는 지도에서 장면을 한 장씩 그려 MP4로 만듦. 그동안 다른 앱을 써도 됨 */
 function rpRecord() {

@@ -149,15 +149,15 @@ test('v132 카메라: 따라가기는 동 단위(14~16단계), 처음·끝 연�
   assert.equal(cam.n, 401);
   assert.ok(cam.zmin >= 14 && cam.zmax <= 16, cam.zmin + '~' + cam.zmax);
   assert.ok(cam.over.z <= cam.zmin + 1e-9, '전체 보기가 따라가기보다 넓어야 함');
-  // 1배속 따라가기 = 2.2초 + 60초 + 2.8초
-  assert.equal(page.run('(() => { const L = rpTL(1, "follow"); return L.I + L.D + L.O; })()'), 65000);
+  // 1배속 따라가기 = 60초 + 끝 연출 2.8초 (시작 연출은 v133에서 뺌)
+  assert.equal(page.run('(() => { const L = rpTL(1, "follow"); return L.I + L.D + L.O; })()'), 62800);
   assert.equal(page.run('(() => { const L = rpTL(2, "all"); return L.I + L.D + L.O; })()'), 31500);
   const fr = t => page.json('rpFrameAt(__p, window.__cam, 1, "follow", ' + t + ')');
-  assert.equal(fr(0).p, 0); assert.equal(fr(0).cam.z, cam.over.z);
-  assert.equal(fr(2200).phase, 'play'); assert.equal(fr(65000).p, p.total);
-  assert.equal(fr(65000).cam.z, cam.over.z);
+  assert.equal(fr(0).p, 0); assert.ok(fr(0).cam.z >= 14, '처음부터 따라가기');
+  assert.equal(fr(0).phase, 'play'); assert.equal(fr(62800).p, p.total);
+  assert.equal(fr(62800).cam.z, cam.over.z);
   let prev = -1;
-  for (let t = 0; t <= 65000; t += 500) { const f = fr(t); assert.ok(f.p >= prev); prev = f.p; assert.ok(f.cam.z >= cam.over.z - 1e-9 && f.cam.z <= 16); }
+  for (let t = 0; t <= 62800; t += 500) { const f = fr(t); assert.ok(f.p >= prev); prev = f.p; assert.ok(f.cam.z >= cam.over.z - 1e-9 && f.cam.z <= 16); }
   // 전체 보기는 카메라가 안 움직임
   const a = page.json('rpFrameAt(__p, window.__cam, 1, "all", 10000).cam'), b = page.json('rpFrameAt(__p, window.__cam, 1, "all", 40000).cam');
   assert.deepEqual(a, b);
@@ -169,7 +169,7 @@ test('v132 영상 모드: 장면을 끝까지 넘기면 카운터 N/N, 효과음
   const vp = makePage({ now: seoul(2026, 12, 16, 12, 0), before: ctx => { ctx.__rpVideo = 1; ctx.RPV = { data: () => payload }; } });
   assert.equal(vp.run('RP.video'), true);
   const len = vp.json('JSON.parse(rpvInfo()).len');
-  assert.equal(len, 2200 + 30000 + 2800);
+  assert.equal(len, 30000 + 2800);
   for (let t = 0; t <= len; t += 1000 / 30) vp.run('rpvFrame(' + t + ')');
   vp.run('rpvFrame(' + len + ')');
   const N = vp.run('RP.plan.N');
@@ -178,4 +178,21 @@ test('v132 영상 모드: 장면을 끝까지 넘기면 카운터 N/N, 효과음
   assert.equal(cues[0][1], 'start'); assert.equal(cues[cues.length - 1][1], 'end');
   assert.ok(cues.every((c, i) => i === 0 || c[0] >= cues[i - 1][0]));
   assert.equal(cues.filter(c => c[1] === 'drop').length, vp.run('RP.plan.items.filter(i => i.drop).length'));
+});
+
+test('v133 멈춘 시간 줄이기: 움직인 구간이 화면 시간 대부분, 숫자 끝 값은 그대로', () => {
+  const x = sampleDay();
+  // 운행 중간에 20분 멈춤 (같은 자리 GPS)
+  const s1 = x.data.shifts[0], st0 = s1.start + 60 * MIN, st1 = st0 + 20 * MIN;
+  // 멈췄다가 같은 자리에서 다시 출발 (멈춘 뒤는 20분 늦게 같은 길을 감)
+  const pos = t => { const k = (t - x.s0.start) / 10000; return [t, 37.48 + 0.02 * Math.sin(k / 50), 127.02 + 0.02 * Math.cos(k / 70)]; };
+  x.track = x.track.map(t => t[0] <= st0 || t[0] > s1.end ? t : t[0] < st1 ? pos(st0).map((v, i) => i ? v : t[0]) : pos(t[0] - 20 * MIN).map((v, i) => i ? v : t[0]));
+  const p = plan(x);
+  page.ctx.__p = p;
+  assert.ok(p.warp, 'warp 계산');
+  const a = page.run('rpWarp(__p, rpPlayOf(__p.segs, ' + (st0 + 60000) + '))'), b = page.run('rpWarp(__p, rpPlayOf(__p.segs, ' + (st1 - 60000) + '))');
+  assert.ok(b - a < 0.01, '20분 멈춘 구간이 화면의 1% 미만: ' + (b - a));
+  // 왕복 변환
+  for (const f of [0, 0.13, 0.5, 0.87, 1]) assert.ok(Math.abs(page.run('rpWarp(__p, rpUnwarp(__p, ' + f + '))') - f) < 1e-6);
+  assert.equal(page.run('rpUnwarp(__p, 1)'), p.total);
 });
