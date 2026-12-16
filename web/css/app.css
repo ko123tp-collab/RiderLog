@@ -259,8 +259,12 @@
 /* 타임라인 재생 (v130, v131 지도 위 오버레이) */
 body.rpopen { overflow: hidden; }
 #rpwrap { position: fixed; inset: 0; z-index: 9000; background: #E9ECEF; color: #fff; overflow: hidden; }
-#rpmap { position: absolute; inset: 0; }
-#rpmapin { width: 100%; height: 100%; transform-origin: 50% 50%; }
+#rpmap { position: absolute; inset: 0; z-index: 0; }
+#rpcv { position: absolute; left: 0; top: 0; touch-action: none; }
+#rplayer { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.rpattr { position: absolute; z-index: 29; right: 6px; bottom: 5px; font: 700 10.5px/1 sans-serif; color: #374151; background: rgba(255,255,255,.75); padding: 3px 6px; border-radius: 6px; pointer-events: none; }
+.rpprep { position: absolute; z-index: 29; left: 50%; top: 46%; transform: translate(-50%, -50%); background: rgba(17,17,17,.8); color: #fff; font-size: 13px; font-weight: 700; padding: 8px 14px; border-radius: 12px; pointer-events: none; }
+#rpwrap.recmode .rpprep { display: none !important; }
 .rpmsg { position: absolute; inset: 0; display: grid; place-items: center; color: #6B7280; font-size: 13px; }
 .rpmsg.float { inset: auto 0 45% 0; z-index: 20; pointer-events: none; font-weight: 700; color: #111; text-shadow: 0 0 4px #fff; }
 .rptap { position: absolute; inset: 0; z-index: 25; display: none; }
@@ -276,11 +280,11 @@ body.rpopen { overflow: hidden; }
 .rpplay .re { color: #fff; font-size: 34px; line-height: 1; font-weight: 700; }
 #rpwrap.playing .rpplay { opacity: 0; transform: scale(.85); pointer-events: none; }
 .rpround { position: absolute; z-index: 32; border: 0; padding: 0; border-radius: 50%; display: grid; place-items: center; color: #fff; font-size: 17px; font-weight: 800; box-shadow: 0 3px 12px rgba(0,0,0,.3); }
-.rpclose { left: 14px; bottom: calc(20px + env(safe-area-inset-bottom)); width: 40px; height: 40px; background: rgba(17,17,17,0.6); }
-.rpfab { right: 14px; bottom: calc(18px + env(safe-area-inset-bottom)); width: 50px; height: 50px; background: rgba(17,17,17,0.85); }
+.rpclose { left: 14px; bottom: calc(28px + env(safe-area-inset-bottom)); width: 40px; height: 40px; background: rgba(17,17,17,0.6); }
+.rpfab { right: 14px; bottom: calc(26px + env(safe-area-inset-bottom)); width: 50px; height: 50px; background: rgba(17,17,17,0.85); }
 #rpwrap.menuopen .rpfab { background: #fff; color: #111; }
 .rpburger { display: grid; gap: 4px; } .rpburger span { display: block; width: 18px; height: 2px; border-radius: 1px; background: #fff; }
-.rpmenu { position: absolute; z-index: 32; right: 14px; bottom: calc(78px + env(safe-area-inset-bottom)); width: 188px; background: rgba(17,17,17,0.92); border-radius: 16px; padding: 12px; box-shadow: 0 6px 20px rgba(0,0,0,.35); opacity: 0; transform: translateY(8px) scale(.97); transform-origin: bottom right; pointer-events: none; transition: opacity .18s, transform .18s; }
+.rpmenu { position: absolute; z-index: 32; right: 14px; bottom: calc(86px + env(safe-area-inset-bottom)); width: 188px; background: rgba(17,17,17,0.92); border-radius: 16px; padding: 12px; box-shadow: 0 6px 20px rgba(0,0,0,.35); opacity: 0; transform: translateY(8px) scale(.97); transform-origin: bottom right; pointer-events: none; transition: opacity .18s, transform .18s; }
 #rpwrap.menuopen .rpmenu { opacity: 1; transform: none; pointer-events: auto; }
 .rpmenu .lbl { font-size: 12px; color: #9CA3AF; font-weight: 700; margin: 0 2px 6px; }
 .rpseg { display: flex; gap: 4px; margin-bottom: 8px; }
@@ -291,7 +295,7 @@ body.rpopen { overflow: hidden; }
 .rpbar { position: absolute; z-index: 30; left: 0; right: 0; bottom: 0; height: 3px; background: rgba(0,0,0,.12); pointer-events: none; }
 .rpbar i { display: block; height: 100%; width: 0; background: #3B82F6; }
 #rpwrap.recmode .rpplay, #rpwrap.recmode .rpround, #rpwrap.recmode .rpmenu, #rpwrap.recmode .rpbar { display: none; }
-.rpm { position: relative; width: 0; height: 0; }
+.rpm { position: absolute; left: 0; top: 0; width: 0; height: 0; }
 .rpm > * { position: absolute; left: 0; top: 0; transform: translate(-50%, -50%) scale(var(--rpinv, 1)); }
 .rpb { min-width: 24px; height: 24px; box-sizing: border-box; padding: 0 5px; border-radius: 7px; display: grid; place-items: center; font: 800 13px/1 sans-serif; border: 2px solid #fff; box-shadow: 0 1px 5px rgba(0,0,0,.4); }
 .rpl { white-space: nowrap; padding: 6px 9px; border-radius: 8px; font: 800 13px/1 sans-serif; border: 2px solid #fff; box-shadow: 0 2px 8px rgba(0,0,0,.45); }
