@@ -252,8 +252,8 @@ class ReplayRecService : Service() {
         Replay.state = Replay.SAVING
         try { recorder?.stop() } catch (e: Exception) { ok = false } // 프레임이 하나도 없으면 stop()이 실패함
         release()
-        val f = tmp
-        if (!ok || f == null || !f.exists() || f.length() == 0L) {
+        val f: File = tmp ?: File(Replay.dir(this), "rec.mp4")
+        if (!ok || !f.exists() || f.length() == 0L) {
             Replay.dir(this).listFiles()?.forEach { it.delete() }
             Replay.state = Replay.IDLE
             Replay.emit("cancel", msg ?: if (okIn) "녹화에 실패했어요" else "녹화를 멈췄어요")
@@ -269,7 +269,7 @@ class ReplayRecService : Service() {
         Thread {
             try {
                 if (Replay.freeBytes(ctx) < f.length() * 2 + 20_000_000) throw java.io.IOException("ENOSPC")
-                var out = f
+                var out: File = f
                 if (sound) {
                     val mixed = File(Replay.dir(ctx), "mix.mp4")
                     try {
