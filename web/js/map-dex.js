@@ -405,7 +405,7 @@ function rpUi() {
   document.querySelectorAll('#rpspd button').forEach(b => b.classList.toggle('on', +b.dataset.s === R.speed));
   const sn = document.getElementById('rpsnd'); if (sn) sn.textContent = R.sound ? '🔊 소리 켬' : '🔇 무음';
   const vw = document.getElementById('rpvw'); if (vw) vw.textContent = R.view === 'all' ? '🗺 전체 보기 켬' : '🗺 전체 보기 끔 (따라가기)';
-  const mt = document.getElementById('rpmt'); if (mt) mt.textContent = '🎨 지도: ' + (RP_LAYERS[R.mtype] || RP_LAYERS.gray)[2];
+  const mt = document.getElementById('rpmt'); if (mt) mt.textContent = '🎨 지도: ' + (RP_LAYERS[R.mtype] || RP_LAYERS.Base)[2];
 }
 function rpToggle() {
   const R = RP; if (!R) return;
@@ -464,9 +464,10 @@ function rpBadge(it, k, label) {
  * 출처 표시(국토교통부 V월드)는 화면·영상 오른쪽 아래에 항상 */
 const RP_KEY = '40F2B135-3BB0-443D-ADC0-895C5E62AD95';
 // V월드 조각 주소의 지도 이름: 회색 = white (v135, gray는 없는 이름이라 오류가 났음)
-const RP_LAYERS = { gray: ['white', 'png', '회색', '#E9ECEF'], Base: ['Base', 'png', '일반', '#EEF0EA'], midnight: ['midnight', 'png', '야간', '#1B2533'] };
-function rpTypePref() { try { const t = localStorage.getItem('rpMapType'); return RP_LAYERS[t] ? t : 'gray'; } catch (e) { return 'gray'; } }
-function rpTileUrl(type, z, x, y) { const L = RP_LAYERS[type] || RP_LAYERS.gray; return 'https://api.vworld.kr/req/wmts/1.0.0/' + RP_KEY + '/' + L[0] + '/' + z + '/' + y + '/' + x + '.' + L[1]; }
+const RP_LAYERS = { Base: ['Base', 'png', '일반', '#EEF0EA'], gray: ['white', 'png', '회색', '#E9ECEF'], midnight: ['midnight', 'png', '야간', '#1B2533'] };
+// 기본은 일반 지도 (v136 마스터 결정, 회색은 메뉴에서)
+function rpTypePref() { try { const t = localStorage.getItem('rpMapType'); return RP_LAYERS[t] ? t : 'Base'; } catch (e) { return 'Base'; } }
+function rpTileUrl(type, z, x, y) { const L = RP_LAYERS[type] || RP_LAYERS.Base; return 'https://api.vworld.kr/req/wmts/1.0.0/' + RP_KEY + '/' + L[0] + '/' + z + '/' + y + '/' + x + '.' + L[1]; }
 /** 위경도 → 웹 메르카토르 0~1 */
 function rpMerc(lat, lng) { const s = Math.sin(Math.max(-85, Math.min(85, lat)) * Math.PI / 180); return [(lng + 180) / 360, 0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)]; }
 /* 조각 저장소(메모리)와 받기 줄: 지금 화면에 필요한 조각이 먼저, 동시에 10개까지 */
@@ -568,7 +569,7 @@ function rpGestures(R) {
 /** 한 장면 그리기: 지도 조각 → 지나온 경로 → 최근 구간 → 배지·현재 위치 자리 */
 function rpDraw(R) {
   const ctx = R.cx, v = R.vw; if (!ctx || !v) return;
-  const W = R.W, H = R.H, P = R.plan, L = RP_LAYERS[R.mtype] || RP_LAYERS.gray;
+  const W = R.W, H = R.H, P = R.plan, L = RP_LAYERS[R.mtype] || RP_LAYERS.Base;
   ctx.setTransform(R.dpr, 0, 0, R.dpr, 0, 0);
   ctx.fillStyle = L[3]; ctx.fillRect(0, 0, W, H);
   const T = rpTilesFor(v, W, H), ts = T.ws / T.n;
@@ -720,7 +721,7 @@ function rpvScript(R, fps) {
     fr.i.push(i); fr.tf.push(tf); fr.j0.push(j0);
     const a2 = rpAt(P, p); fr.n.push(a2.n + '/' + P.N + '건'); fr.s.push(kmf(a2.km) + ' · ' + hm(a2.elapsed));
   }
-  const L = RP_LAYERS[R.mtype] || RP_LAYERS.gray;
+  const L = RP_LAYERS[R.mtype] || RP_LAYERS.Base;
   return {
     fps, w: RPV_W, h: RPV_H, frames: n, layer: L[0], ext: L[1], bgc: L[3], key: RP_KEY, attr: '국토교통부 V월드',
     banA: dLabel(R.d) + ' · ' + clock(P.first) + ' ~ ' + clock(P.last) + ' · ', banB: hm(P.total),

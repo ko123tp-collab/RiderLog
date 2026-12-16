@@ -319,7 +319,7 @@ class ReplayVideoService : Service() {
             full.put(Pair(-1, Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)))
             encT.join()
             if (cancel) { enc.release(); done("cancel", "영상 만들기를 취소했어요"); return }
-            if (encErr != null) { enc.release(); done("fail", "영상을 만들다 멈췄어요"); return }
+            if (encErr != null) { enc.release(); done("fail", "영상을 만들다 멈췄어요 (" + encErr!!.javaClass.simpleName + ")"); return }
             val ef = SystemClock.elapsedRealtime()
             enc.finish(d.frames - 1)
             encMs += SystemClock.elapsedRealtime() - ef
@@ -339,7 +339,8 @@ class ReplayVideoService : Service() {
             main.post { saved(uri, how) }
         } catch (e: Exception) {
             val full = (e.message ?: "").contains("ENOSPC") || (e.message ?: "").contains("No space")
-            main.post { done("fail", if (full) "저장 공간이 부족해 영상을 저장하지 못했어요" else "영상을 저장하지 못했어요") }
+            // 원인을 알 수 있게 오류 이름을 같이 보여 줌 (v136)
+            main.post { done("fail", if (full) "저장 공간이 부족해 영상을 저장하지 못했어요" else "영상을 저장하지 못했어요 (" + e.javaClass.simpleName + ": " + (e.message ?: "").take(80) + ")") }
         }
     }
 
@@ -400,7 +401,7 @@ class ReplayFrameDrawer(private val sc: JSONObject) {
     private val px: DoubleArray; private val py: DoubleArray; private val pc: IntArray
     private val marks = sc.getJSONArray("marks")
     private val layer = sc.optString("layer", "white"); private val ext = sc.optString("ext", "png"); private val key = sc.optString("key")
-    private val bgc = Color.parseColor(sc.optString("bgc", "#E9ECEF"))
+    private val bgc = col(sc.optString("bgc", "#EEF0EA"))
     private val tiles = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
     private val decoded = object : LinkedHashMap<String, Bitmap>(64, 0.75f, true) { override fun removeEldestEntry(e: MutableMap.MutableEntry<String, Bitmap>?) = size > 80 }
     private val bold = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
@@ -415,6 +416,12 @@ class ReplayFrameDrawer(private val sc: JSONObject) {
         py = DoubleArray(pts.length()) { pts.getJSONArray(it).getDouble(1) }
         pc = IntArray(cs.length()) { cs.getInt(it) }
     }
+
+    /** 색 글자 → 색. '#fff' 같은 3자리도 받음 (v136: Color.parseColor는 3자리를 못 읽어 첫 전달 배지에서 영상이 멈췄음) */
+    private fun col(x: String): Int = try {
+        val h = x.trim().removePrefix("#")
+        Color.parseColor("#" + if (h.length == 3) h.map { "$it$it" }.joinToString("") else h)
+    } catch (e: Exception) { Color.WHITE }
 
     private fun arr(a: JSONArray) = DoubleArray(a.length()) { a.getDouble(it) }
     private fun iarr(a: JSONArray) = IntArray(a.length()) { a.getInt(it) }
@@ -494,7 +501,7 @@ class ReplayFrameDrawer(private val sc: JSONObject) {
                 val o = marks.getJSONObject(m); val a = o.getInt("a"); if (a > i) break
                 val u = o.getInt("u"); val label = u == -1 || i < u
                 badge(c, sxOf(o.getDouble("x")), syOf(o.getDouble("y")), if (label) o.getString("t") + " " + o.getString("l") else o.getString("t"), label,
-                    Color.parseColor(o.getString("bg")), Color.parseColor(o.getString("fg")), o.optInt("b") == 1)
+                    col(o.getString("bg")), col(o.getString("fg")), o.optInt("b") == 1)
             }
             // 현재 위치 (빨간 점 + 펄스)
             val cxp = sxOf(tx); val cyp = syOf(ty)
@@ -505,7 +512,7 @@ class ReplayFrameDrawer(private val sc: JSONObject) {
             p.color = 0xFFFF5A5F.toInt(); c.drawCircle(cxp, cyp, 8f, p)
         } else {
             for (m in 0 until marks.length()) { val o = marks.getJSONObject(m); if (o.getInt("a") > i) break
-                badge(c, sxOf(o.getDouble("x")), syOf(o.getDouble("y")), o.getString("t"), false, Color.parseColor(o.getString("bg")), Color.parseColor(o.getString("fg")), o.optInt("b") == 1) }
+                badge(c, sxOf(o.getDouble("x")), syOf(o.getDouble("y")), o.getString("t"), false, col(o.getString("bg")), col(o.getString("fg")), o.optInt("b") == 1) }
         }
         overlay(c, i)
         c.restore()
