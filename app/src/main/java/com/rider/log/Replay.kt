@@ -26,14 +26,16 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.StatFs
 import android.provider.MediaStore
-import android.annotation.SuppressLint
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
-import android.view.View
-import android.webkit.JavascriptInterface
-import android.webkit.WebView
-import android.webkit.WebViewClient
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.os.SystemClock
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -46,7 +48,7 @@ import kotlin.math.tanh
 
 /**
  * 타임라인 재생 영상 저장 (v132, 2026-12-16).
- * 화면 녹화(MediaProjection) 대신 앱이 안 보이는 지도 화면(WebView)에서 장면을 한 장씩 그려 세로 MP4(H.264)로 만든다.
+ * 화면 녹화(MediaProjection) 대신 장면을 한 장씩 그려 세로 MP4(H.264)로 만든다 (v135부터 그리기는 앱이 직접, ReplayFrameDrawer).
  * 동의 창이 없고, 만드는 동안 다른 앱을 써도 된다. 소리를 켰으면 효과음·배경음을 합성해 넣는다
  * → 갤러리 Movies/RiderLog/RiderLog_날짜.mp4 → 공유. GPS·운행 기록은 읽기만 하고 새로 모으거나 올리지 않는다.
  */
@@ -203,9 +205,9 @@ class FrameEncoder(private val w: Int, private val h: Int, private val fps: Int,
 }
 
 /**
- * 영상 만들기 포그라운드 서비스 (dataSync 타입).
- * 안 보이는 WebView(1080×1920)에 앱 화면을 '영상 모드'로 띄우고, 장면마다 rpvFrame(t) → 지도 조각이 다 뜰 때까지 기다림(rpvReady)
- * → 비트맵으로 그려 FrameEncoder에 넣음. 30fps.
+ * 영상 만들기 포그라운드 서비스 (dataSync 타입, v135).
+ * 재생 화면(JS rpvScript)이 장면별 계산을 대본(JSON 파일)으로 넘기면, 여기서 V월드 지도 조각을 받아 두고
+ * 장면을 앱이 직접 그림(ReplayFrameDrawer) → 그리기와 압축을 동시에(별도 스레드) 돌려 MP4로. 30fps, 1080×1920.
  */
 class ReplayVideoService : Service() {
     companion object {
@@ -213,30 +215,20 @@ class ReplayVideoService : Service() {
         const val CANCEL = "com.rider.log.REPLAY_VIDEO_CANCEL"
         private const val CHANNEL = "replay_video"
         private const val NID = 7302
-        private const val FPS = 30
-        private const val VW = 1080
-        private const val VH = 1920
         @Volatile var busy = false
+        fun scriptFile(ctx: Context) = File(ctx.cacheDir, "replay_script.json")
     }
 
     private val main = Handler(Looper.getMainLooper())
-    private val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
-    private var web: WebView? = null
     @Volatile private var cancel = false
-    private var enc: FrameEncoder? = null
-    private var bmp: Bitmap? = null
     private var date = ""
     private var sound = true
-    private var frames = 0
-    private var lenMs = 0L
-    private var lastPct = -1
-    private var blankChecked = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            START -> if (busy) { } else start(intent.getStringExtra("json") ?: "{}")
+            START -> if (!busy) start(intent.getStringExtra("json") ?: "{}")
             CANCEL -> { cancel = true; if (!busy) stopSelf() }
             else -> if (!busy) stopSelf()
         }
@@ -259,6 +251,10 @@ class ReplayVideoService : Service() {
             .build()
     }
 
+    private fun progress(text: String, pct: Int) {
+        try { getSystemService(NotificationManager::class.java).notify(NID, notification(text, pct)) } catch (e: Exception) {}
+    }
+
     private fun start(json: String) {
         busy = true; cancel = false
         try {
@@ -268,143 +264,96 @@ class ReplayVideoService : Service() {
         val o = try { JSONObject(json) } catch (e: Exception) { JSONObject() }
         date = o.optString("date").filter { it.isDigit() || it == '-' }.take(10)
         sound = o.optBoolean("sound", true)
-        val from = o.optLong("from"); val to = o.optLong("to")
-        worker.execute {
-            try {
-                Replay.dir(this).listFiles()?.forEach { it.delete() }
-                val db = Db.get(this)
-                val payload = "{\"data\":" + db.dataJson(from, to) + ",\"track\":" + db.trackJson(from, to) +
-                    ",\"from\":" + from + ",\"to\":" + to + ",\"date\":" + JSONObject.quote(date) +
-                    ",\"speed\":" + o.optDouble("speed", 1.0) + ",\"view\":" + JSONObject.quote(if (o.optString("view") == "all") "all" else "follow") +
-                    ",\"sound\":" + sound + ",\"now\":" + System.currentTimeMillis() + "}"
-                main.post { setupWeb(payload) }
-            } catch (e: Exception) { done("fail", "기록을 읽지 못했어요") }
-        }
+        Thread { run() }.start()
     }
 
-    inner class Data(private val payload: String) {
-        @JavascriptInterface fun data(): String = payload
-    }
-
-    @SuppressLint("SetJavaScriptEnabled")
-    private fun setupWeb(payload: String) {
-        if (cancel) { done("cancel", "영상 만들기를 취소했어요"); return }
+    private fun run() {
+        val ctx = applicationContext
         try {
-            val w = WebView(applicationContext)
-            web = w
-            w.settings.javaScriptEnabled = true
-            w.settings.domStorageEnabled = true
-            w.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
-            w.webViewClient = WebViewClient()
-            w.addJavascriptInterface(Data(payload), "RPV")
-            w.measure(View.MeasureSpec.makeMeasureSpec(VW, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(VH, View.MeasureSpec.EXACTLY))
-            w.layout(0, 0, VW, VH)
-            val html = assets.open("index.html").bufferedReader().use { it.readText() }.replaceFirst("<head>", "<head><script>window.__rpVideo=1</script>")
-            // 네이버 지도 인증이 이 주소로 등록돼 있어서 앱과 같은 주소로 띄움
-            w.loadDataWithBaseURL("https://ko123tp-collab.github.io/", html, "text/html", "utf-8", null)
-            waitMap(System.currentTimeMillis())
-        } catch (e: Exception) { done("fail", "영상 화면을 준비하지 못했어요") }
-    }
-
-    /** 지도 준비 기다림 (최대 25초) */
-    private fun waitMap(t0: Long) {
-        if (cancel) { done("cancel", "영상 만들기를 취소했어요"); return }
-        val w = web ?: return
-        w.evaluateJavascript("(function(){try{return rpvInfo()}catch(e){return '{}'}})()") { r ->
-            val o = try { JSONObject(JSONArray("[$r]").getString(0)) } catch (e: Exception) { JSONObject() }
-            when {
-                o.optBoolean("fail") -> done("fail", "네이버 지도를 불러오지 못했어요. 인터넷을 확인해 주세요")
-                o.optBoolean("ok") -> {
-                    lenMs = o.optLong("len", 60_000)
-                    frames = (lenMs * FPS / 1000).toInt() + 1
-                    val sz = Replay.videoSize()
-                    try {
-                        enc = FrameEncoder(sz[0], sz[1], FPS, File(Replay.dir(this), "video.mp4"))
-                        bmp = Bitmap.createBitmap(sz[0], sz[1], Bitmap.Config.ARGB_8888)
-                    } catch (e: Exception) { done("fail", "이 폰에서 영상 인코더를 쓸 수 없어요"); return@evaluateJavascript }
-                    main.postDelayed({ frame(0, 0) }, 400)
-                }
-                System.currentTimeMillis() - t0 > 25_000 -> done("fail", "지도를 준비하지 못했어요")
-                else -> main.postDelayed({ waitMap(t0) }, 200)
-            }
-        }
-    }
-
-    /** 장면 i: 그 시각으로 맞추고 → 지도 조각이 뜰 때까지(최대 1.5초) → 그려서 인코더로 */
-    private fun frame(i: Int, tries: Int) {
-        if (cancel) { done("cancel", "영상 만들기를 취소했어요"); return }
-        val w = web ?: return
-        if (i >= frames) { finishVideo(); return }
-        val js = if (tries == 0) "rpvFrame(" + (i * 1000L / FPS) + ");rpvReady()" else "rpvReady()"
-        w.evaluateJavascript(js) { r ->
-            val ready = r?.trim('"') == "1"
-            if (!ready && tries < 60) { main.postDelayed({ frame(i, tries + 1) }, 25); return@evaluateJavascript }
-            main.postDelayed({ capture(i) }, if (tries == 0) 16 else 0)
-        }
-    }
-
-    private fun capture(i: Int) {
-        val w = web ?: return
-        val b = bmp ?: return
-        try {
-            val c = Canvas(b)
-            c.drawColor(Color.WHITE)
-            c.scale(b.width.toFloat() / VW, b.height.toFloat() / VH)
-            w.draw(c)
-        } catch (e: Exception) { done("fail", "장면을 그리지 못했어요"); return }
-        // 첫 장면이 한 가지 색뿐이면 안 보이는 지도 그리기가 안 되는 폰 (시험판 확인용 안내)
-        if (!blankChecked && i >= 2) {
-            blankChecked = true
-            val p0 = b.getPixel(b.width / 2, b.height / 2)
-            var same = true
-            for (k in 1..40) { if (b.getPixel(b.width * (k % 7 + 1) / 9, b.height * (k % 5 + 1) / 7) != p0) { same = false; break } }
-            if (same) { done("fail", "이 폰에서는 안 보이는 지도를 그리지 못했어요 (빈 화면). 마스터께 알려 주세요"); return }
-        }
-        worker.execute {
-            try { enc?.encode(b, i) } catch (e: Exception) { main.post { done("fail", "영상을 만들다 멈췄어요") }; return@execute }
-            val pct = (i + 1) * 100 / frames
-            if (pct != lastPct && pct % 2 == 0) {
-                lastPct = pct
-                try { getSystemService(NotificationManager::class.java).notify(NID, notification("$pct% · 다른 앱을 써도 돼요", pct)) } catch (e: Exception) {}
-            }
-            main.post { frame(i + 1, 0) }
-        }
-    }
-
-    private fun finishVideo() {
-        val w = web ?: return
-        w.evaluateJavascript("rpvCues()") { r ->
-            val cues = try { JSONArray("[$r]").getString(0) } catch (e: Exception) { "[]" }
-            worker.execute {
+            Replay.dir(ctx).listFiles()?.forEach { it.delete() }
+            val sc = JSONObject(scriptFile(ctx).readText())
+            val d = ReplayFrameDrawer(sc)
+            // 1) 지도 조각 받기 (8개씩 동시에)
+            val t0 = SystemClock.elapsedRealtime()
+            val keys = d.neededTiles()
+            val pool = java.util.concurrent.Executors.newFixedThreadPool(8)
+            val got = java.util.concurrent.atomic.AtomicInteger()
+            keys.forEach { k -> pool.execute { if (!cancel) d.fetch(k); val n = got.incrementAndGet(); if (n % 20 == 0) progress("지도 받는 중 $n/${keys.size}", 0) } }
+            pool.shutdown(); pool.awaitTermination(5, java.util.concurrent.TimeUnit.MINUTES)
+            val tileMs = SystemClock.elapsedRealtime() - t0
+            if (cancel) { done("cancel", "영상 만들기를 취소했어요"); return }
+            // 2) 그리기(이 스레드) + 압축(다른 스레드) 동시에. 비트맵 3장을 돌려 씀
+            val sz = Replay.videoSize()
+            val enc = FrameEncoder(sz[0], sz[1], d.fps, File(Replay.dir(ctx), "video.mp4"))
+            val free = java.util.concurrent.ArrayBlockingQueue<Bitmap>(3)
+            repeat(3) { free.put(Bitmap.createBitmap(sz[0], sz[1], Bitmap.Config.ARGB_8888)) }
+            val full = java.util.concurrent.ArrayBlockingQueue<Pair<Int, Bitmap>>(3)
+            var encMs = 0L
+            var encErr: Exception? = null
+            val encT = Thread {
                 try {
-                    enc?.finish(frames - 1); enc = null
-                    val ctx = applicationContext
-                    val v = File(Replay.dir(ctx), "video.mp4")
-                    if (Replay.freeBytes(ctx) < v.length() * 2 + 20_000_000) throw java.io.IOException("ENOSPC")
-                    var out = v
-                    if (sound) {
-                        val mixed = File(Replay.dir(ctx), "mix.mp4")
-                        try { ReplaySound.mux(v, ReplaySound.track(cues, 0, frames * 1000L / FPS), mixed); out = mixed } catch (e: Exception) { mixed.delete() }
+                    while (true) {
+                        val (i, b) = full.take()
+                        if (i < 0) break
+                        val a = SystemClock.elapsedRealtime()
+                        enc.encode(b, i)
+                        encMs += SystemClock.elapsedRealtime() - a
+                        free.put(b)
                     }
-                    val uri = Replay.saveToGallery(ctx, out, "RiderLog_" + date.ifBlank { "video" } + ".mp4")
-                    main.post { saved(uri) }
-                } catch (e: Exception) {
-                    val full = (e.message ?: "").contains("ENOSPC") || (e.message ?: "").contains("No space")
-                    main.post { done("fail", if (full) "저장 공간이 부족해 영상을 저장하지 못했어요" else "영상을 저장하지 못했어요") }
-                }
+                } catch (e: Exception) { encErr = e; free.offer(Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)) }
             }
+            encT.start()
+            var drawMs = 0L
+            var lastPct = -1
+            for (i in 0 until d.frames) {
+                if (cancel || encErr != null) break
+                val b = free.take()
+                if (b.width != sz[0]) break
+                val a = SystemClock.elapsedRealtime()
+                d.draw(Canvas(b), i, sz[0], sz[1])
+                drawMs += SystemClock.elapsedRealtime() - a
+                full.put(i to b)
+                val pct = (i + 1) * 100 / d.frames
+                if (pct != lastPct && pct % 2 == 0) { lastPct = pct; progress("$pct% · 다른 앱을 써도 돼요", pct) }
+            }
+            full.put(Pair(-1, Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)))
+            encT.join()
+            if (cancel) { enc.release(); done("cancel", "영상 만들기를 취소했어요"); return }
+            if (encErr != null) { enc.release(); done("fail", "영상을 만들다 멈췄어요"); return }
+            val ef = SystemClock.elapsedRealtime()
+            enc.finish(d.frames - 1)
+            encMs += SystemClock.elapsedRealtime() - ef
+            // 3) 소리 넣기 → 갤러리
+            val v = File(Replay.dir(ctx), "video.mp4")
+            if (Replay.freeBytes(ctx) < v.length() * 2 + 20_000_000) throw java.io.IOException("ENOSPC")
+            var out = v
+            val m0 = SystemClock.elapsedRealtime()
+            if (sound) {
+                val mixed = File(Replay.dir(ctx), "mix.mp4")
+                try { ReplaySound.mux(v, ReplaySound.track(sc.optJSONArray("cues")?.toString() ?: "[]", 0, d.frames * 1000L / d.fps), mixed); out = mixed } catch (e: Exception) { mixed.delete() }
+            }
+            val uri = Replay.saveToGallery(ctx, out, "RiderLog_" + date.ifBlank { "video" } + ".mp4")
+            val total = SystemClock.elapsedRealtime() - t0
+            val sec = { ms: Long -> String.format(java.util.Locale.US, "%.0f", ms / 1000.0) }
+            val how = "총 ${sec(total)}초 · 지도 받기 ${sec(tileMs)}초 · 장면 그리기 ${sec(drawMs)}초 · 압축 ${sec(encMs)}초 · 소리 ${sec(SystemClock.elapsedRealtime() - m0)}초"
+            main.post { saved(uri, how) }
+        } catch (e: Exception) {
+            val full = (e.message ?: "").contains("ENOSPC") || (e.message ?: "").contains("No space")
+            main.post { done("fail", if (full) "저장 공간이 부족해 영상을 저장하지 못했어요" else "영상을 저장하지 못했어요") }
         }
     }
 
-    private fun saved(uri: Uri) {
+    private fun saved(uri: Uri, how: String) {
         try {
             val nm = getSystemService(NotificationManager::class.java)
             val pi = PendingIntent.getActivity(this, 4, Replay.shareIntent(uri), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             @Suppress("DEPRECATION")
             nm.notify(NID + 1, Notification.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.presence_video_online)
-                .setContentTitle("갤러리에 저장했어요").setContentText("눌러서 공유하기 · Movies/RiderLog").setContentIntent(pi).setAutoCancel(true).build())
+                .setContentTitle("갤러리에 저장했어요 · 눌러서 공유").setContentText(how)
+                .setStyle(Notification.BigTextStyle().bigText("Movies/RiderLog\n$how"))
+                .setContentIntent(pi).setAutoCancel(true).build())
         } catch (e: Exception) {}
-        Replay.emit("saved", "갤러리에 저장했어요", uri)
+        Replay.emit("saved", "갤러리에 저장했어요 ($how)", uri)
         cleanup()
     }
 
@@ -419,22 +368,195 @@ class ReplayVideoService : Service() {
     }
 
     private fun cleanup() {
-        try { enc?.release() } catch (e: Exception) {}
-        enc = null
-        try { web?.destroy() } catch (e: Exception) {}
-        web = null
-        bmp = null
-        worker.execute { Replay.dir(applicationContext).listFiles()?.forEach { it.delete() } }
+        val ctx = applicationContext
+        Thread { Replay.dir(ctx).listFiles()?.forEach { it.delete() }; scriptFile(ctx).delete() }.start()
         busy = false
-        @Suppress("DEPRECATION") stopForeground(true)
-        stopSelf()
+        main.post {
+            @Suppress("DEPRECATION") stopForeground(true)
+            stopSelf()
+        }
     }
 
     override fun onDestroy() {
         cancel = true
-        if (busy) { try { enc?.release() } catch (e: Exception) {}; try { web?.destroy() } catch (e: Exception) {}; busy = false }
-        worker.shutdown()
         super.onDestroy()
+    }
+}
+
+/**
+ * 영상 한 장면 그리기 (v135). 재생 화면(JS rpDraw)과 같은 모양: V월드 지도 조각 → 지나온 경로(파랑)·최근 구간(밝은 파랑)
+ * → 배지(픽업 앰버·전달 민트·회수 보라·취소 회색, 진행 중 라벨, B마트 B) → 현재 위치 → 배너·건수 박스 → 출처.
+ * 좌표는 405×720 논리 크기로 그리고 실제 크기(1080×1920)로 늘림.
+ */
+class ReplayFrameDrawer(private val sc: JSONObject) {
+    val fps = sc.optInt("fps", 30)
+    val frames = sc.optInt("frames", 0)
+    private val lw = sc.optDouble("w", 405.0).toFloat()
+    private val lh = sc.optDouble("h", 720.0).toFloat()
+    private val fr = sc.getJSONObject("fr")
+    private val cx = arr(fr.getJSONArray("cx")); private val cy = arr(fr.getJSONArray("cy")); private val zz = arr(fr.getJSONArray("z"))
+    private val fi = iarr(fr.getJSONArray("i")); private val tf = arr(fr.getJSONArray("tf")); private val fj = iarr(fr.getJSONArray("j0"))
+    private val fn = fr.getJSONArray("n"); private val fs = fr.getJSONArray("s")
+    private val px: DoubleArray; private val py: DoubleArray; private val pc: IntArray
+    private val marks = sc.getJSONArray("marks")
+    private val layer = sc.optString("layer", "white"); private val ext = sc.optString("ext", "png"); private val key = sc.optString("key")
+    private val bgc = Color.parseColor(sc.optString("bgc", "#E9ECEF"))
+    private val tiles = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
+    private val decoded = object : LinkedHashMap<String, Bitmap>(64, 0.75f, true) { override fun removeEldestEntry(e: MutableMap.MutableEntry<String, Bitmap>?) = size > 80 }
+    private val bold = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = bold }
+    private val bmpPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val path = Path()
+
+    init {
+        val pts = sc.getJSONArray("pts"); val cs = sc.getJSONArray("c")
+        px = DoubleArray(pts.length()) { pts.getJSONArray(it).getDouble(0) }
+        py = DoubleArray(pts.length()) { pts.getJSONArray(it).getDouble(1) }
+        pc = IntArray(cs.length()) { cs.getInt(it) }
+    }
+
+    private fun arr(a: JSONArray) = DoubleArray(a.length()) { a.getDouble(it) }
+    private fun iarr(a: JSONArray) = IntArray(a.length()) { a.getInt(it) }
+
+    private class View(val zt: Int, val n: Int, val ws: Double, val c0: Double, val c1: Double, val x0: Int, val x1: Int, val y0: Int, val y1: Int)
+    private fun view(i: Int): View {
+        val z = zz[i]; val zt = Math.round(z).toInt().coerceIn(6, 19); val n = 1 shl zt; val ws = 256.0 * Math.pow(2.0, z)
+        return View(zt, n, ws, cx[i], cy[i], Math.floor((cx[i] - lw / 2 / ws) * n).toInt(), Math.floor((cx[i] + lw / 2 / ws) * n).toInt(),
+            Math.floor((cy[i] - lh / 2 / ws) * n).toInt(), Math.floor((cy[i] + lh / 2 / ws) * n).toInt())
+    }
+
+    /** 모든 장면에 필요한 지도 조각 */
+    fun neededTiles(): List<String> {
+        val s = LinkedHashSet<String>()
+        for (i in 0 until frames) { val v = view(i); for (x in v.x0..v.x1) for (y in v.y0..v.y1) if (x >= 0 && y >= 0 && x < v.n && y < v.n) s.add("${v.zt}/$x/$y") }
+        return s.toList()
+    }
+
+    fun fetch(k: String) {
+        val (z, x, y) = k.split("/")
+        for (attempt in 0..1) {
+            try {
+                val c = java.net.URL("https://api.vworld.kr/req/wmts/1.0.0/$key/$layer/$z/$y/$x.$ext").openConnection() as java.net.HttpURLConnection
+                c.connectTimeout = 8000; c.readTimeout = 10000
+                if (c.responseCode == 200 && (c.contentType ?: "").startsWith("image")) { tiles[k] = c.inputStream.use { it.readBytes() }; return }
+                c.disconnect()
+            } catch (e: Exception) {}
+        }
+    }
+
+    private fun tile(k: String): Bitmap? {
+        decoded[k]?.let { return it }
+        val b = tiles[k] ?: return null
+        val bm = BitmapFactory.decodeByteArray(b, 0, b.size) ?: return null
+        decoded[k] = bm
+        return bm
+    }
+
+    fun draw(c: Canvas, i: Int, W: Int, H: Int) {
+        c.save()
+        c.scale(W / lw, H / lh)
+        c.drawColor(bgc)
+        val v = view(i)
+        val ts = (v.ws / v.n).toFloat()
+        val sxOf = { wx: Double -> ((wx - v.c0) * v.ws + lw / 2).toFloat() }
+        val syOf = { wy: Double -> ((wy - v.c1) * v.ws + lh / 2).toFloat() }
+        // 지도 조각 (없으면 위 단계 조각을 잘라 늘림)
+        for (x in v.x0..v.x1) for (y in v.y0..v.y1) {
+            if (x < 0 || y < 0 || x >= v.n || y >= v.n) continue
+            val sx = sxOf(x.toDouble() / v.n); val sy = syOf(y.toDouble() / v.n)
+            val dst = RectF(sx, sy, sx + ts + 0.5f, sy + ts + 0.5f)
+            val t = tile("${v.zt}/$x/$y")
+            if (t != null) { c.drawBitmap(t, null, dst, bmpPaint); continue }
+            for (d in 1..4) {
+                val pt = tile("${v.zt - d}/${x shr d}/${y shr d}") ?: continue
+                val s = 256 shr d; val ox = (x - ((x shr d) shl d)) * s; val oy = (y - ((y shr d) shl d)) * s
+                c.drawBitmap(pt, Rect(ox, oy, ox + s, oy + s), dst, bmpPaint); break
+            }
+        }
+        // 경로
+        val idx = fi[i]
+        if (idx >= 0) {
+            val tx: Double; val ty: Double
+            if (tf[i] > 0 && idx + 1 < px.size) { tx = px[idx] + (px[idx + 1] - px[idx]) * tf[i]; ty = py[idx] + (py[idx + 1] - py[idx]) * tf[i] } else { tx = px[idx]; ty = py[idx] }
+            p.style = Paint.Style.STROKE; p.strokeCap = Paint.Cap.ROUND; p.strokeJoin = Paint.Join.ROUND
+            fun stroke(from: Int, to: Int, color: Int, w: Float) {
+                if (to < from) return
+                path.reset(); path.moveTo(sxOf(px[from]), syOf(py[from]))
+                for (k in from + 1..to) { if (pc[k] != pc[k - 1]) path.moveTo(sxOf(px[k]), syOf(py[k])) else path.lineTo(sxOf(px[k]), syOf(py[k])) }
+                if (to == idx) path.lineTo(sxOf(tx), syOf(ty))
+                p.color = color; p.strokeWidth = w; c.drawPath(path, p)
+            }
+            stroke(0, idx, 0xFF3B82F6.toInt(), 5f)
+            if (fj[i] in 0..idx) stroke(fj[i], idx, 0xFF7DB4FF.toInt(), 6f)
+            // 배지
+            for (m in 0 until marks.length()) {
+                val o = marks.getJSONObject(m); val a = o.getInt("a"); if (a > i) break
+                val u = o.getInt("u"); val label = u == -1 || i < u
+                badge(c, sxOf(o.getDouble("x")), syOf(o.getDouble("y")), if (label) o.getString("t") + " " + o.getString("l") else o.getString("t"), label,
+                    Color.parseColor(o.getString("bg")), Color.parseColor(o.getString("fg")), o.optInt("b") == 1)
+            }
+            // 현재 위치 (빨간 점 + 펄스)
+            val cxp = sxOf(tx); val cyp = syOf(ty)
+            val ph = (i % (fps * 1.4).toInt()) / (fps * 1.4f)
+            p.style = Paint.Style.FILL
+            p.color = Color.argb(((1 - ph) * 150).toInt(), 255, 90, 95); c.drawCircle(cxp, cyp, 11f + ph * 14f, p)
+            p.color = Color.WHITE; c.drawCircle(cxp, cyp, 11f, p)
+            p.color = 0xFFFF5A5F.toInt(); c.drawCircle(cxp, cyp, 8f, p)
+        } else {
+            for (m in 0 until marks.length()) { val o = marks.getJSONObject(m); if (o.getInt("a") > i) break
+                badge(c, sxOf(o.getDouble("x")), syOf(o.getDouble("y")), o.getString("t"), false, Color.parseColor(o.getString("bg")), Color.parseColor(o.getString("fg")), o.optInt("b") == 1) }
+        }
+        overlay(c, i)
+        c.restore()
+    }
+
+    private fun shadow(on: Boolean) { if (on) p.setShadowLayer(4f, 0f, 1.5f, 0x66000000) else p.clearShadowLayer() }
+
+    private fun badge(c: Canvas, x: Float, y: Float, text: String, label: Boolean, bg: Int, fg: Int, b: Boolean) {
+        tp.textSize = 13f
+        val tw = tp.measureText(text)
+        val w = if (label) tw + 18f + 4f else maxOf(24f, tw + 10f + 4f); val h = if (label) 27f else 24f
+        val r = RectF(x - w / 2, y - h / 2, x + w / 2, y + h / 2)
+        val rad = if (label) 8f else 7f
+        p.style = Paint.Style.FILL; p.color = Color.WHITE; shadow(true); c.drawRoundRect(r, rad, rad, p); shadow(false)
+        p.color = bg; c.drawRoundRect(RectF(r.left + 2, r.top + 2, r.right - 2, r.bottom - 2), rad - 2, rad - 2, p)
+        tp.color = fg; tp.textAlign = Paint.Align.CENTER
+        c.drawText(text, x, y - (tp.ascent() + tp.descent()) / 2, tp)
+        if (b) {
+            p.color = Color.WHITE; c.drawCircle(r.right, r.top, 7.5f, p)
+            p.color = 0xFF2AC1BC.toInt(); c.drawCircle(r.right, r.top, 6.5f, p)
+            tp.textSize = 9f; tp.color = Color.WHITE; c.drawText("B", r.right, r.top - (tp.ascent() + tp.descent()) / 2, tp)
+        }
+    }
+
+    /** 배너 · 건수 박스 · 출처 */
+    private fun overlay(c: Canvas, i: Int) {
+        val dark = Color.argb(217, 17, 17, 17)
+        // 배너
+        val a = sc.optString("banA"); val bt = sc.optString("banB")
+        tp.textSize = 15f; tp.textAlign = Paint.Align.LEFT
+        val wa = tp.measureText(a); val wb = tp.measureText(bt)
+        var br = RectF(12f, 12f, lw - 12f, 12f + 41f)
+        p.style = Paint.Style.FILL; p.color = dark; shadow(true); c.drawRoundRect(br, 14f, 14f, p); shadow(false)
+        val sx = (lw - wa - wb) / 2; val by = br.centerY() - (tp.ascent() + tp.descent()) / 2
+        tp.color = Color.WHITE; c.drawText(a, sx, by, tp)
+        tp.color = 0xFFFFB020.toInt(); c.drawText(bt, sx + wa, by, tp)
+        // 건수 박스
+        val n = fn.getString(i); val s = fs.getString(i)
+        tp.textSize = 30f; val wn = tp.measureText(n); tp.textSize = 13f; val ws = tp.measureText(s)
+        val bw = maxOf(120f, maxOf(wn, ws) + 36f)
+        br = RectF(lw / 2 - bw / 2, 68f, lw / 2 + bw / 2, 68f + 62f)
+        p.color = dark; shadow(true); c.drawRoundRect(br, 14f, 14f, p); shadow(false)
+        tp.textAlign = Paint.Align.CENTER
+        tp.textSize = 30f; tp.color = Color.WHITE; c.drawText(n, lw / 2, br.top + 35f, tp)
+        tp.textSize = 13f; tp.color = 0xFFD1D5DB.toInt(); c.drawText(s, lw / 2, br.top + 53f, tp)
+        // 출처
+        val at = sc.optString("attr", "국토교통부 V월드")
+        tp.textSize = 10.5f; tp.textAlign = Paint.Align.RIGHT
+        val aw = tp.measureText(at)
+        p.color = Color.argb(191, 255, 255, 255); c.drawRoundRect(RectF(lw - 6f - aw - 12f, lh - 5f - 17f, lw - 6f, lh - 5f), 6f, 6f, p)
+        tp.color = 0xFF374151.toInt(); c.drawText(at, lw - 12f, lh - 5f - 8.5f - (tp.ascent() + tp.descent()) / 2, tp)
     }
 }
 

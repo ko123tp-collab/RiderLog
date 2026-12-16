@@ -463,7 +463,8 @@ function rpBadge(it, k, label) {
  * 새 조각이 아직 없으면 한 단계 위(더 넓은) 조각을 늘려 그려서 빈 칸 깜빡임이 없음. 받은 조각은 앱이 켜져 있는 동안 메모리에만 둠.
  * 출처 표시(국토교통부 V월드)는 화면·영상 오른쪽 아래에 항상 */
 const RP_KEY = '40F2B135-3BB0-443D-ADC0-895C5E62AD95';
-const RP_LAYERS = { gray: ['gray', 'png', '회색', '#E9ECEF'], Base: ['Base', 'png', '일반', '#EEF0EA'], midnight: ['midnight', 'png', '야간', '#1B2533'] };
+// V월드 조각 주소의 지도 이름: 회색 = white (v135, gray는 없는 이름이라 오류가 났음)
+const RP_LAYERS = { gray: ['white', 'png', '회색', '#E9ECEF'], Base: ['Base', 'png', '일반', '#EEF0EA'], midnight: ['midnight', 'png', '야간', '#1B2533'] };
 function rpTypePref() { try { const t = localStorage.getItem('rpMapType'); return RP_LAYERS[t] ? t : 'gray'; } catch (e) { return 'gray'; } }
 function rpTileUrl(type, z, x, y) { const L = RP_LAYERS[type] || RP_LAYERS.gray; return 'https://api.vworld.kr/req/wmts/1.0.0/' + RP_KEY + '/' + L[0] + '/' + z + '/' + y + '/' + x + '.' + L[1]; }
 /** 위경도 → 웹 메르카토르 0~1 */
@@ -673,33 +674,59 @@ function rpRedraw(force) {
   if (R.video || R.playing || !R.manual) R.vw = F.cam;
   rpDraw(R);
 }
-/* 영상 저장 (v132): 화면 녹화 대신, 앱이 안 보이는 지도에서 장면을 한 장씩 그려 MP4로 만듦. 그동안 다른 앱을 써도 됨 */
+/* 영상 저장 (v135): 장면별 계산(카메라·숫자·배지·경로 위치)은 여기서 한 번에 뽑고, 그리기·압축은 앱(Kotlin ReplayVideoService)이 직접 함.
+ * 계산은 재생 화면과 같은 함수(rpFrameAt·rpAt·rpWarp)를 써서 화면과 영상이 같게 움직임 */
+const RPV_W = 405, RPV_H = 720, RPV_FPS = 30;
 function rpRecord() {
   const R = RP; if (!R) return;
   if (!A.replayVideo) return rpToast('이 버전에서는 영상 저장을 쓸 수 없어요');
   const sec = Math.round(rpLen(R) / 1000);
-  if (!confirm('[영상 저장]\n\n' + R.speed + '배속 · ' + (R.view === 'all' ? '전체 보기' : '따라가기') + ' · ' + (R.sound ? '소리 있음' : '무음') + ' · 약 ' + sec + '초짜리 세로 영상을 만들어 갤러리에 저장해요.\n\n만드는 데 1~3분쯤 걸리고, 그동안 다른 앱을 써도 돼요. 다 되면 알림으로 알려 드려요.')) return;
+  if (!confirm('[영상 저장]\n\n' + R.speed + '배속 · ' + (R.view === 'all' ? '전체 보기' : '따라가기') + ' · ' + (R.sound ? '소리 있음' : '무음') + ' · 약 ' + sec + '초짜리 세로 영상을 만들어 갤러리에 저장해요.\n\n그동안 다른 앱을 써도 돼요. 다 되면 알림으로 알려 드려요.')) return;
   R.menu = false; rpUi();
-  const r = A.replayVideo(JSON.stringify({ date: key(R.d), from: R.f, to: R.f + DAY, speed: R.speed, view: R.view, sound: R.sound }));
+  let sc; try { sc = JSON.stringify(rpvScript(R, RPV_FPS)); } catch (e) { return rpToast('영상을 준비하지 못했어요'); }
+  const r = A.replayVideo(JSON.stringify({ date: key(R.d), sound: R.sound }), sc);
   rpToast({ busy: '이미 영상을 만들고 있어요', space: '저장 공간이 부족해요 (300MB 이상 비워 주세요)', perm: '갤러리 저장 권한을 허용한 뒤 다시 눌러 주세요', fail: '영상 만들기를 시작하지 못했어요' }[r] || '영상 만드는 중이에요. 다 되면 알림으로 알려 드려요');
 }
 window.onReplayVideo = function (o) { if (o && o.msg) rpToast(o.msg); };
-/* 영상 만들기 전용 화면 (안 보이는 지도 · Kotlin ReplayVideo가 장면마다 rpvFrame → rpvReady → 캡처) */
-function rpVideoBoot() {
-  let J; try { J = JSON.parse(window.RPV.data()); } catch (e) { return; }
-  document.body.innerHTML = '';
-  const plan = replayPlan(J.data.storeMap ? J.data : Object.assign(J.data, { storeMap: (J.data.stores || []).reduce((m, s) => (m[s.id] = s, m), {}) }), J.track, J.from, J.to, J.now);
-  const d = parseKey(J.date);
-  RP = { video: true, d, f: J.from, plan, t: 0, p: 0, speed: J.speed, view: J.view, mtype: rpTypePref(), playing: false, sound: J.sound, cam: null, ev: 0, marks: [], live: [], lines: [], ui: {}, evs: rpEvents(plan), cues: [], boot: Date.now() };
-  rpBuild(d, plan, true);
-  rpMap();
+/** 영상 대본: 장면마다 카메라(메르카토르 x·y, 확대)·경로 끝(i, 끝 비율)·최근 구간 시작·숫자 글자, 배지 목록(나타나는 장면·라벨이 꺼지는 장면), 효과음 */
+function rpvScript(R, fps) {
+  const P = R.plan, cam = rpCamTrack(P, RPV_W, RPV_H), len = rpLen(R), n = Math.floor(len * fps / 1000) + 1;
+  const pts = P.pts, wm = pts.map(q => rpMerc(q.lat, q.lng)), r6 = x => Math.round(x * 1e7) / 1e7;
+  const fr = { cx: [], cy: [], z: [], i: [], tf: [], j0: [], n: [], s: [] }, marks = [], cues = [], live = [], pickOf = new Map();
+  let ev = 0, endc = false;
+  const evs = rpEvents(P);
+  for (let k = 0; k < n; k++) {
+    const t = k * 1000 / fps, F = rpFrameAt(P, cam, R.speed, R.view, t), p = F.p;
+    if (k === 1) cues.push([Math.round(t), 'start']);
+    if (!endc && F.phase === 'outro') { endc = true; cues.push([Math.round(t), 'end']); }
+    while (ev < evs.length && evs[ev].p <= p) {
+      const x = evs[ev++], it = x.it, q = x.k === 'cancel' ? it.cx : it[x.k];
+      cues.push([Math.round(t), x.k]);
+      const c = it.cancel ? RP_COL.cancel : it.kind === 'recall' ? RP_COL.recall : RP_COL[x.k === 'cancel' ? 'pick' : x.k];
+      const w = rpMerc(q.lat, q.lng);
+      const m = { x: r6(w[0]), y: r6(w[1]), t: it.cancel ? '✕' : String(it.no), l: x.k === 'drop' ? '전달' : '픽업', bg: c[0], fg: c[1], b: x.k === 'pick' && it.bmart ? 1 : 0, a: k, u: k };
+      marks.push(m);
+      if (x.k === 'pick') { if (it.drop) { m.u = -1; pickOf.set(it, m); } }
+      if (x.k === 'drop') { const pm = pickOf.get(it); if (pm) pm.u = k; m.u = -1; live.push({ m, at: F.f }); }
+    }
+    for (let j = live.length - 1; j >= 0; j--) if (F.f - live[j].at > 0.03) { live[j].m.u = k; live.splice(j, 1); }
+    const v = F.cam || cam.over, c = rpMerc(v.lat, v.lng);
+    fr.cx.push(r6(c[0])); fr.cy.push(r6(c[1])); fr.z.push(Math.round(v.z * 1000) / 1000);
+    const i = pts.length ? rpLE(pts, p, x => x.p) : -1;
+    let tf = 0;
+    if (i >= 0) { const a = pts[i], b = pts[i + 1]; if (b && b.c === a.c && b.p > a.p) tf = Math.round(Math.min(1, (p - a.p) / (b.p - a.p)) * 1000) / 1000; }
+    let j0 = -1;
+    if (i >= 0) { const real = rpRealOf(P.segs, p), win = Math.max(3 * 60000, P.total / 60); j0 = Math.max(0, rpLE(pts, real - win, x => x.ts) + 1); while (j0 < i && pts[j0].c !== pts[i].c) j0++; }
+    fr.i.push(i); fr.tf.push(tf); fr.j0.push(j0);
+    const a2 = rpAt(P, p); fr.n.push(a2.n + '/' + P.N + '건'); fr.s.push(kmf(a2.km) + ' · ' + hm(a2.elapsed));
+  }
+  const L = RP_LAYERS[R.mtype] || RP_LAYERS.gray;
+  return {
+    fps, w: RPV_W, h: RPV_H, frames: n, layer: L[0], ext: L[1], bgc: L[3], key: RP_KEY, attr: '국토교통부 V월드',
+    banA: dLabel(R.d) + ' · ' + clock(P.first) + ' ~ ' + clock(P.last) + ' · ', banB: hm(P.total),
+    pts: wm.map(w => [r6(w[0]), r6(w[1])]), c: pts.map(q => q.c), fr, marks, cues
+  };
 }
-/** 영상: 지도 미리 받기가 끝나면(또는 18초 지나면) 시작. 장면마다 rpvReady로 그 장면 조각을 다시 기다림 */
-function rpvInfo() { const R = RP; if (!R) return JSON.stringify({ fail: true }); const pf = R.pf || { done: 0, total: 0 }; return JSON.stringify({ ok: !!R.cv && (pf.done >= pf.total || Date.now() - R.boot > 18000), fail: !R.cv, len: rpLen(R), total: R.plan.total }); }
-function rpvFrame(t) { const R = RP; if (!R) return 0; R.t = t; rpRedraw(true); return 1; }
-/** 이 장면에 필요한 지도 조각이 다 떴는지 (못 받은 조각은 기다리지 않음) */
-function rpvReady() { const R = RP; if (!R || !R.cv) return 1; rpDraw(R); return R.need ? 0 : 1; }
-function rpvCues() { return JSON.stringify(RP ? RP.cues : []); }
 function exploreList(R) {
   const now = R.now, ds = R.dongs;
   const done = ds.filter(d => d.pct >= 100).length, vis = ds.reduce((a, d) => a + d.visited, 0), tot = ds.reduce((a, d) => a + d.cells, 0);
