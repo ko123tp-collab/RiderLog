@@ -146,9 +146,9 @@ test('v132 카메라: 따라가기는 동 단위(14~16단계), 처음·끝 연�
   const x = sampleDay(), p = plan(x);
   page.ctx.__p = p;
   const cam = page.json('(() => { const c = rpCamTrack(__p, 412, 880); window.__cam = c; return { over: c.over, n: c.S.length, zmin: Math.min(...c.S.map(s => s.z)), zmax: Math.max(...c.S.map(s => s.z)) }; })()');
-  assert.equal(cam.n, 401);
-  assert.ok(cam.zmin >= 14 && cam.zmax <= 16, cam.zmin + '~' + cam.zmax);
-  assert.ok(cam.over.z <= cam.zmin + 1e-9, '전체 보기가 따라가기보다 넓어야 함');
+  assert.equal(cam.n, 801);
+  assert.ok(cam.zmin >= 13 - 1e-9 && cam.zmax <= 16.5 + 1e-9, cam.zmin + '~' + cam.zmax);
+  assert.ok(cam.over.z <= cam.zmax, '전체 보기가 가장 당긴 구도보다 넓어야 함');
   // 1배속 따라가기 = 60초 + 끝 연출 2.8초 (시작 연출은 v133에서 뺌)
   assert.equal(page.run('(() => { const L = rpTL(1, "follow"); return L.I + L.D + L.O; })()'), 62800);
   assert.equal(page.run('(() => { const L = rpTL(2, "all"); return L.I + L.D + L.O; })()'), 31500);
@@ -157,7 +157,7 @@ test('v132 카메라: 따라가기는 동 단위(14~16단계), 처음·끝 연�
   assert.equal(fr(0).phase, 'play'); assert.equal(fr(62800).p, p.total);
   assert.equal(fr(62800).cam.z, cam.over.z);
   let prev = -1;
-  for (let t = 0; t <= 62800; t += 500) { const f = fr(t); assert.ok(f.p >= prev); prev = f.p; assert.ok(f.cam.z >= cam.over.z - 1e-9 && f.cam.z <= 16); }
+  for (let t = 0; t <= 62800; t += 500) { const f = fr(t); assert.ok(f.p >= prev); prev = f.p; assert.ok(f.cam.z >= Math.min(13, cam.over.z) - 1e-9 && f.cam.z <= 16.5 + 1e-9); }
   // 전체 보기는 카메라가 안 움직임
   const a = page.json('rpFrameAt(__p, window.__cam, 1, "all", 10000).cam'), b = page.json('rpFrameAt(__p, window.__cam, 1, "all", 40000).cam');
   assert.deepEqual(a, b);
@@ -201,4 +201,25 @@ test('v134 V월드 지도: 조각 주소·좌표 변환', () => {
   const w = page.json('rpMerc(37.4979, 127.0276)');
   // 강남역 근처: 15단계 조각 번호
   assert.equal(Math.floor(w[0] * 32768), 27946); assert.equal(Math.floor(w[1] * 32768), 12697);
+});
+
+test('v137 건 기준 구도: 짧은 건은 확대, 긴 건은 축소, 건 안에서는 카메라가 거의 그대로', () => {
+  const x = sampleDay(), p = plan(x);
+  page.ctx.__p = p;
+  const r = page.json(`(() => {
+    const c = rpCamTrack(__p, 412, 880), out = [];
+    for (const it of __p.items.filter(i => !i.cancel && i.pick && i.drop)) {
+      const f0 = rpWarp(__p, rpPlayOf(__p.segs, it.go)), f1 = rpWarp(__p, rpPlayOf(__p.segs, it.endTs));
+      const mid = rpCamAt(c, (f0 + f1) / 2), q = rpCamAt(c, f0 + (f1 - f0) * 0.6);
+      const seg = __p.pts.filter(q => q.ts >= it.go && q.ts <= it.endTs).concat([it.pick, it.drop]);
+      const b = rpBox(seg), d = Math.max(hav(b.s, b.w, b.n, b.w), hav(b.s, b.w, b.s, b.e));
+      out.push({ d, z: mid.z, move: hav(mid.lat, mid.lng, q.lat, q.lng) });
+    }
+    return out;
+  })()`);
+  assert.ok(r.length > 5);
+  const sorted = r.slice().sort((a, b) => a.d - b.d), q = Math.max(1, Math.floor(r.length / 4));
+  const avg = a => a.reduce((s, o) => s + o.z, 0) / a.length;
+  assert.ok(avg(sorted.slice(0, q)) > avg(sorted.slice(-q)), '짧게 움직인 건이 길게 움직인 건보다 더 확대: ' + avg(sorted.slice(0, q)) + ' vs ' + avg(sorted.slice(-q)));
+  assert.ok(r.filter(o => o.move < 30).length >= r.length * 0.6, '건 안에서 카메라가 대부분 고정');
 });

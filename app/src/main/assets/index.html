@@ -309,7 +309,12 @@ body.rpopen { overflow: hidden; }
 .rpb i, .rpl i { position: absolute; right: -6px; top: -6px; width: 14px; height: 14px; border-radius: 50%; background: #2AC1BC; color: #fff; font: 900 9px/14px sans-serif; font-style: normal; text-align: center; border: 1px solid #fff; }
 .rpc { width: 16px; height: 16px; border-radius: 50%; background: #FF5A5F; border: 3px solid #fff; box-shadow: 0 0 0 0 rgba(255,90,95,.6); animation: rppulse 1.4s infinite; }
 @keyframes rppulse { 0% { box-shadow: 0 0 0 0 rgba(255,90,95,.6); } 70% { box-shadow: 0 0 0 14px rgba(255,90,95,0); } 100% { box-shadow: 0 0 0 0 rgba(255,90,95,0); } }
-#rptoast { position: fixed; left: 50%; bottom: 120px; transform: translateX(-50%); z-index: 9500; background: rgba(17,17,17,.92); color: #fff; padding: 10px 16px; border-radius: 12px; font-size: 14px; font-weight: 700; opacity: 0; pointer-events: none; transition: opacity .2s; white-space: nowrap; }
+.rplast { font-size: 11px; color: #9CA3AF; line-height: 1.5; margin: 2px 4px 0; }
+.rpmk { display: none; position: absolute; z-index: 31; left: 50%; top: 52%; transform: translate(-50%, -50%); width: 240px; text-align: center; background: rgba(17,17,17,.85); color: #fff; font-size: 15px; font-weight: 800; padding: 14px 16px; border-radius: 14px; line-height: 1.5; }
+.rpmk small { font-size: 12px; font-weight: 600; color: #D1D5DB; }
+#rpwrap.making .rpmk { display: block; }
+#rpwrap.making .rpplay { display: none; }
+#rptoast { position: fixed; left: 50%; bottom: 120px; transform: translateX(-50%); z-index: 9500; background: rgba(17,17,17,.92); color: #fff; padding: 10px 16px; border-radius: 12px; font-size: 14px; font-weight: 700; opacity: 0; pointer-events: none; transition: opacity .2s; width: max-content; max-width: 86vw; text-align: center; line-height: 1.45; }
 #rptoast.show { opacity: 1; }
 </style>
 </head>
@@ -1942,6 +1947,7 @@ function replayPlan(data, track, from, to, now) {
     if (t.deliver) { const q = pos([t.deliver], t.deliver.ts); if (q) it.drop = Object.assign({ ts: t.deliver.ts, p: rpPlayOf(segs, t.deliver.ts) }, q); }
     if (cancel) { const q = pos([t.arrive, t.accept], t.end); if (q) it.cx = Object.assign({ ts: t.end, p: rpPlayOf(segs, t.end) }, q); }
     it.countTs = t.deliver ? t.deliver.ts : t.end;
+    it.go = t.go; it.endTs = t.deliver ? t.deliver.ts : t.end; // 건 구도용 (v137)
     it.countP = rpPlayOf(segs, it.countTs);
     items.push(it);
   }
@@ -1989,8 +1995,10 @@ function rpAt(plan, p) {
   return { n, km, elapsed: Math.min(p, plan.total) };
 }
 
-/* 카메라 (v132): 동 단위로 따라가며 앞으로 갈 길이 다 보이게 확대·축소. 재생 화면과 영상이 같은 계산을 씀 */
+/* 카메라 (v132, v137 건 기준): 배달 한 건씩 그 건이 다 보이게 구도를 잡고, 콜 없이 이동할 땐 동 단위로 따라감. 재생 화면과 영상이 같은 계산을 씀 */
 const RP_ZMIN = 14, RP_ZMAX = 16, RP_OUTRO = 2800, RP_OUTRO_ALL = 1500;
+// 건 구도 확대 범위: 짧은 건도 골목 수준(17)까진 안 들어가고, 먼 건도 구 전체(13) 밖으로는 안 빠짐. 콜 없이 이동할 땐 동 단위(15)
+const RP_LEGMIN = 13, RP_LEGMAX = 16.5, RP_IDLEZ = 15;
 function rpMpp(mpp15, z) { return mpp15 * Math.pow(2, 15 - z); }
 /** 위경도 묶음이 화면(W×H css px, 위쪽 UI만큼 뺀 칸)에 들어가는 확대 단계(소수) */
 function rpFitZoom(box, lat, W, H, mpp15) {
@@ -2010,7 +2018,7 @@ function rpCamTrack(plan, W, H, mpp15) {
   mpp15 = mpp15 || 156543.03 * Math.cos(37.5 * Math.PI / 180) / Math.pow(2, 15);
   const pts = plan.pts, all = pts.map(p => ({ lat: p.lat, lng: p.lng }));
   plan.items.forEach(it => ['pick', 'drop', 'cx'].forEach(k => { if (it[k]) all.push(it[k]); }));
-  const availW = W * 0.78, availH = (H - RP_TOPUI) * 0.72;
+  const availW = W * 0.8, availH = (H - RP_TOPUI) * 0.74;
   let over;
   if (all.length) {
     const b = rpBox(all), lat = (b.n + b.s) / 2;
@@ -2018,34 +2026,36 @@ function rpCamTrack(plan, W, H, mpp15) {
     const z = Math.max(10, Math.min(RP_ZMAX, rpFitZoom(b, lat, W * 0.88, (H - RP_TOPUI) * 0.82, mpp15)));
     over = { lat: rpShift(lat, z, mpp15), lng: (b.e + b.w) / 2, z };
   } else over = { lat: 37.497, lng: 127.027, z: 14 };
-  const K = 400, S = [];
+  const K = 800, S = [];
   if (!pts.length || !plan.total) return { over, S: [], mpp15, K };
+  // 건 기준 구도 (v137): 배달 한 건(시작~배달 완료)의 경로·가게·전달지가 다 들어오게. 시간이 겹치는 건(묶음)은 하나로 묶음
+  const legs = [];
+  plan.items.filter(it => !it.cancel && it.go != null && it.endTs != null && it.endTs > it.go).sort((a, b) => a.go - b.go).forEach(it => {
+    const l = legs[legs.length - 1];
+    if (l && it.go < l.b) { l.b = Math.max(l.b, it.endTs); l.its.push(it); } else legs.push({ a: it.go, b: it.endTs, its: [it] });
+  });
+  legs.forEach(l => {
+    const i0 = Math.max(0, rpLE(pts, l.a, x => x.ts)), i1 = Math.max(i0, rpLE(pts, l.b, x => x.ts));
+    const list = pts.slice(i0, i1 + 1).map(q => ({ lat: q.lat, lng: q.lng }));
+    l.its.forEach(it => ['pick', 'drop'].forEach(k => { if (it[k]) list.push(it[k]); }));
+    const b = rpBox(list), lat = (b.n + b.s) / 2;
+    l.z = Math.max(RP_LEGMIN, Math.min(RP_LEGMAX, rpFitZoom(b, lat, availW, availH, mpp15)));
+    l.lat = lat; l.lng = (b.e + b.w) / 2;
+  });
   for (let k = 0; k <= K; k++) {
     const p = rpUnwarp(plan, k / K), real = rpRealOf(plan.segs, p);
-    const a = Math.max(0, rpLE(pts, real - 3 * 60000, x => x.ts)), c = Math.max(0, rpLE(pts, real, x => x.ts)), e = Math.max(c, rpLE(pts, real + 9 * 60000, x => x.ts));
-    const win = pts.slice(a, e + 1); const cur = pts[c];
-    const b = rpBox(win.length ? win : [cur]);
-    const zf = rpFitZoom(b, cur.lat, availW, availH, mpp15);
-    S.push({ p, lat: (b.n + b.s) / 2 * 0.5 + cur.lat * 0.5, lng: (b.e + b.w) / 2 * 0.5 + cur.lng * 0.5, z: Math.max(RP_ZMIN, Math.min(RP_ZMAX, Math.floor(zf))), cl: cur.lat, cg: cur.lng });
+    const c = Math.max(0, rpLE(pts, real, x => x.ts)), cur = pts[c];
+    const l = legs.find(x => real >= x.a && real <= x.b);
+    if (l) S.push({ p, lat: l.lat, lng: l.lng, z: l.z, cl: cur.lat, cg: cur.lng, leg: 1 });
+    else S.push({ p, lat: cur.lat, lng: cur.lng, z: RP_IDLEZ, cl: cur.lat, cg: cur.lng, leg: 0 }); // 콜 없이 이동: 동 단위로 따라감
   }
-  // 확대 단계: 새 단계가 2.5% 넘게 이어질 때만 바꿈 (자꾸 들락날락하지 않게)
-  const hold = Math.round(K * 0.025);
-  let zc = S[0].z;
-  for (let k = 0; k <= K; k++) {
-    if (S[k].z !== zc) { let ok = true; for (let j = k; j <= Math.min(K, k + hold); j++) if (S[j].z !== S[k].z) { ok = false; break; } if (ok || S[k].z < zc) zc = S[k].z; }
-    S[k].zi = zc;
-  }
-  // 중심: 앞뒤로 부드럽게 (지연 없는 이중 평균)
-  const ema = (arr, key, al) => { let v = arr[0][key]; for (const s of arr) { v += (s[key] - v) * al; s[key] = v; } v = arr[arr.length - 1][key]; for (let k = arr.length - 1; k >= 0; k--) { v += (arr[k][key] - v) * al; arr[k][key] = v; } };
-  ema(S, 'lat', 0.12); ema(S, 'lng', 0.12);
-  // 확대 단계 바뀜은 짧게(약 1.2%) 이어지게: 상자 평균 두 번
-  const box = (src, w) => src.map((_, k) => { let s = 0, n = 0; for (let j = k - w; j <= k + w; j++) { const q = src[Math.max(0, Math.min(src.length - 1, j))]; s += q; n++; } return s / n; });
-  const zs = box(box(S.map(s => s.zi), 1), 1);
-  S.forEach((s, k) => { s.z = zs[k]; });
-  // 빨간 점이 화면 가장자리 밖으로 나가지 않게 중심을 당김
+  // 건이 바뀔 때 약 0.5초(1%) 동안 부드럽게 옮겨 감: 상자 평균 두 번
+  const box = (src, w) => src.map((_, k) => { let s = 0, n = 0; for (let j = k - w; j <= k + w; j++) { s += src[Math.max(0, Math.min(src.length - 1, j))]; n++; } return s / n; });
+  for (const key of ['lat', 'lng', 'z']) { const v = box(box(S.map(s => s[key]), 2), 2); S.forEach((s, k) => { s[key] = v[k]; }); }
+  // 따라가는 구간은 빨간 점이 화면 가장자리 밖으로 나가지 않게 중심을 당김, 위쪽 UI만큼 내림
   S.forEach(s => {
-    const m = rpMpp(mpp15, s.z), hx = W * 0.3 * m / (111320 * Math.cos(s.cl * Math.PI / 180)), hy = (H - RP_TOPUI) * 0.25 * m / 110540;
-    s.lat = Math.max(s.cl - hy, Math.min(s.cl + hy, s.lat)); s.lng = Math.max(s.cg - hx, Math.min(s.cg + hx, s.lng));
+    if (!s.leg) { const m = rpMpp(mpp15, s.z), hx = W * 0.3 * m / (111320 * Math.cos(s.cl * Math.PI / 180)), hy = (H - RP_TOPUI) * 0.25 * m / 110540;
+      s.lat = Math.max(s.cl - hy, Math.min(s.cl + hy, s.lat)); s.lng = Math.max(s.cg - hx, Math.min(s.cg + hx, s.lng)); }
     s.lat = rpShift(s.lat, s.z, mpp15);
   });
   return { over, S, mpp15, K };
@@ -2104,7 +2114,8 @@ function rpBuild(d, plan, video) {
       '<button class="it" id="rpmt" onclick="rpMapType()"></button>' +
       '<button class="it" id="rpsnd" onclick="rpSound()"></button>' +
       '<button class="it" onclick="rpRestart()">↺ 처음부터</button>' +
-      '<button class="it rec" onclick="rpRecord()">● 영상 저장</button></div>' +
+      '<button class="it rec" onclick="rpRecord()">● 영상 저장</button><div class="rplast" id="rplast"></div></div>' +
+      '<div class="rpmk">🎬 영상 만드는 중이에요<br><small>다 되면 알림으로 알려 드려요. 그동안 다른 앱을 써도 돼요</small></div>' +
       '<button class="rpround rpfab" id="rpfab" onclick="rpMenu()" aria-label="메뉴"></button>' +
       '<div class="rpbar"><i id="rpbar"></i></div>');
   document.body.appendChild(ov);
@@ -2140,6 +2151,8 @@ function rpUi() {
   const ov = document.getElementById('rpwrap'); if (!ov) return;
   ov.classList.toggle('playing', R.playing);
   ov.classList.toggle('menuopen', !!R.menu);
+  ov.classList.toggle('making', rpMaking);
+  const ll = document.getElementById('rplast'); if (ll) { let t = ''; try { t = localStorage.getItem('rpLastVid') || ''; } catch (e) {} ll.textContent = t ? '지난 영상: ' + t : ''; }
   const pl = document.getElementById('rpplay'); if (pl) pl.innerHTML = R.t >= rpLen(R) && !R.playing ? '<b class="re">↺</b>' : '<b class="tri"></b>';
   const fb = document.getElementById('rpfab'); if (fb) fb.innerHTML = R.menu ? '✕' : '<span class="rpburger"><span></span><span></span><span></span></span>';
   document.querySelectorAll('#rpspd button').forEach(b => b.classList.toggle('on', +b.dataset.s === R.speed));
@@ -2149,6 +2162,7 @@ function rpUi() {
 }
 function rpToggle() {
   const R = RP; if (!R) return;
+  if (rpMaking) return rpToast('영상을 다 만든 뒤에 재생할 수 있어요');
   if (!R.playing && R.t >= rpLen(R)) rpReset();
   R.playing = !R.playing; R.lastT = 0; R.menu = false; rpUi();
 }
@@ -2159,7 +2173,7 @@ function rpTap() {
   if (R.playing) { R.playing = false; rpUi(); }
 }
 function rpMenu() { if (!RP) return; RP.menu = !RP.menu; rpUi(); }
-function rpRestart() { const R = RP; if (!R) return; rpReset(); R.playing = true; R.lastT = 0; R.menu = false; rpUi(); }
+function rpRestart() { const R = RP; if (!R) return; if (rpMaking) return rpToast('영상을 다 만든 뒤에 재생할 수 있어요'); rpReset(); R.playing = true; R.lastT = 0; R.menu = false; rpUi(); }
 /** 속도·보기를 바꿔도 지금 재생 위치(p)는 그대로 */
 function rpRetime(R, fn) {
   const L0 = rpTL(R.speed, R.view), ph = R.t < L0.I ? 0 : R.t < L0.I + L0.D ? 1 : 2;
@@ -2426,9 +2440,22 @@ function rpRecord() {
   R.menu = false; rpUi();
   let sc; try { sc = JSON.stringify(rpvScript(R, RPV_FPS)); } catch (e) { return rpToast('영상을 준비하지 못했어요'); }
   const r = A.replayVideo(JSON.stringify({ date: key(R.d), sound: R.sound }), sc);
+  // 영상 만드는 동안은 재생을 멈추고 지도 조각을 비워 메모리를 비켜 줌 (v137: 재생하면서 만들면 앱이 꺼졌음)
+  if (r === 'ok') { rpMaking = true; R.playing = false; RP_Q.length = 0; RP_TILES.clear(); rpUi(); rpRedraw(true); }
   rpToast({ busy: '이미 영상을 만들고 있어요', space: '저장 공간이 부족해요 (300MB 이상 비워 주세요)', perm: '갤러리 저장 권한을 허용한 뒤 다시 눌러 주세요', fail: '영상 만들기를 시작하지 못했어요' }[r] || '영상 만드는 중이에요. 다 되면 알림으로 알려 드려요');
 }
-window.onReplayVideo = function (o) { if (o && o.msg) rpToast(o.msg); };
+let rpMaking = false;
+window.onReplayVideo = function (o) {
+  if (!o) return;
+  if (o.state === 'saved' || o.state === 'fail' || o.state === 'cancel') {
+    rpMaking = false;
+    // 걸린 시간 줄 "(총 n초 · …)"을 메뉴에 남겨 둠
+    const m = o.state === 'saved' && /\((총 [^)]*)\)/.exec(o.msg || '');
+    if (m) try { localStorage.setItem('rpLastVid', m[1]); } catch (e) {}
+    if (RP) rpUi();
+  }
+  if (o.msg) rpToast(o.msg);
+};
 /** 영상 대본: 장면마다 카메라(메르카토르 x·y, 확대)·경로 끝(i, 끝 비율)·최근 구간 시작·숫자 글자, 배지 목록(나타나는 장면·라벨이 꺼지는 장면), 효과음 */
 function rpvScript(R, fps) {
   const P = R.plan, cam = rpCamTrack(P, RPV_W, RPV_H), len = rpLen(R), n = Math.floor(len * fps / 1000) + 1;
