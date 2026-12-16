@@ -403,7 +403,7 @@ class ReplayFrameDrawer(private val sc: JSONObject) {
     private val layer = sc.optString("layer", "white"); private val ext = sc.optString("ext", "png"); private val key = sc.optString("key")
     private val bgc = col(sc.optString("bgc", "#EEF0EA"))
     private val tiles = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
-    private val decoded = object : LinkedHashMap<String, Bitmap>(64, 0.75f, true) { override fun removeEldestEntry(e: MutableMap.MutableEntry<String, Bitmap>?) = size > 80 }
+    private val decoded = object : LinkedHashMap<String, Bitmap>(64, 0.75f, true) { override fun removeEldestEntry(e: MutableMap.MutableEntry<String, Bitmap>?) = size > 48 }
     private val bold = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = bold }
@@ -455,13 +455,14 @@ class ReplayFrameDrawer(private val sc: JSONObject) {
     private fun tile(k: String): Bitmap? {
         decoded[k]?.let { return it }
         val b = tiles[k] ?: return null
-        val bm = BitmapFactory.decodeByteArray(b, 0, b.size) ?: return null
+        val bm = BitmapFactory.decodeByteArray(b, 0, b.size, BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.RGB_565 }) ?: return null
         decoded[k] = bm
         return bm
     }
 
     fun draw(c: Canvas, i: Int, W: Int, H: Int) {
         c.save()
+        sc2 = W / lw
         c.scale(W / lw, H / lh)
         c.drawColor(bgc)
         val v = view(i)
@@ -520,10 +521,31 @@ class ReplayFrameDrawer(private val sc: JSONObject) {
 
     private fun shadow(on: Boolean) { if (on) p.setShadowLayer(4f, 0f, 1.5f, 0x66000000) else p.clearShadowLayer() }
 
+    /* 그림 미리 그려 두기 (v137): 배지·배너·건수 박스는 모양이 같으면 한 번 그린 그림을 붙이기만 함 (그림자 계산이 매 장면 반복되지 않게) */
+    private var sc2 = 1f
+    private class Pic(val bmp: Bitmap, val w: Float, val h: Float)
+    private val pics = HashMap<String, Pic>()
+    private var boxKey = ""; private var boxPic: Pic? = null
+    private fun pic(w: Float, h: Float, pad: Float, draw: (Canvas) -> Unit): Pic {
+        val bmp = Bitmap.createBitmap(((w + pad * 2) * sc2).toInt().coerceAtLeast(1), ((h + pad * 2) * sc2).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp); c.scale(sc2, sc2); c.translate(pad, pad); draw(c)
+        return Pic(bmp, w + pad * 2, h + pad * 2)
+    }
+    private fun put(c: Canvas, q: Pic, cx: Float, cy: Float) = c.drawBitmap(q.bmp, null, RectF(cx - q.w / 2, cy - q.h / 2, cx + q.w / 2, cy + q.h / 2), bmpPaint)
+
     private fun badge(c: Canvas, x: Float, y: Float, text: String, label: Boolean, bg: Int, fg: Int, b: Boolean) {
+        val k = "$text|$label|$bg|$fg|$b"
+        val q = pics.getOrPut(k) {
+            tp.textSize = 13f
+            val tw = tp.measureText(text)
+            val w = if (label) tw + 18f + 4f else maxOf(24f, tw + 10f + 4f); val h = if (label) 27f else 24f
+            pic(w, h, 9f) { cc -> badgeDraw(cc, w / 2, h / 2, w, h, text, label, bg, fg, b) }
+        }
+        put(c, q, x, y)
+    }
+
+    private fun badgeDraw(c: Canvas, x: Float, y: Float, w: Float, h: Float, text: String, label: Boolean, bg: Int, fg: Int, b: Boolean) {
         tp.textSize = 13f
-        val tw = tp.measureText(text)
-        val w = if (label) tw + 18f + 4f else maxOf(24f, tw + 10f + 4f); val h = if (label) 27f else 24f
         val r = RectF(x - w / 2, y - h / 2, x + w / 2, y + h / 2)
         val rad = if (label) 8f else 7f
         p.style = Paint.Style.FILL; p.color = Color.WHITE; shadow(true); c.drawRoundRect(r, rad, rad, p); shadow(false)
@@ -537,31 +559,41 @@ class ReplayFrameDrawer(private val sc: JSONObject) {
         }
     }
 
-    /** 배너 · 건수 박스 · 출처 */
+    /** 배너 · 건수 박스 · 출처 (배너는 한 번, 건수 박스는 글자가 바뀔 때만 다시 그림) */
     private fun overlay(c: Canvas, i: Int) {
         val dark = Color.argb(217, 17, 17, 17)
-        // 배너
-        val a = sc.optString("banA"); val bt = sc.optString("banB")
-        tp.textSize = 15f; tp.textAlign = Paint.Align.LEFT
-        val wa = tp.measureText(a); val wb = tp.measureText(bt)
-        var br = RectF(12f, 12f, lw - 12f, 12f + 41f)
-        p.style = Paint.Style.FILL; p.color = dark; shadow(true); c.drawRoundRect(br, 14f, 14f, p); shadow(false)
-        val sx = (lw - wa - wb) / 2; val by = br.centerY() - (tp.ascent() + tp.descent()) / 2
-        tp.color = Color.WHITE; c.drawText(a, sx, by, tp)
-        tp.color = 0xFFFFB020.toInt(); c.drawText(bt, sx + wa, by, tp)
-        // 건수 박스
+        val ban = pics.getOrPut("@banner") {
+            val a = sc.optString("banA"); val bt = sc.optString("banB")
+            pic(lw - 24f, 41f, 6f) { cc ->
+                tp.textSize = 15f; tp.textAlign = Paint.Align.LEFT
+                val wa = tp.measureText(a); val wb = tp.measureText(bt)
+                val br = RectF(0f, 0f, lw - 24f, 41f)
+                p.style = Paint.Style.FILL; p.color = dark; shadow(true); cc.drawRoundRect(br, 14f, 14f, p); shadow(false)
+                val sx = (br.width() - wa - wb) / 2; val by = br.centerY() - (tp.ascent() + tp.descent()) / 2
+                tp.color = Color.WHITE; cc.drawText(a, sx, by, tp)
+                tp.color = 0xFFFFB020.toInt(); cc.drawText(bt, sx + wa, by, tp)
+            }
+        }
+        put(c, ban, lw / 2, 12f + 41f / 2)
         val n = fn.getString(i); val s = fs.getString(i)
-        tp.textSize = 30f; val wn = tp.measureText(n); tp.textSize = 13f; val ws = tp.measureText(s)
-        val bw = maxOf(120f, maxOf(wn, ws) + 36f)
-        br = RectF(lw / 2 - bw / 2, 68f, lw / 2 + bw / 2, 68f + 62f)
-        p.color = dark; shadow(true); c.drawRoundRect(br, 14f, 14f, p); shadow(false)
-        tp.textAlign = Paint.Align.CENTER
-        tp.textSize = 30f; tp.color = Color.WHITE; c.drawText(n, lw / 2, br.top + 35f, tp)
-        tp.textSize = 13f; tp.color = 0xFFD1D5DB.toInt(); c.drawText(s, lw / 2, br.top + 53f, tp)
+        if (boxKey != "$n|$s" || boxPic == null) {
+            boxKey = "$n|$s"
+            boxPic?.bmp?.recycle()
+            tp.textSize = 30f; val wn = tp.measureText(n); tp.textSize = 13f; val ws = tp.measureText(s)
+            val bw = maxOf(120f, maxOf(wn, ws) + 36f)
+            boxPic = pic(bw, 62f, 6f) { cc ->
+                p.style = Paint.Style.FILL; p.color = dark; shadow(true); cc.drawRoundRect(RectF(0f, 0f, bw, 62f), 14f, 14f, p); shadow(false)
+                tp.textAlign = Paint.Align.CENTER
+                tp.textSize = 30f; tp.color = Color.WHITE; cc.drawText(n, bw / 2, 35f, tp)
+                tp.textSize = 13f; tp.color = 0xFFD1D5DB.toInt(); cc.drawText(s, bw / 2, 53f, tp)
+            }
+        }
+        put(c, boxPic!!, lw / 2, 68f + 31f)
         // 출처
         val at = sc.optString("attr", "국토교통부 V월드")
         tp.textSize = 10.5f; tp.textAlign = Paint.Align.RIGHT
         val aw = tp.measureText(at)
+        p.style = Paint.Style.FILL
         p.color = Color.argb(191, 255, 255, 255); c.drawRoundRect(RectF(lw - 6f - aw - 12f, lh - 5f - 17f, lw - 6f, lh - 5f), 6f, 6f, p)
         tp.color = 0xFF374151.toInt(); c.drawText(at, lw - 12f, lh - 5f - 8.5f - (tp.ascent() + tp.descent()) / 2, tp)
     }

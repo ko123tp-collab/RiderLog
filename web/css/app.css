@@ -302,5 +302,10 @@ body.rpopen { overflow: hidden; }
 .rpb i, .rpl i { position: absolute; right: -6px; top: -6px; width: 14px; height: 14px; border-radius: 50%; background: #2AC1BC; color: #fff; font: 900 9px/14px sans-serif; font-style: normal; text-align: center; border: 1px solid #fff; }
 .rpc { width: 16px; height: 16px; border-radius: 50%; background: #FF5A5F; border: 3px solid #fff; box-shadow: 0 0 0 0 rgba(255,90,95,.6); animation: rppulse 1.4s infinite; }
 @keyframes rppulse { 0% { box-shadow: 0 0 0 0 rgba(255,90,95,.6); } 70% { box-shadow: 0 0 0 14px rgba(255,90,95,0); } 100% { box-shadow: 0 0 0 0 rgba(255,90,95,0); } }
-#rptoast { position: fixed; left: 50%; bottom: 120px; transform: translateX(-50%); z-index: 9500; background: rgba(17,17,17,.92); color: #fff; padding: 10px 16px; border-radius: 12px; font-size: 14px; font-weight: 700; opacity: 0; pointer-events: none; transition: opacity .2s; white-space: nowrap; }
+.rplast { font-size: 11px; color: #9CA3AF; line-height: 1.5; margin: 2px 4px 0; }
+.rpmk { display: none; position: absolute; z-index: 31; left: 50%; top: 52%; transform: translate(-50%, -50%); width: 240px; text-align: center; background: rgba(17,17,17,.85); color: #fff; font-size: 15px; font-weight: 800; padding: 14px 16px; border-radius: 14px; line-height: 1.5; }
+.rpmk small { font-size: 12px; font-weight: 600; color: #D1D5DB; }
+#rpwrap.making .rpmk { display: block; }
+#rpwrap.making .rpplay { display: none; }
+#rptoast { position: fixed; left: 50%; bottom: 120px; transform: translateX(-50%); z-index: 9500; background: rgba(17,17,17,.92); color: #fff; padding: 10px 16px; border-radius: 12px; font-size: 14px; font-weight: 700; opacity: 0; pointer-events: none; transition: opacity .2s; width: max-content; max-width: 86vw; text-align: center; line-height: 1.45; }
 #rptoast.show { opacity: 1; }
