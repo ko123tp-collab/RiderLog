@@ -255,3 +255,36 @@
   .catbar .tr i { display: block; height: 100%; background: var(--acc); border-radius: 99px; }
   .catbar .v { width: 78px; text-align: right; font-weight: 800; flex: none; }
   .pips { display: flex; gap: 4px; margin-top: 8px; } .pips i { flex: 1; height: 6px; border-radius: 3px; background: var(--line); } .pips i.on { background: var(--ok); }
+
+/* 타임라인 재생 (v130) */
+body.rpopen { overflow: hidden; }
+#rpwrap { position: fixed; inset: 0; z-index: 9000; background: #0B0D12; color: #fff; }
+#rpmap { position: absolute; inset: 0; }
+.rpmsg { position: absolute; inset: 0; display: grid; place-items: center; color: #9CA3AF; font-size: 13px; }
+.rpmsg.float { inset: auto 0 45% 0; z-index: 20; pointer-events: none; font-weight: 700; color: #111; text-shadow: 0 0 4px #fff; }
+.rpban, .rpbox { position: absolute; z-index: 30; background: rgba(17,17,17,0.85); color: #fff; border-radius: 14px; box-shadow: 0 4px 16px rgba(0,0,0,.35); }
+.rpban { top: calc(12px + env(safe-area-inset-top)); left: 12px; right: 12px; padding: 11px 14px; font-size: 15px; font-weight: 700; text-align: center; letter-spacing: -0.3px; }
+.rpban .amb { color: #FFB020; }
+.rpbox { top: calc(66px + env(safe-area-inset-top)); left: 12px; padding: 9px 14px 10px; min-width: 120px; }
+.rpbox .big { font-size: 30px; font-weight: 900; letter-spacing: -0.5px; line-height: 1.15; }
+.rpbox .small { font-size: 12.5px; color: #D1D5DB; margin-top: 2px; font-weight: 600; }
+.rpctl { position: absolute; z-index: 30; left: 10px; right: 10px; bottom: calc(12px + env(safe-area-inset-bottom)); background: rgba(17,17,17,0.85); border-radius: 16px; padding: 10px; box-shadow: 0 4px 16px rgba(0,0,0,.35); }
+.rpctl .row { display: flex; gap: 6px; align-items: center; margin: 8px 0; }
+.rpbar { height: 4px; border-radius: 2px; background: rgba(255,255,255,.18); overflow: hidden; }
+.rpbar i { display: block; height: 100%; width: 0; background: #3B82F6; }
+.rpbtn { border: 0; background: rgba(255,255,255,.12); color: #fff; border-radius: 11px; height: 40px; min-width: 42px; padding: 0 10px; font-size: 14px; font-weight: 800; }
+.rpbtn.wide { flex: 1; }
+.rpbtn.rec { width: 100%; background: #FF5A5F; }
+.rpseg { display: flex; background: rgba(255,255,255,.08); border-radius: 11px; padding: 3px; }
+.rpseg button { border: 0; background: none; color: #D1D5DB; font-size: 13px; font-weight: 800; padding: 0 9px; height: 34px; border-radius: 9px; }
+.rpseg button.on { background: #fff; color: #111; }
+#rpwrap.recmode .rpctl { display: none; }
+.rpm { position: relative; width: 0; height: 0; }
+.rpm > * { position: absolute; left: 0; top: 0; transform: translate(-50%, -50%); }
+.rpb { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font: 800 12px/1 sans-serif; border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.4); }
+.rpl { white-space: nowrap; padding: 5px 9px; border-radius: 9px; font: 800 13px/1 sans-serif; border: 2px solid #fff; box-shadow: 0 2px 8px rgba(0,0,0,.45); }
+.rpb i, .rpl i { position: absolute; right: -6px; top: -6px; width: 14px; height: 14px; border-radius: 50%; background: #2AC1BC; color: #fff; font: 900 9px/14px sans-serif; font-style: normal; text-align: center; border: 1px solid #fff; }
+.rpc { width: 16px; height: 16px; border-radius: 50%; background: #FF5A5F; border: 3px solid #fff; box-shadow: 0 0 0 0 rgba(255,90,95,.6); animation: rppulse 1.4s infinite; }
+@keyframes rppulse { 0% { box-shadow: 0 0 0 0 rgba(255,90,95,.6); } 70% { box-shadow: 0 0 0 14px rgba(255,90,95,0); } 100% { box-shadow: 0 0 0 0 rgba(255,90,95,0); } }
+#rptoast { position: fixed; left: 50%; bottom: 120px; transform: translateX(-50%); z-index: 9500; background: rgba(17,17,17,.92); color: #fff; padding: 10px 16px; border-radius: 12px; font-size: 14px; font-weight: 700; opacity: 0; pointer-events: none; transition: opacity .2s; white-space: nowrap; }
+#rptoast.show { opacity: 1; }

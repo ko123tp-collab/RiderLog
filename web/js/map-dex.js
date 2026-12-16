@@ -51,6 +51,7 @@ function renderRoute() {
   const d = routeDay(), isToday = sameDay(d, workDate(Date.now()));
   let h = '<div class="datenav"><button onclick="moveRouteDay(-1)">◀</button><b>' + dLabel(d) + '</b><button onclick="moveRouteDay(1)" ' + (isToday ? 'disabled style="opacity:.3"' : '') + '>▶</button></div>';
   h += '<div class="card" style="padding:10px;position:relative"><div id="routemap" style="height:62vh;border-radius:12px;display:grid;place-items:center;color:var(--sub);font-size:13px">지도 불러오는 중…</div><div id="routelegend"></div></div>';
+  h += '<button class="btn pri" style="width:100%;margin:0 0 10px" onclick="openReplay()">▶ 타임라인 재생</button>';
   h += '<div class="legend" style="margin:0 4px 12px">선 색이 그 시간대예요 (왼쪽 위 표를 누르면 접혀요). 점은 배달 완료 위치, 누르면 시간과 가게가 보여요. 5분 넘게 기록이 끊긴 곳은 선을 잇지 않아요.</div>';
   setTimeout(drawRoute, 0);
   return h;
@@ -106,6 +107,314 @@ function drawRoute() {
       hours.map(hr => '<div style="display:flex;align-items:center;gap:6px;white-space:nowrap"><i style="display:inline-block;width:16px;height:4px;border-radius:2px;background:' + hourColor(hr) + '"></i>' + pad(hr) + '~' + pad((hr + 1) % 24) + '시' + (cnt[hr] ? ' <span style="opacity:.7">' + cnt[hr] + '건</span>' : '') + '</div>').join('') + '</div></div>';
   }
 }
+/* ---------- 지도: 타임라인 재생 + 영상 저장 (v130) ---------- */
+// 그날 모든 운행을 하나로 이어 붙여(운행 사이·일시정지는 건너뜀) 1배속 = 약 1분에 다시 보여 줌.
+// 카운터 N = buildTrips 건 전부(취소·회수·B마트 포함). 완료 건은 배달 완료 시각, 취소(픽업·완료 없음)는 마지막 기록 시각에 +1.
+const RP_BASE = 60000, RP_GAP = 180000;
+const RP_COL = { pick: ['#FFB020', '#1F2937'], drop: ['#22C7A9', '#fff'], recall: ['#8B5CF6', '#fff'], cancel: ['#9CA3AF', '#fff'] };
+/** 운행 구간 (하루 안으로 자르고, 겹치면 합침) */
+function rpSegs(shifts, from, to, now) {
+  const a = (shifts || []).map(s => [Math.max(s.start, from), Math.min(s.end == null ? now : s.end, to)]).filter(x => x[1] > x[0]).sort((x, y) => x[0] - y[0]);
+  const out = [];
+  for (const x of a) { const l = out[out.length - 1]; if (l && x[0] <= l[1]) l[1] = Math.max(l[1], x[1]); else out.push([x[0], x[1]]); }
+  return out;
+}
+/** 실제 시각 → 재생 시각(운행 시간만 더한 ms). 운행 밖 시각은 가까운 다음 운행 시작으로 */
+function rpPlayOf(segs, ts) {
+  let acc = 0;
+  for (const s of segs) { if (ts < s[0]) return acc; if (ts <= s[1]) return acc + ts - s[0]; acc += s[1] - s[0]; }
+  return acc;
+}
+function rpRealOf(segs, p) {
+  let acc = 0;
+  for (const s of segs) { const len = s[1] - s[0]; if (p <= acc + len) return s[0] + (p - acc); acc += len; }
+  return segs.length ? segs[segs.length - 1][1] : 0;
+}
+/** 시각 오름차순 배열에서 v 이하인 마지막 칸 */
+function rpLE(arr, v, f) { let lo = 0, hi = arr.length - 1, r = -1; while (lo <= hi) { const m = (lo + hi) >> 1; if (f(arr[m]) <= v) { r = m; lo = m + 1; } else hi = m - 1; } return r; }
+/** GPS 정리: 운행 구간 안 점만, 혼자 튄 점(앞뒤로 시속 144km 넘게 뛰었다 돌아옴)은 버림, 3분 넘게 끊기면 선을 나눔, 누적 거리 */
+function rpTrack(track, segs) {
+  const inSeg = p => segs.some(s => p[0] >= s[0] - 60000 && p[0] <= s[1] + 60000);
+  const raw = track.filter(inSeg);
+  const sp = (a, b) => { const dt = (b[0] - a[0]) / 1000; return dt > 0 ? hav(a[1], a[2], b[1], b[2]) / dt : Infinity; };
+  const ok = [];
+  for (let i = 0; i < raw.length; i++) {
+    const p = raw[i], a = ok[ok.length - 1], b = raw[i + 1];
+    if (a && p[0] <= a[0]) continue;
+    if (a && sp(a, p) > 40 && hav(a[1], a[2], p[1], p[2]) > 60 && p[0] - a[0] <= RP_GAP && (!b || sp(a, b) <= 40 || sp(p, b) > 40)) continue;
+    ok.push(p);
+  }
+  // 누적 거리: 주행 거리(kmJson)처럼 20m 넘게 움직였을 때만, 끊기면 다시 시작
+  let m = 0, anc = null, chunk = 0, minD = 8;
+  const cum = ok.map((p, i) => {
+    if (i && p[0] - ok[i - 1][0] > RP_GAP) { anc = null; chunk++; }
+    if (!anc) anc = p; else { const d = hav(anc[1], anc[2], p[1], p[2]); if (d >= 20) { m += d; anc = p; } }
+    return [m, chunk];
+  });
+  // 간략화: 앞에 남긴 점에서 minD 넘게 떨어진 점만 (긴 날은 기준을 키워 5천 점 안쪽으로)
+  let pts;
+  for (;;) {
+    pts = []; let last = null, lc = -1;
+    ok.forEach((p, i) => {
+      const c = cum[i][1], end = i === ok.length - 1 || cum[i + 1][1] !== c;
+      if (c !== lc || end || hav(last[1], last[2], p[1], p[2]) >= minD) { pts.push({ ts: p[0], lat: p[1], lng: p[2], m: cum[i][0], c }); last = p; lc = c; }
+    });
+    if (pts.length <= 5000 || minD > 200) break;
+    minD *= 1.6;
+  }
+  return { pts, meters: m };
+}
+function rpNear(pts, ts) {
+  if (!pts.length) return null;
+  const i = rpLE(pts, ts, x => x.ts);
+  const a = pts[Math.max(0, i)], b = pts[Math.min(pts.length - 1, i + 1)];
+  return Math.abs(a.ts - ts) <= Math.abs(b.ts - ts) ? a : b;
+}
+/** 재생 계획: 순수 계산 (화면·지도 없이 시험 가능) */
+function replayPlan(data, track, from, to, now) {
+  now = now == null ? Date.now() : now;
+  let segs = rpSegs(data.shifts, from, to, now);
+  if (!segs.length) {
+    // 운행 기록이 없는 옛날: 기록·GPS 처음~끝을 한 구간으로
+    const ts = data.events.map(e => e.ts).concat(track.map(p => p[0])).filter(t => t >= from && t < to);
+    if (ts.length) segs = [[Math.min(...ts), Math.max(...ts)]];
+  }
+  const total = segs.reduce((a, s) => a + s[1] - s[0], 0);
+  const T = rpTrack(track, segs), pts = T.pts;
+  const s = stats(data, from, to);
+  const km = s.km > 0 ? s.km : T.meters / 1000;
+  const scale = T.meters > 0 ? km / (T.meters / 1000) : 0;
+  pts.forEach(p => { p.km = p.m / 1000 * scale; p.p = rpPlayOf(segs, p.ts); });
+  const pos = (evs, ts) => {
+    for (const e of evs) if (e && e.lat != null && e.lng != null) return { lat: e.lat, lng: e.lng, est: false };
+    const p = rpNear(pts, ts); return p ? { lat: p.lat, lng: p.lng, est: true } : null;
+  };
+  const items = [];
+  let no = 0;
+  for (const t of buildTrips(data)) {
+    const cancel = !t.pickup && !t.deliver;
+    if (cancel && now - t.end < H) continue; // 아직 진행 중일 수 있음
+    const notes = [t.accept, t.offer].map(e => (e && e.note) || '').join(' ');
+    const it = { kind: /#회수/.test(notes) ? 'recall' : 'normal', bmart: /#B마트|B마트|비마트/.test(notes + ' ' + (t.store || '')), cancel, store: t.store || null };
+    if (!cancel) it.no = ++no;
+    const pk = t.pickup || t.arrive;
+    if (pk) { const q = pos([t.pickup, t.arrive], pk.ts); if (q) it.pick = Object.assign({ ts: pk.ts, p: rpPlayOf(segs, pk.ts) }, q); }
+    if (t.deliver) { const q = pos([t.deliver], t.deliver.ts); if (q) it.drop = Object.assign({ ts: t.deliver.ts, p: rpPlayOf(segs, t.deliver.ts) }, q); }
+    if (cancel) { const q = pos([t.arrive, t.accept], t.end); if (q) it.cx = Object.assign({ ts: t.end, p: rpPlayOf(segs, t.end) }, q); }
+    it.countTs = t.deliver ? t.deliver.ts : t.end;
+    it.countP = rpPlayOf(segs, it.countTs);
+    items.push(it);
+  }
+  const counts = items.map(x => x.countP).sort((a, b) => a - b);
+  return { segs, total, first: segs.length ? segs[0][0] : null, last: segs.length ? segs[segs.length - 1][1] : null, pts, items, counts, N: items.length, km };
+}
+/** 재생 시각 p 에서의 숫자: 건수·누적 거리·경과 시간 */
+function rpAt(plan, p) {
+  const n = rpLE(plan.counts, p, x => x) + 1;
+  const i = rpLE(plan.pts, p, x => x.p);
+  let km = 0;
+  if (i >= 0) {
+    const a = plan.pts[i], b = plan.pts[i + 1];
+    km = a.km + (b && b.c === a.c && b.p > a.p ? (b.km - a.km) * Math.min(1, (p - a.p) / (b.p - a.p)) : 0);
+  }
+  if (p >= plan.total) km = plan.km;
+  return { n, km, elapsed: Math.min(p, plan.total) };
+}
+
+let RP = null;
+function rpToast(msg) {
+  let t = document.getElementById('rptoast');
+  if (!t) { t = document.createElement('div'); t.id = 'rptoast'; document.body.appendChild(t); }
+  t.textContent = msg; t.className = 'show';
+  clearTimeout(t._h); t._h = setTimeout(() => { t.className = ''; }, 3000);
+}
+function rpSoundOn() { try { return localStorage.getItem('rpSound') !== '0'; } catch (e) { return true; } }
+function openReplay() {
+  if (appInfo().share) {
+    let S = {}; try { S = JSON.parse(A.getShare ? A.getShare() : '{}'); } catch (e) {}
+    if (!(S.on && S.gps)) return rpToast('GPS 기록이 없어요');
+  }
+  const d = routeDay(), f = dayFrom(d), t = f + DAY;
+  let plan;
+  try { plan = replayPlan(load(f, t), JSON.parse(A.getTrack(String(f), String(t))), f, t, Date.now()); } catch (e) { return rpToast('재생을 준비하지 못했어요'); }
+  if (!plan.total) return rpToast('이날은 운행 기록이 없어요');
+  closeReplay();
+  RP = { d, plan, p: 0, speed: 1, playing: false, rec: 0, sound: rpSoundOn(), map: null, lastT: 0, ev: 0, marks: [], live: [], cues: [], markT: 0, ui: {} };
+  // 지나가며 찍을 일: 픽업·전달·취소 (재생 시각 순)
+  const evs = [];
+  plan.items.forEach(it => { if (it.pick) evs.push({ p: it.pick.p, k: 'pick', it }); if (it.drop) evs.push({ p: it.drop.p, k: 'drop', it }); if (it.cx) evs.push({ p: it.cx.p, k: 'cancel', it }); });
+  evs.sort((a, b) => a.p - b.p || (a.k === 'drop' ? -1 : 1));
+  RP.evs = evs;
+  const ov = document.createElement('div'); ov.id = 'rpwrap';
+  const tot = '<b class="amb">' + hm(plan.total) + '</b>';
+  ov.innerHTML = '<div id="rpmap"><div class="rpmsg">지도 불러오는 중…</div></div>' +
+    '<div class="rpban">' + dLabel(d) + ' · ' + clock(plan.first) + ' ~ ' + clock(plan.last) + ' · ' + tot + '</div>' +
+    '<div class="rpbox"><div class="big" id="rpn">0/' + plan.N + '건</div><div class="small" id="rpsub">0km · 0분</div></div>' +
+    '<div class="rpctl"><div class="rpbar"><i id="rpbar"></i></div><div class="row">' +
+    '<button class="rpbtn" onclick="closeReplay()">✕</button>' +
+    '<button class="rpbtn wide" id="rpplay" onclick="rpToggle()">▶ 재생</button>' +
+    '<div class="rpseg" id="rpspd">' + [0.5, 1, 2].map(x => '<button data-s="' + x + '" onclick="rpSpeed(' + x + ')">' + x + '배</button>').join('') + '</div>' +
+    '<button class="rpbtn" id="rpsnd" onclick="rpSound()"></button>' +
+    '</div><button class="rpbtn rec" onclick="rpRecord()">● 영상 저장</button></div>';
+  document.body.appendChild(ov);
+  document.body.classList.add('rpopen');
+  rpUi();
+  loadNaver(() => rpMap(), why => { const b = document.getElementById('rpmap'); if (b) mapFail(b, why); });
+  RP.raf = requestAnimationFrame(rpTick);
+}
+function closeReplay() {
+  if (!RP) return;
+  if (RP.rec && A.replayRecStop) A.replayRecStop(false, '[]');
+  cancelAnimationFrame(RP.raf);
+  try { if (RP.map) RP.map.destroy(); } catch (e) {}
+  const ov = document.getElementById('rpwrap'); if (ov) ov.remove();
+  document.body.classList.remove('rpopen');
+  RP = null;
+}
+function rpUi() {
+  const R = RP; if (!R) return;
+  const ov = document.getElementById('rpwrap'); if (!ov) return;
+  ov.classList.toggle('recmode', !!R.rec);
+  const pl = document.getElementById('rpplay'); if (pl) pl.textContent = R.playing ? '❚❚ 일시정지' : (R.p >= R.plan.total ? '↺ 다시' : '▶ 재생');
+  document.querySelectorAll('#rpspd button').forEach(b => b.classList.toggle('on', +b.dataset.s === R.speed));
+  const sn = document.getElementById('rpsnd'); if (sn) sn.textContent = R.sound ? '🔊' : '🔇';
+}
+function rpToggle() {
+  const R = RP; if (!R || R.rec) return;
+  if (!R.playing && R.p >= R.plan.total) rpReset();
+  R.playing = !R.playing; R.lastT = 0; rpUi();
+}
+function rpSpeed(x) { if (!RP || RP.rec) return; RP.speed = x; rpUi(); }
+function rpSound() { if (!RP || RP.rec) return; RP.sound = !RP.sound; try { localStorage.setItem('rpSound', RP.sound ? '1' : '0'); } catch (e) {} rpUi(); }
+function rpCue(k) {
+  const R = RP; if (!R || !R.sound) return;
+  if (R.rec === 2) R.cues.push([Math.round(performance.now() - R.markT), k]);
+  if (A.replayCue) try { A.replayCue(k); } catch (e) {}
+}
+/* 지도 */
+function rpIcon(html) { return { content: '<div class="rpm">' + html + '</div>', anchor: new naver.maps.Point(0, 0) }; }
+function rpBadge(it, k, label) {
+  const c = it.cancel ? RP_COL.cancel : it.kind === 'recall' ? RP_COL.recall : RP_COL[k];
+  const txt = it.cancel ? '✕' : it.no + (label ? ' ' + (k === 'pick' ? '픽업' : '전달') : '');
+  return '<div class="' + (label ? 'rpl' : 'rpb') + '" style="background:' + c[0] + ';color:' + c[1] + '">' + txt + (k === 'pick' && it.bmart ? '<i>B</i>' : '') + '</div>';
+}
+function rpMap() {
+  const R = RP, box = document.getElementById('rpmap'); if (!R || !box) return;
+  const P = R.plan;
+  const ll = P.pts.map(p => LL(p.lat, p.lng));
+  P.items.forEach(it => ['pick', 'drop', 'cx'].forEach(k => { if (it[k]) ll.push(LL(it[k].lat, it[k].lng)); }));
+  box.innerHTML = '';
+  const map = new naver.maps.Map(box, { zoom: 14, center: ll.length ? ll[0] : LL(37.497, 127.027), scaleControl: false, mapDataControl: false });
+  R.map = map;
+  if (ll.length) { const b = new naver.maps.LatLngBounds(); ll.forEach(x => b.extend(x)); map.fitBounds(b, { top: 150, right: 30, bottom: 170, left: 30 }); }
+  else { const m = document.createElement('div'); m.className = 'rpmsg float'; m.textContent = '이날은 GPS 기록이 없어요'; box.appendChild(m); }
+  // 끊긴 구간마다 선 하나
+  R.lines = []; let cur = null;
+  P.pts.forEach((p, i) => { if (!cur || cur.c !== p.c) { cur = { c: p.c, i0: i, i1: i, done: false, poly: null }; R.lines.push(cur); } cur.i1 = i; });
+  R.lines.forEach(L => { L.poly = new naver.maps.Polyline({ map, path: [], strokeColor: '#3B82F6', strokeWeight: 5, strokeOpacity: .95, strokeLineCap: 'round', strokeLineJoin: 'round' }); });
+  R.recent = new naver.maps.Polyline({ map, path: [], strokeColor: '#7DB4FF', strokeWeight: 6, strokeOpacity: 1, strokeLineCap: 'round', strokeLineJoin: 'round', zIndex: 5 });
+  R.cur = P.pts.length ? new naver.maps.Marker({ map, position: ll[0], icon: rpIcon('<div class="rpc"></div>'), zIndex: 300 }) : null;
+  rpRedraw(true);
+}
+function rpTick(ts) {
+  const R = RP; if (!R) return;
+  const dt = R.lastT ? Math.min(100, ts - R.lastT) : 0; R.lastT = ts;
+  let ended = false;
+  if (R.playing) {
+    R.p = Math.min(R.plan.total, R.p + dt * R.speed * R.plan.total / RP_BASE);
+    if (R.p >= R.plan.total) { R.playing = false; ended = true; }
+  }
+  rpRedraw(false);
+  if (ended) rpEnded();
+  R.raf = requestAnimationFrame(rpTick);
+}
+function rpReset() {
+  const R = RP; if (!R) return;
+  R.p = 0; R.ev = 0; R.live = [];
+  R.marks.forEach(m => m.setMap(null)); R.marks = [];
+  R.plan.items.forEach(it => { delete it._pick; delete it._drop; delete it._cancel; });
+  if (R.lines) R.lines.forEach(L => { L.done = false; L.poly.setPath([]); });
+  R.lastDraw = -1; rpRedraw(true);
+}
+function rpRedraw(force) {
+  const R = RP; if (!R) return;
+  const P = R.plan, a = rpAt(P, R.p);
+  const nT = a.n + '/' + P.N + '건', sT = kmf(a.km) + ' · ' + hm(a.elapsed);
+  if (R.ui.n !== nT) { R.ui.n = nT; const e = document.getElementById('rpn'); if (e) e.textContent = nT; }
+  if (R.ui.s !== sT) { R.ui.s = sT; const e = document.getElementById('rpsub'); if (e) e.textContent = sT; }
+  const bar = document.getElementById('rpbar'); if (bar) bar.style.width = (P.total ? R.p / P.total * 100 : 0).toFixed(1) + '%';
+  // 픽업·전달·취소 배지 (지도가 없어도 소리·순서는 진행)
+  while (R.ev < R.evs.length && R.evs[R.ev].p <= R.p) {
+    const x = R.evs[R.ev++], it = x.it, q = x.k === 'cancel' ? it.cx : it[x.k];
+    rpCue(x.k);
+    if (!R.map) continue;
+    const m = new naver.maps.Marker({ map: R.map, position: LL(q.lat, q.lng), icon: rpIcon(rpBadge(it, x.k === 'cancel' ? 'pick' : x.k, x.k !== 'cancel')), zIndex: 100 + R.marks.length });
+    R.marks.push(m); it['_' + x.k] = m;
+    if (x.k !== 'cancel') R.live.push({ it, k: x.k, m, at: R.p });
+    if (x.k === 'drop' && it._pick) it._pick.setIcon(rpIcon(rpBadge(it, 'pick', false)));
+  }
+  if (!R.map) return;
+  // 진행 중 라벨: 픽업은 전달 전까지, 전달은 잠깐(재생 길이의 3%)
+  R.live = R.live.filter(L => {
+    const off = L.k === 'pick' ? (!L.it.drop || L.it._drop != null) : R.p - L.at > P.total * 0.03;
+    if (off) { if (!(L.k === 'pick' && L.it._drop)) L.m.setIcon(rpIcon(rpBadge(L.it, L.k, false))); return false; }
+    return true;
+  });
+  // 경로: 0.07초마다만 다시 그림 (저사양 폰)
+  const now = performance.now();
+  if (!force && R.lastDraw > 0 && now - R.lastDraw < 70) return;
+  R.lastDraw = now;
+  const pts = P.pts; if (!pts.length) return;
+  const i = rpLE(pts, R.p, x => x.p);
+  const real = rpRealOf(P.segs, R.p);
+  for (const L of R.lines) {
+    if (L.done) continue;
+    if (i >= L.i1) { L.poly.setPath(pts.slice(L.i0, L.i1 + 1).map(p => LL(p.lat, p.lng))); L.done = true; continue; }
+    if (i < L.i0) { L.poly.setPath([]); continue; }
+    const path = pts.slice(L.i0, i + 1).map(p => LL(p.lat, p.lng));
+    const b = pts[i + 1];
+    if (b && b.c === pts[i].c && b.p > pts[i].p) { const f = Math.min(1, (R.p - pts[i].p) / (b.p - pts[i].p)); path.push(LL(pts[i].lat + (b.lat - pts[i].lat) * f, pts[i].lng + (b.lng - pts[i].lng) * f)); }
+    L.poly.setPath(path);
+  }
+  // 가장 최근 구간 (실제 시간 3분 또는 재생 1초어치)
+  const win = Math.max(3 * 60000, P.total / 60);
+  const j0 = Math.max(0, rpLE(pts, real - win, x => x.ts) + 1), rc = [];
+  if (i >= 0) for (let k = j0; k <= i; k++) if (pts[k].c === pts[i].c) rc.push(LL(pts[k].lat, pts[k].lng));
+  R.recent.setPath(rc.length > 1 ? rc : []);
+  if (R.cur && i >= 0) R.cur.setPosition(LL(pts[i].lat, pts[i].lng));
+}
+function rpEnded() {
+  const R = RP; if (!R) return;
+  rpCue('end'); rpRedraw(true); rpUi();
+  if (R.rec === 2) setTimeout(() => { if (RP === R && R.rec === 2 && A.replayRecStop) A.replayRecStop(true, JSON.stringify(R.cues)); }, 1800);
+}
+/* 영상 저장: 안드로이드 화면 녹화(MediaProjection) — 동의 → 녹화 시작(state:start) → 처음부터 끝까지 자동 재생 → 저장·공유 */
+function rpRecord() {
+  const R = RP; if (!R || R.rec) return;
+  if (!A.replayRecStart) return rpToast('이 버전에서는 영상 저장을 쓸 수 없어요');
+  const sec = Math.round(RP_BASE / R.speed / 1000) + 3;
+  if (!confirm('[영상 저장]\n\n곧 화면 녹화 동의 창이 떠요. 안드로이드 14 이상이면 \'Rider Log 앱만\'(단일 앱)을 골라 주세요. 알림·상태바가 찍히지 않아요.\n\n녹화가 시작되면 처음부터 끝까지 ' + R.speed + '배속으로 자동 재생돼요 (약 ' + sec + '초, ' + (R.sound ? '소리 있음' : '무음') + ').\n멈추려면 뒤로가기나 알림의 [중지]를 누르세요.')) return;
+  R.rec = 1; R.playing = false; rpReset(); rpUi();
+  A.replayRecStart(JSON.stringify({ date: key(R.d), sound: R.sound }));
+}
+window.onReplayRec = function (o) {
+  const R = RP;
+  if (!R) { if (o && o.state === 'start' && A.replayRecStop) A.replayRecStop(false, '[]'); return; }
+  const s = o && o.state;
+  if (s === 'start') {
+    R.rec = 2; R.cues = []; rpReset(); rpUi();
+    R.markT = performance.now(); if (A.replayRecMark) A.replayRecMark();
+    setTimeout(() => { if (RP === R && R.rec === 2) { R.playing = true; R.lastT = 0; rpCue('start'); rpUi(); } }, 800);
+    return;
+  }
+  if (s === 'saving') rpToast('영상 만드는 중이에요…');
+  if (s === 'saved') rpToast('갤러리에 저장했어요');
+  if (s === 'cancel' || s === 'denied' || s === 'fail' || s === 'saving') {
+    if (s !== 'saving') R.playing = false;
+    R.rec = 0; rpUi();
+    if (o.msg) rpToast(o.msg);
+  }
+};
 function exploreList(R) {
   const now = R.now, ds = R.dongs;
   const done = ds.filter(d => d.pct >= 100).length, vis = ds.reduce((a, d) => a + d.visited, 0), tot = ds.reduce((a, d) => a + d.cells, 0);

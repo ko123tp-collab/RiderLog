@@ -125,6 +125,7 @@ function makeMock() {
     endShift: () => shifts.forEach(s => { if (s.end == null) s.end = Date.now(); }),
     getData: (f, t) => JSON.stringify({ shifts: shifts.filter(s => s.start < +t && (s.end == null || s.end > +f)), events: events.filter(e => e.ts >= +f && e.ts < +t), stores }),
     getTrack: () => '[]',
+    replayCue: () => {}, replayRecStart: () => setTimeout(() => window.onReplayRec({ state: 'denied', msg: '미리보기에서는 영상 저장이 없어요' }), 0), replayRecMark: () => {}, replayRecStop: () => {},
     renameStore: (id, n) => { const s = stores.find(x => x.id === +id); if (s) s.name = n; },
     setAmount: (id, v) => { const e = events.find(x => x.id === +id); if (e) e.amount = parseInt(String(v).replace(/\D/g, '')) || null; },
     deleteEvent: id => { const i = events.findIndex(x => x.id === +id); if (i >= 0) events.splice(i, 1); },
