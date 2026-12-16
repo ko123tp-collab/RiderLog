@@ -9,8 +9,6 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.hardware.display.DisplayManager
-import android.hardware.display.VirtualDisplay
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
@@ -20,9 +18,6 @@ import android.media.MediaCodecList
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
-import android.media.MediaRecorder
-import android.media.projection.MediaProjection
-import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -30,10 +25,15 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.StatFs
-import android.os.SystemClock
 import android.provider.MediaStore
-import android.util.DisplayMetrics
-import android.view.Display
+import android.annotation.SuppressLint
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.view.View
+import android.webkit.JavascriptInterface
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -45,25 +45,16 @@ import kotlin.math.sin
 import kotlin.math.tanh
 
 /**
- * 타임라인 재생 영상 저장 (2026-12-16 v130).
- * 안드로이드 화면 녹화(MediaProjection) → 세로 MP4(H.264) → 소리를 켰으면 효과음·배경음을 합성해 넣음
- * → 갤러리 Movies/RiderLog/RiderLog_날짜.mp4 → 공유 창.
- * GPS·운행 기록은 읽기만 하고, 새로 모으거나 올리지 않는다.
+ * 타임라인 재생 영상 저장 (v132, 2026-12-16).
+ * 화면 녹화(MediaProjection) 대신 앱이 안 보이는 지도 화면(WebView)에서 장면을 한 장씩 그려 세로 MP4(H.264)로 만든다.
+ * 동의 창이 없고, 만드는 동안 다른 앱을 써도 된다. 소리를 켰으면 효과음·배경음을 합성해 넣는다
+ * → 갤러리 Movies/RiderLog/RiderLog_날짜.mp4 → 공유. GPS·운행 기록은 읽기만 하고 새로 모으거나 올리지 않는다.
  */
 object Replay {
-    const val IDLE = 0
-    const val ASKING = 1
-    const val RECORDING = 2
-    const val SAVING = 3
-
-    @Volatile var state = IDLE
-    @Volatile var date = ""
-    @Volatile var sound = true
-    @Volatile var recStart = 0L
-    @Volatile var mark = 0L
-
-    /** 화면(MainActivity)에 상태를 알림: {state: start|saving|saved|cancel|fail|denied, msg?, uri?} */
+    /** 화면(MainActivity)에 알림: {state: saved|fail|cancel, msg?, uri?} */
     @Volatile var listener: ((JSONObject) -> Unit)? = null
+    /** 앱 화면을 보고 있는지 (저장 뒤 공유 창을 바로 띄울지) */
+    @Volatile var visible = false
 
     fun emit(state: String, msg: String? = null, uri: Uri? = null) {
         val o = JSONObject().put("state", state)
@@ -74,38 +65,26 @@ object Replay {
 
     fun dir(ctx: Context): File = File(ctx.cacheDir, "replay").apply { mkdirs() }
 
-    /** 남은 저장 공간(바이트) — 녹화 임시 파일과 갤러리 양쪽 */
+    /** 남은 저장 공간(바이트) — 임시 파일과 갤러리 양쪽 */
     fun freeBytes(ctx: Context): Long = try {
         minOf(StatFs(ctx.cacheDir.path).availableBytes, StatFs(Environment.getExternalStorageDirectory().path).availableBytes)
     } catch (e: Exception) { Long.MAX_VALUE }
 
-    /** 녹화를 멈춤 (ok=false면 버림). cues: 재생 시작(mark)부터 ms, 효과음 종류 */
-    fun stop(ctx: Context, ok: Boolean, cues: String, msg: String? = null) {
-        if (state != RECORDING) return
-        ctx.startService(Intent(ctx, ReplayRecService::class.java).setAction(ReplayRecService.STOP)
-            .putExtra("ok", ok).putExtra("cues", cues).putExtra("msg", msg))
-    }
+    fun shareIntent(uri: Uri): Intent = Intent.createChooser(
+        Intent(Intent.ACTION_SEND).setType("video/mp4").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+        "타임라인 영상 공유"
+    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
-    /** 영상 크기: 가로 1080 기준, 세로는 폰 화면 비율(검은 띠 없이). 인코더가 못 하면 1080×1920 → 720 순으로 */
-    fun videoSize(ctx: Context): IntArray {
-        val dm = DisplayMetrics()
-        @Suppress("DEPRECATION")
-        (ctx.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager).getDisplay(Display.DEFAULT_DISPLAY).getRealMetrics(dm)
-        val sw = minOf(dm.widthPixels, dm.heightPixels).toDouble()
-        val sh = maxOf(dm.widthPixels, dm.heightPixels).toDouble()
-        val even16 = { x: Double -> (Math.round(x / 16.0) * 16).toInt() }
-        val cands = listOf(
-            intArrayOf(1080, even16(1080 * sh / sw)), intArrayOf(1080, 1920),
-            intArrayOf(720, even16(720 * sh / sw)), intArrayOf(720, 1280)
-        )
+    /** 영상 크기: 1080×1920 (인코더가 못 하면 720×1280) */
+    fun videoSize(): IntArray {
         val caps = try {
             MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
                 .filter { it.isEncoder && it.supportedTypes.any { t -> t.equals(MediaFormat.MIMETYPE_VIDEO_AVC, true) } }
                 .map { it.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC).videoCapabilities }
         } catch (e: Exception) { emptyList<MediaCodecInfo.VideoCapabilities>() }
-        val pick = cands.firstOrNull { c -> caps.any { v -> try { v.areSizeAndRateSupported(c[0], c[1], 30.0) } catch (e: Exception) { false } } }
-            ?: intArrayOf(1080, 1920)
-        return intArrayOf(pick[0], pick[1], (dm.densityDpi * pick[0] / sw).toInt().coerceAtLeast(120))
+        for (c in listOf(intArrayOf(1080, 1920), intArrayOf(720, 1280)))
+            if (caps.any { v -> try { v.areSizeAndRateSupported(c[0], c[1], 30.0) } catch (e: Exception) { false } }) return c
+        return intArrayOf(720, 1280)
     }
 
     /** 갤러리(Movies/RiderLog)에 저장하고 content:// 주소를 돌려줌 */
@@ -142,157 +121,319 @@ object Replay {
     }
 }
 
-/** 화면 녹화 전용 포그라운드 서비스 (mediaProjection 타입 — 안드로이드 14부터 없으면 앱이 죽음) */
-class ReplayRecService : Service() {
-    companion object {
-        const val START = "com.rider.log.REPLAY_START"
-        const val STOP = "com.rider.log.REPLAY_STOP"
-        private const val CHANNEL = "replay_rec"
-        private const val NID = 7301
+/** 비트맵 장면을 받아 H.264 MP4로 (YUV420 직접 변환, 장면마다 시각을 정해서 넣음) */
+class FrameEncoder(private val w: Int, private val h: Int, private val fps: Int, out: File) {
+    private val codec: MediaCodec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+    private val muxer = MediaMuxer(out.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+    private var track = -1
+    private var started = false
+    private val info = MediaCodec.BufferInfo()
+    private val px = IntArray(w * h)
+
+    init {
+        val f = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h).apply {
+            setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
+            setInteger(MediaFormat.KEY_BIT_RATE, 8_000_000)
+            setInteger(MediaFormat.KEY_FRAME_RATE, fps)
+            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+        }
+        codec.configure(f, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        codec.start()
     }
 
-    private var projection: MediaProjection? = null
-    private var display: VirtualDisplay? = null
-    private var recorder: MediaRecorder? = null
-    private var tmp: File? = null
+    fun encode(bmp: Bitmap, index: Int) {
+        bmp.getPixels(px, 0, w, 0, 0, w, h)
+        var ii: Int
+        while (true) { ii = codec.dequeueInputBuffer(10_000); if (ii >= 0) break; drain(false) }
+        val img = codec.getInputImage(ii) ?: throw IllegalStateException("no input image")
+        val yP = img.planes[0]; val uP = img.planes[1]; val vP = img.planes[2]
+        val yb = yP.buffer; val ub = uP.buffer; val vb = vP.buffer
+        val yr = yP.rowStride; val yx = yP.pixelStride; val ur = uP.rowStride; val ux = uP.pixelStride; val vr = vP.rowStride; val vx = vP.pixelStride
+        for (j in 0 until h) {
+            val row = j * w; val yo = j * yr
+            for (i in 0 until w) {
+                val c = px[row + i]
+                val r = (c shr 16) and 255; val g = (c shr 8) and 255; val b = c and 255
+                yb.put(yo + i * yx, (((66 * r + 129 * g + 25 * b + 128) shr 8) + 16).toByte())
+            }
+        }
+        for (j in 0 until h / 2) {
+            val row = j * 2 * w
+            for (i in 0 until w / 2) {
+                val c = px[row + i * 2]
+                val r = (c shr 16) and 255; val g = (c shr 8) and 255; val b = c and 255
+                ub.put(j * ur + i * ux, (((-38 * r - 74 * g + 112 * b + 128) shr 8) + 128).toByte())
+                vb.put(j * vr + i * vx, (((112 * r - 94 * g - 18 * b + 128) shr 8) + 128).toByte())
+            }
+        }
+        codec.queueInputBuffer(ii, 0, w * h * 3 / 2, index * 1_000_000L / fps, 0)
+        drain(false)
+    }
+
+    private fun drain(end: Boolean) {
+        while (true) {
+            val oi = codec.dequeueOutputBuffer(info, if (end) 10_000 else 0)
+            if (oi == MediaCodec.INFO_TRY_AGAIN_LATER) { if (!end) return else continue }
+            if (oi == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) { track = muxer.addTrack(codec.outputFormat); muxer.start(); started = true; continue }
+            if (oi < 0) continue
+            val ob = codec.getOutputBuffer(oi)!!
+            if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0 && info.size > 0 && started) {
+                ob.position(info.offset); ob.limit(info.offset + info.size)
+                muxer.writeSampleData(track, ob, info)
+            }
+            codec.releaseOutputBuffer(oi, false)
+            if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) return
+        }
+    }
+
+    fun finish(lastIndex: Int) {
+        var ii: Int
+        while (true) { ii = codec.dequeueInputBuffer(10_000); if (ii >= 0) break; drain(false) }
+        codec.queueInputBuffer(ii, 0, 0, (lastIndex + 1) * 1_000_000L / fps, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+        drain(true)
+        release()
+    }
+
+    fun release() {
+        try { codec.stop() } catch (e: Exception) {}
+        try { codec.release() } catch (e: Exception) {}
+        try { if (started) muxer.stop() } catch (e: Exception) {}
+        try { muxer.release() } catch (e: Exception) {}
+    }
+}
+
+/**
+ * 영상 만들기 포그라운드 서비스 (dataSync 타입).
+ * 안 보이는 WebView(1080×1920)에 앱 화면을 '영상 모드'로 띄우고, 장면마다 rpvFrame(t) → 지도 조각이 다 뜰 때까지 기다림(rpvReady)
+ * → 비트맵으로 그려 FrameEncoder에 넣음. 30fps.
+ */
+class ReplayVideoService : Service() {
+    companion object {
+        const val START = "com.rider.log.REPLAY_VIDEO"
+        const val CANCEL = "com.rider.log.REPLAY_VIDEO_CANCEL"
+        private const val CHANNEL = "replay_video"
+        private const val NID = 7302
+        private const val FPS = 30
+        private const val VW = 1080
+        private const val VH = 1920
+        @Volatile var busy = false
+    }
+
+    private val main = Handler(Looper.getMainLooper())
+    private val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private var web: WebView? = null
+    @Volatile private var cancel = false
+    private var enc: FrameEncoder? = null
+    private var bmp: Bitmap? = null
+    private var date = ""
+    private var sound = true
+    private var frames = 0
+    private var lenMs = 0L
+    private var lastPct = -1
+    private var blankChecked = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            START -> start(intent)
-            STOP -> finish(intent.getBooleanExtra("ok", false), intent.getStringExtra("cues") ?: "[]", intent.getStringExtra("msg"))
-            else -> stopSelf()
+            START -> if (busy) { } else start(intent.getStringExtra("json") ?: "{}")
+            CANCEL -> { cancel = true; if (!busy) stopSelf() }
+            else -> if (!busy) stopSelf()
         }
         return START_NOT_STICKY
     }
 
-    private fun notification(): Notification {
+    private fun notification(text: String, pct: Int): Notification {
         val nm = getSystemService(NotificationManager::class.java)
-        if (nm.getNotificationChannel(CHANNEL) == null) nm.createNotificationChannel(NotificationChannel(CHANNEL, "타임라인 영상 녹화", NotificationManager.IMPORTANCE_LOW))
-        val stopPi = PendingIntent.getService(this, 1, Intent(this, ReplayRecService::class.java).setAction(STOP).putExtra("ok", false).putExtra("msg", "녹화를 멈췄어요"),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val openPi = PendingIntent.getActivity(this, 2, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
+        if (nm.getNotificationChannel(CHANNEL) == null) nm.createNotificationChannel(NotificationChannel(CHANNEL, "타임라인 영상 만들기", NotificationManager.IMPORTANCE_LOW))
+        val cancelPi = PendingIntent.getService(this, 3, Intent(this, ReplayVideoService::class.java).setAction(CANCEL), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         @Suppress("DEPRECATION")
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.presence_video_online)
-            .setContentTitle("타임라인 영상 녹화 중")
-            .setContentText("끝나면 갤러리에 저장돼요")
-            .setContentIntent(openPi)
+            .setContentTitle("타임라인 영상 만드는 중")
+            .setContentText(text)
+            .setOnlyAlertOnce(true)
             .setOngoing(true)
-            .addAction(Notification.Action.Builder(null, "중지", stopPi).build())
+            .setProgress(100, pct.coerceIn(0, 100), pct < 0)
+            .addAction(Notification.Action.Builder(null, "취소", cancelPi).build())
             .build()
     }
 
-    private fun start(intent: Intent) {
-        // 녹화 전에 포그라운드 서비스부터 (안드로이드 14: 순서가 바뀌면 SecurityException)
+    private fun start(json: String) {
+        busy = true; cancel = false
         try {
-            if (Build.VERSION.SDK_INT >= 29) startForeground(NID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
-            else startForeground(NID, notification())
-        } catch (e: Exception) { fail("녹화를 시작하지 못했어요"); return }
-        try {
-            val code = intent.getIntExtra("code", 0)
-            @Suppress("DEPRECATION")
-            val data: Intent = (if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra("data", Intent::class.java) else intent.getParcelableExtra("data"))
-                ?: throw IllegalStateException("no data")
-            val mpm = getSystemService(MediaProjectionManager::class.java)
-            val mp = mpm.getMediaProjection(code, data) ?: throw IllegalStateException("no projection")
-            projection = mp
-            // 사용자가 상태바 칩 등으로 녹화를 끊으면 버림 (권한은 녹화마다 새로 받음, 재사용 안 함)
-            mp.registerCallback(object : MediaProjection.Callback() {
-                override fun onStop() { if (Replay.state == Replay.RECORDING) finish(false, "[]", "녹화가 중단됐어요") }
-            }, Handler(Looper.getMainLooper()))
-            val sz = Replay.videoSize(this)
-            Replay.dir(this).listFiles()?.forEach { it.delete() }
-            val f = File(Replay.dir(this), "rec.mp4"); tmp = f
-            @Suppress("DEPRECATION")
-            val r = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(this) else MediaRecorder()
-            r.setVideoSource(MediaRecorder.VideoSource.SURFACE)
-            r.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-            r.setVideoEncoder(MediaRecorder.VideoEncoder.H264)
-            r.setVideoSize(sz[0], sz[1])
-            r.setVideoFrameRate(30)
-            r.setVideoEncodingBitRate(8_000_000)
-            r.setOutputFile(f.absolutePath)
-            r.prepare()
-            recorder = r
-            display = mp.createVirtualDisplay("RiderLogReplay", sz[0], sz[1], sz[2], DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, r.surface, null, null)
-            r.start()
-            Replay.recStart = SystemClock.elapsedRealtime()
-            Replay.mark = Replay.recStart
-            Replay.state = Replay.RECORDING
-            Replay.emit("start")
-        } catch (e: Exception) {
-            release()
-            fail("녹화를 시작하지 못했어요")
-        }
-    }
-
-    private fun release() {
-        try { display?.release() } catch (e: Exception) {}
-        try { recorder?.release() } catch (e: Exception) {}
-        try { projection?.stop() } catch (e: Exception) {}
-        display = null; recorder = null; projection = null
-    }
-
-    private fun fail(msg: String) {
-        Replay.state = Replay.IDLE
-        Replay.dir(this).listFiles()?.forEach { it.delete() }
-        Replay.emit("fail", msg)
-        stopForegroundCompat(); stopSelf()
-    }
-
-    @Suppress("DEPRECATION")
-    private fun stopForegroundCompat() { if (Build.VERSION.SDK_INT >= 24) stopForeground(STOP_FOREGROUND_REMOVE) else stopForeground(true) }
-
-    private fun finish(okIn: Boolean, cues: String, msg: String?) {
-        if (Replay.state != Replay.RECORDING) { if (Replay.state == Replay.IDLE) { stopForegroundCompat(); stopSelf() }; return }
-        var ok = okIn
-        val stopAt = SystemClock.elapsedRealtime()
-        Replay.state = Replay.SAVING
-        try { recorder?.stop() } catch (e: Exception) { ok = false } // 프레임이 하나도 없으면 stop()이 실패함
-        release()
-        val f: File = tmp ?: File(Replay.dir(this), "rec.mp4")
-        if (!ok || !f.exists() || f.length() == 0L) {
-            Replay.dir(this).listFiles()?.forEach { it.delete() }
-            Replay.state = Replay.IDLE
-            Replay.emit("cancel", msg ?: if (okIn) "녹화에 실패했어요" else "녹화를 멈췄어요")
-            stopForegroundCompat(); stopSelf()
-            return
-        }
-        Replay.emit("saving")
-        val ctx = applicationContext
-        val sound = Replay.sound
-        val offset = (Replay.mark - Replay.recStart).coerceAtLeast(0)
-        val dur = stopAt - Replay.recStart
-        val name = "RiderLog_" + Replay.date.ifBlank { "video" } + ".mp4"
-        Thread {
+            if (Build.VERSION.SDK_INT >= 29) startForeground(NID, notification("준비 중…", -1), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            else startForeground(NID, notification("준비 중…", -1))
+        } catch (e: Exception) { done("fail", "영상을 만들기 시작하지 못했어요"); return }
+        val o = try { JSONObject(json) } catch (e: Exception) { JSONObject() }
+        date = o.optString("date").filter { it.isDigit() || it == '-' }.take(10)
+        sound = o.optBoolean("sound", true)
+        val from = o.optLong("from"); val to = o.optLong("to")
+        worker.execute {
             try {
-                if (Replay.freeBytes(ctx) < f.length() * 2 + 20_000_000) throw java.io.IOException("ENOSPC")
-                var out: File = f
-                if (sound) {
-                    val mixed = File(Replay.dir(ctx), "mix.mp4")
+                Replay.dir(this).listFiles()?.forEach { it.delete() }
+                val db = Db.get(this)
+                val payload = "{\"data\":" + db.dataJson(from, to) + ",\"track\":" + db.trackJson(from, to) +
+                    ",\"from\":" + from + ",\"to\":" + to + ",\"date\":" + JSONObject.quote(date) +
+                    ",\"speed\":" + o.optDouble("speed", 1.0) + ",\"view\":" + JSONObject.quote(if (o.optString("view") == "all") "all" else "follow") +
+                    ",\"sound\":" + sound + ",\"now\":" + System.currentTimeMillis() + "}"
+                main.post { setupWeb(payload) }
+            } catch (e: Exception) { done("fail", "기록을 읽지 못했어요") }
+        }
+    }
+
+    inner class Data(private val payload: String) {
+        @JavascriptInterface fun data(): String = payload
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun setupWeb(payload: String) {
+        if (cancel) { done("cancel", "영상 만들기를 취소했어요"); return }
+        try {
+            val w = WebView(applicationContext)
+            web = w
+            w.settings.javaScriptEnabled = true
+            w.settings.domStorageEnabled = true
+            w.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+            w.webViewClient = WebViewClient()
+            w.addJavascriptInterface(Data(payload), "RPV")
+            w.measure(View.MeasureSpec.makeMeasureSpec(VW, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(VH, View.MeasureSpec.EXACTLY))
+            w.layout(0, 0, VW, VH)
+            val html = assets.open("index.html").bufferedReader().use { it.readText() }.replaceFirst("<head>", "<head><script>window.__rpVideo=1</script>")
+            // 네이버 지도 인증이 이 주소로 등록돼 있어서 앱과 같은 주소로 띄움
+            w.loadDataWithBaseURL("https://ko123tp-collab.github.io/", html, "text/html", "utf-8", null)
+            waitMap(System.currentTimeMillis())
+        } catch (e: Exception) { done("fail", "영상 화면을 준비하지 못했어요") }
+    }
+
+    /** 지도 준비 기다림 (최대 25초) */
+    private fun waitMap(t0: Long) {
+        if (cancel) { done("cancel", "영상 만들기를 취소했어요"); return }
+        val w = web ?: return
+        w.evaluateJavascript("(function(){try{return rpvInfo()}catch(e){return '{}'}})()") { r ->
+            val o = try { JSONObject(JSONArray("[$r]").getString(0)) } catch (e: Exception) { JSONObject() }
+            when {
+                o.optBoolean("fail") -> done("fail", "네이버 지도를 불러오지 못했어요. 인터넷을 확인해 주세요")
+                o.optBoolean("ok") -> {
+                    lenMs = o.optLong("len", 60_000)
+                    frames = (lenMs * FPS / 1000).toInt() + 1
+                    val sz = Replay.videoSize()
                     try {
-                        ReplaySound.mux(f, ReplaySound.track(cues, offset, dur), mixed)
-                        out = mixed
-                    } catch (e: Exception) { mixed.delete() } // 소리 합성이 안 되면 무음 영상이라도 저장
+                        enc = FrameEncoder(sz[0], sz[1], FPS, File(Replay.dir(this), "video.mp4"))
+                        bmp = Bitmap.createBitmap(sz[0], sz[1], Bitmap.Config.ARGB_8888)
+                    } catch (e: Exception) { done("fail", "이 폰에서 영상 인코더를 쓸 수 없어요"); return@evaluateJavascript }
+                    main.postDelayed({ frame(0, 0) }, 400)
                 }
-                val uri = Replay.saveToGallery(ctx, out, name)
-                Replay.state = Replay.IDLE
-                Replay.emit("saved", null, uri)
-            } catch (e: Exception) {
-                Replay.state = Replay.IDLE
-                val full = (e.message ?: "").contains("ENOSPC") || (e.message ?: "").contains("No space")
-                Replay.emit("fail", if (full) "저장 공간이 부족해 영상을 저장하지 못했어요" else "영상을 저장하지 못했어요")
-            } finally {
-                Replay.dir(ctx).listFiles()?.forEach { it.delete() }
-                Handler(Looper.getMainLooper()).post { stopForegroundCompat(); stopSelf() }
+                System.currentTimeMillis() - t0 > 25_000 -> done("fail", "지도를 준비하지 못했어요")
+                else -> main.postDelayed({ waitMap(t0) }, 200)
             }
-        }.start()
+        }
+    }
+
+    /** 장면 i: 그 시각으로 맞추고 → 지도 조각이 뜰 때까지(최대 1.5초) → 그려서 인코더로 */
+    private fun frame(i: Int, tries: Int) {
+        if (cancel) { done("cancel", "영상 만들기를 취소했어요"); return }
+        val w = web ?: return
+        if (i >= frames) { finishVideo(); return }
+        val js = if (tries == 0) "rpvFrame(" + (i * 1000L / FPS) + ");rpvReady()" else "rpvReady()"
+        w.evaluateJavascript(js) { r ->
+            val ready = r?.trim('"') == "1"
+            if (!ready && tries < 60) { main.postDelayed({ frame(i, tries + 1) }, 25); return@evaluateJavascript }
+            main.postDelayed({ capture(i) }, if (tries == 0) 16 else 0)
+        }
+    }
+
+    private fun capture(i: Int) {
+        val w = web ?: return
+        val b = bmp ?: return
+        try {
+            val c = Canvas(b)
+            c.drawColor(Color.WHITE)
+            c.scale(b.width.toFloat() / VW, b.height.toFloat() / VH)
+            w.draw(c)
+        } catch (e: Exception) { done("fail", "장면을 그리지 못했어요"); return }
+        // 첫 장면이 한 가지 색뿐이면 안 보이는 지도 그리기가 안 되는 폰 (시험판 확인용 안내)
+        if (!blankChecked && i >= 2) {
+            blankChecked = true
+            val p0 = b.getPixel(b.width / 2, b.height / 2)
+            var same = true
+            for (k in 1..40) { if (b.getPixel(b.width * (k % 7 + 1) / 9, b.height * (k % 5 + 1) / 7) != p0) { same = false; break } }
+            if (same) { done("fail", "이 폰에서는 안 보이는 지도를 그리지 못했어요 (빈 화면). 마스터께 알려 주세요"); return }
+        }
+        worker.execute {
+            try { enc?.encode(b, i) } catch (e: Exception) { main.post { done("fail", "영상을 만들다 멈췄어요") }; return@execute }
+            val pct = (i + 1) * 100 / frames
+            if (pct != lastPct && pct % 2 == 0) {
+                lastPct = pct
+                try { getSystemService(NotificationManager::class.java).notify(NID, notification("$pct% · 다른 앱을 써도 돼요", pct)) } catch (e: Exception) {}
+            }
+            main.post { frame(i + 1, 0) }
+        }
+    }
+
+    private fun finishVideo() {
+        val w = web ?: return
+        w.evaluateJavascript("rpvCues()") { r ->
+            val cues = try { JSONArray("[$r]").getString(0) } catch (e: Exception) { "[]" }
+            worker.execute {
+                try {
+                    enc?.finish(frames - 1); enc = null
+                    val ctx = applicationContext
+                    val v = File(Replay.dir(ctx), "video.mp4")
+                    if (Replay.freeBytes(ctx) < v.length() * 2 + 20_000_000) throw java.io.IOException("ENOSPC")
+                    var out = v
+                    if (sound) {
+                        val mixed = File(Replay.dir(ctx), "mix.mp4")
+                        try { ReplaySound.mux(v, ReplaySound.track(cues, 0, frames * 1000L / FPS), mixed); out = mixed } catch (e: Exception) { mixed.delete() }
+                    }
+                    val uri = Replay.saveToGallery(ctx, out, "RiderLog_" + date.ifBlank { "video" } + ".mp4")
+                    main.post { saved(uri) }
+                } catch (e: Exception) {
+                    val full = (e.message ?: "").contains("ENOSPC") || (e.message ?: "").contains("No space")
+                    main.post { done("fail", if (full) "저장 공간이 부족해 영상을 저장하지 못했어요" else "영상을 저장하지 못했어요") }
+                }
+            }
+        }
+    }
+
+    private fun saved(uri: Uri) {
+        try {
+            val nm = getSystemService(NotificationManager::class.java)
+            val pi = PendingIntent.getActivity(this, 4, Replay.shareIntent(uri), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            @Suppress("DEPRECATION")
+            nm.notify(NID + 1, Notification.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.presence_video_online)
+                .setContentTitle("갤러리에 저장했어요").setContentText("눌러서 공유하기 · Movies/RiderLog").setContentIntent(pi).setAutoCancel(true).build())
+        } catch (e: Exception) {}
+        Replay.emit("saved", "갤러리에 저장했어요", uri)
+        cleanup()
+    }
+
+    private fun done(state: String, msg: String) {
+        Replay.emit(state, msg)
+        if (state == "fail") try {
+            @Suppress("DEPRECATION")
+            getSystemService(NotificationManager::class.java).notify(NID + 1, Notification.Builder(this, CHANNEL)
+                .setSmallIcon(android.R.drawable.presence_video_online).setContentTitle("타임라인 영상을 만들지 못했어요").setContentText(msg).setAutoCancel(true).build())
+        } catch (e: Exception) {}
+        cleanup()
+    }
+
+    private fun cleanup() {
+        try { enc?.release() } catch (e: Exception) {}
+        enc = null
+        try { web?.destroy() } catch (e: Exception) {}
+        web = null
+        bmp = null
+        worker.execute { Replay.dir(applicationContext).listFiles()?.forEach { it.delete() } }
+        busy = false
+        @Suppress("DEPRECATION") stopForeground(true)
+        stopSelf()
     }
 
     override fun onDestroy() {
-        if (Replay.state == Replay.RECORDING) { release(); Replay.state = Replay.IDLE; Replay.dir(this).listFiles()?.forEach { it.delete() }; Replay.emit("cancel", "녹화가 중단됐어요") }
+        cancel = true
+        if (busy) { try { enc?.release() } catch (e: Exception) {}; try { web?.destroy() } catch (e: Exception) {}; busy = false }
+        worker.shutdown()
         super.onDestroy()
     }
 }
