@@ -239,7 +239,7 @@ function openReplay() {
   try { plan = replayPlan(load(f, t), JSON.parse(A.getTrack(String(f), String(t))), f, t, Date.now()); } catch (e) { return rpToast('재생을 준비하지 못했어요'); }
   if (!plan.total) return rpToast('이날은 운행 기록이 없어요');
   closeReplay();
-  RP = { d, plan, p: 0, speed: 1, playing: false, rec: 0, sound: rpSoundOn(), map: null, lastT: 0, ev: 0, marks: [], live: [], cues: [], markT: 0, ui: {} };
+  RP = { d, plan, p: 0, speed: 1, playing: false, rec: 0, menu: false, sound: rpSoundOn(), map: null, lastT: 0, ev: 0, marks: [], live: [], cues: [], markT: 0, ui: {} };
   // 지나가며 찍을 일: 픽업·전달·취소 (재생 시각 순)
   const evs = [];
   plan.items.forEach(it => { if (it.pick) evs.push({ p: it.pick.p, k: 'pick', it }); if (it.drop) evs.push({ p: it.drop.p, k: 'drop', it }); if (it.cx) evs.push({ p: it.cx.p, k: 'cancel', it }); });
@@ -247,19 +247,25 @@ function openReplay() {
   RP.evs = evs;
   const ov = document.createElement('div'); ov.id = 'rpwrap';
   const tot = '<b class="amb">' + hm(plan.total) + '</b>';
-  ov.innerHTML = '<div id="rpmap"><div class="rpmsg">지도 불러오는 중…</div></div>' +
+  // 지도가 화면 전체, 그 위에 배너·건수 박스·가운데 재생 버튼·오른쪽 아래 메뉴 (v131, 드림라이더 방식)
+  // 지도는 #rpmapin(가로·세로 100%)에 그림: 네이버 지도가 상자 위치 방식을 바꿔도 크기가 0이 되지 않게
+  ov.innerHTML = '<div id="rpmap"><div id="rpmapin"><div class="rpmsg">지도 불러오는 중…</div></div></div>' +
+    '<div class="rptap" onclick="rpTap()"></div>' +
     '<div class="rpban">' + dLabel(d) + ' · ' + clock(plan.first) + ' ~ ' + clock(plan.last) + ' · ' + tot + '</div>' +
-    '<div class="rpbox"><div class="big" id="rpn">0/' + plan.N + '건</div><div class="small" id="rpsub">0km · 0분</div></div>' +
-    '<div class="rpctl"><div class="rpbar"><i id="rpbar"></i></div><div class="row">' +
-    '<button class="rpbtn" onclick="closeReplay()">✕</button>' +
-    '<button class="rpbtn wide" id="rpplay" onclick="rpToggle()">▶ 재생</button>' +
-    '<div class="rpseg" id="rpspd">' + [0.5, 1, 2].map(x => '<button data-s="' + x + '" onclick="rpSpeed(' + x + ')">' + x + '배</button>').join('') + '</div>' +
-    '<button class="rpbtn" id="rpsnd" onclick="rpSound()"></button>' +
-    '</div><button class="rpbtn rec" onclick="rpRecord()">● 영상 저장</button></div>';
+    '<div class="rpbox"><div class="rpbig" id="rpn">0/' + plan.N + '건</div><div class="rpsmall" id="rpsub">0km · 0분</div></div>' +
+    '<button class="rpplay" id="rpplay" onclick="rpToggle()" aria-label="재생"></button>' +
+    '<button class="rpround rpclose" onclick="closeReplay()" aria-label="닫기">✕</button>' +
+    '<div class="rpmenu" id="rpmenu"><div class="lbl">재생 속도</div><div class="rpseg" id="rpspd">' +
+    [0.5, 1, 2].map(x => '<button data-s="' + x + '" onclick="rpSpeed(' + x + ')">' + (x === 1 ? '1배' : x) + '</button>').join('') + '</div>' +
+    '<button class="it" id="rpsnd" onclick="rpSound()"></button>' +
+    '<button class="it" onclick="rpRestart()">↺ 처음부터</button>' +
+    '<button class="it rec" onclick="rpRecord()">● 영상 저장</button></div>' +
+    '<button class="rpround rpfab" id="rpfab" onclick="rpMenu()" aria-label="메뉴"></button>' +
+    '<div class="rpbar"><i id="rpbar"></i></div>';
   document.body.appendChild(ov);
   document.body.classList.add('rpopen');
   rpUi();
-  loadNaver(() => rpMap(), why => { const b = document.getElementById('rpmap'); if (b) mapFail(b, why); });
+  loadNaver(() => rpMap(), why => { const b = document.getElementById('rpmapin'); if (b) mapFail(b, why); });
   RP.raf = requestAnimationFrame(rpTick);
 }
 function closeReplay() {
@@ -275,17 +281,40 @@ function rpUi() {
   const R = RP; if (!R) return;
   const ov = document.getElementById('rpwrap'); if (!ov) return;
   ov.classList.toggle('recmode', !!R.rec);
-  const pl = document.getElementById('rpplay'); if (pl) pl.textContent = R.playing ? '❚❚ 일시정지' : (R.p >= R.plan.total ? '↺ 다시' : '▶ 재생');
+  ov.classList.toggle('playing', R.playing);
+  ov.classList.toggle('menuopen', !!R.menu && !R.rec);
+  const pl = document.getElementById('rpplay'); if (pl) pl.innerHTML = R.p >= R.plan.total && !R.playing ? '<b class="re">↺</b>' : '<b class="tri"></b>';
+  const fb = document.getElementById('rpfab'); if (fb) fb.innerHTML = R.menu ? '✕' : '<span class="rpburger"><span></span><span></span><span></span></span>';
   document.querySelectorAll('#rpspd button').forEach(b => b.classList.toggle('on', +b.dataset.s === R.speed));
-  const sn = document.getElementById('rpsnd'); if (sn) sn.textContent = R.sound ? '🔊' : '🔇';
+  const sn = document.getElementById('rpsnd'); if (sn) sn.textContent = R.sound ? '🔊 소리 켬' : '🔇 무음';
 }
 function rpToggle() {
   const R = RP; if (!R || R.rec) return;
   if (!R.playing && R.p >= R.plan.total) rpReset();
-  R.playing = !R.playing; R.lastT = 0; rpUi();
+  R.playing = !R.playing; R.lastT = 0; R.menu = false; rpUi();
 }
+/* 재생 중 화면을 톡: 일시정지 (지도는 재생 중 고정, 멈추면 움직일 수 있음) */
+function rpTap() {
+  const R = RP; if (!R || R.rec) return;
+  if (R.menu) { R.menu = false; rpUi(); return; }
+  if (R.playing) { R.playing = false; rpUi(); }
+}
+function rpMenu() { if (!RP || RP.rec) return; RP.menu = !RP.menu; rpUi(); }
+function rpRestart() { const R = RP; if (!R || R.rec) return; rpReset(); R.playing = true; R.lastT = 0; R.menu = false; rpUi(); }
 function rpSpeed(x) { if (!RP || RP.rec) return; RP.speed = x; rpUi(); }
 function rpSound() { if (!RP || RP.rec) return; RP.sound = !RP.sound; try { localStorage.setItem('rpSound', RP.sound ? '1' : '0'); } catch (e) {} rpUi(); }
+/* 화면 크기가 바뀌면(녹화 때 상태바를 숨김 등) 지도 크기·범위를 다시 맞춤 */
+function rpResize() {
+  const R = RP; if (!R || !R.map) return;
+  const box = document.getElementById('rpmapin'); if (!box) return;
+  try { R.map.setSize(new naver.maps.Size(box.clientWidth, box.clientHeight)); } catch (e) {}
+  rpFit();
+}
+function rpFit() {
+  const R = RP; if (!R || !R.map || !R.bounds) return;
+  R.map.fitBounds(R.bounds, { top: 140, right: 36, bottom: 90, left: 36 });
+}
+if (window.addEventListener) window.addEventListener('resize', () => { if (RP) setTimeout(rpResize, 120); });
 function rpCue(k) {
   const R = RP; if (!R || !R.sound) return;
   if (R.rec === 2) R.cues.push([Math.round(performance.now() - R.markT), k]);
@@ -299,14 +328,14 @@ function rpBadge(it, k, label) {
   return '<div class="' + (label ? 'rpl' : 'rpb') + '" style="background:' + c[0] + ';color:' + c[1] + '">' + txt + (k === 'pick' && it.bmart ? '<i>B</i>' : '') + '</div>';
 }
 function rpMap() {
-  const R = RP, box = document.getElementById('rpmap'); if (!R || !box) return;
+  const R = RP, box = document.getElementById('rpmapin'); if (!R || !box) return;
   const P = R.plan;
   const ll = P.pts.map(p => LL(p.lat, p.lng));
   P.items.forEach(it => ['pick', 'drop', 'cx'].forEach(k => { if (it[k]) ll.push(LL(it[k].lat, it[k].lng)); }));
   box.innerHTML = '';
   const map = new naver.maps.Map(box, { zoom: 14, center: ll.length ? ll[0] : LL(37.497, 127.027), scaleControl: false, mapDataControl: false });
   R.map = map;
-  if (ll.length) { const b = new naver.maps.LatLngBounds(); ll.forEach(x => b.extend(x)); map.fitBounds(b, { top: 150, right: 30, bottom: 170, left: 30 }); }
+  if (ll.length) { const b = new naver.maps.LatLngBounds(); ll.forEach(x => b.extend(x)); R.bounds = b; rpFit(); setTimeout(rpResize, 300); }
   else { const m = document.createElement('div'); m.className = 'rpmsg float'; m.textContent = '이날은 GPS 기록이 없어요'; box.appendChild(m); }
   // 끊긴 구간마다 선 하나
   R.lines = []; let cur = null;
@@ -394,7 +423,7 @@ function rpRecord() {
   if (!A.replayRecStart) return rpToast('이 버전에서는 영상 저장을 쓸 수 없어요');
   const sec = Math.round(RP_BASE / R.speed / 1000) + 3;
   if (!confirm('[영상 저장]\n\n곧 화면 녹화 동의 창이 떠요. 안드로이드 14 이상이면 \'Rider Log 앱만\'(단일 앱)을 골라 주세요. 알림·상태바가 찍히지 않아요.\n\n녹화가 시작되면 처음부터 끝까지 ' + R.speed + '배속으로 자동 재생돼요 (약 ' + sec + '초, ' + (R.sound ? '소리 있음' : '무음') + ').\n멈추려면 뒤로가기나 알림의 [중지]를 누르세요.')) return;
-  R.rec = 1; R.playing = false; rpReset(); rpUi();
+  R.rec = 1; R.playing = false; R.menu = false; rpReset(); rpUi();
   A.replayRecStart(JSON.stringify({ date: key(R.d), sound: R.sound }));
 }
 window.onReplayRec = function (o) {
