@@ -1,0 +1,143 @@
+// 타임라인 재생(v130) 계산: 운행 이어 붙이기·건너뛰기, 카운터, 경과 시간, 누적 거리, 좌표 추정, 빈 날.
+// 가짜 데이터만 쓴다.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { makePage, seoul } from './harness.mjs';
+import { baeminWeek } from './fixtures.mjs';
+
+const MIN = 60000, H = 3600000, DAY = 24 * H;
+const page = makePage({ now: seoul(2026, 12, 16, 12, 0) });
+
+/** 하루를 두 운행으로 쪼갠 가짜 날: 운행 사이 40분 쉼 + 취소·회수·B마트 + 좌표 없는 옛 기록 + 튄 GPS 점 */
+function sampleDay() {
+  const d = baeminWeek();
+  const s0 = d.shifts[0];
+  const from = seoul(2026, 11, 26, 6, 0), to = from + DAY;
+  const brkA = s0.start + 3 * H, brkB = brkA + 40 * MIN;
+  const shifts = [{ id: 1, start: s0.start, end: brkA }, { id: 2, start: brkB, end: s0.end }];
+  let events = d.events.filter(e => e.ts >= from && e.ts < to && !(e.ts > brkA && e.ts < brkB));
+  let id = 90000;
+  const ev = o => Object.assign({ id: id++, lat: null, lng: null, store: null, amount: null, note: null, source: 'auto', addr: null }, o);
+  const t0 = s0.start + 90 * 1000;
+  // 취소: 수락만 있고 픽업·완료 없음 (가게 도착까지는 함)
+  events.push(ev({ ts: t0, type: 'ACCEPT', note: '가짜취소가게 · 배민' }));
+  events.push(ev({ ts: t0 + 60000, type: 'ARRIVE', note: '가짜취소가게' }));
+  // 옛 기록: 좌표 없는 픽업·완료 (GPS에서 추정해야 함)
+  for (const e of events) if (e.type === 'DELIVER' || e.type === 'PICKUP' || e.type === 'ARRIVE') { if (e.id % 5 === 0) { e.lat = null; e.lng = null; } }
+  events.sort((a, b) => a.ts - b.ts);
+  // 회수·B마트 표시 (첫 두 수락)
+  const acc = events.filter(e => e.type === 'ACCEPT' && e.note && e.note.indexOf('가짜취소') < 0);
+  acc[1].note += ' #회수'; acc[2].note += ' #B마트';
+  // GPS: 운행 중 10초마다, 쉬는 동안·운행 밖은 없음. 중간에 혼자 튄 점 하나
+  const track = [];
+  for (const s of shifts) for (let t = s.start; t <= s.end; t += 10000) {
+    const k = (t - s0.start) / 10000;
+    track.push([t, 37.48 + 0.02 * Math.sin(k / 50), 127.02 + 0.02 * Math.cos(k / 70)]);
+  }
+  const spike = Math.floor(track.length / 3);
+  track[spike] = [track[spike][0], 37.9, 127.9];
+  // 주행 거리(시간대 버킷)는 GPS로 대충 만든 값 — 최종 누적 거리는 이 합과 같아야 함
+  const km = { [String(s0.start - s0.start % H)]: 51234 };
+  return { data: { shifts, events, stores: d.stores, storeMap: d.storeMap, km }, track, from, to, brkA, brkB, s0 };
+}
+
+function plan(x) {
+  page.ctx.__x = x;
+  return page.json('(() => { const p = replayPlan(__x.data, __x.track, __x.from, __x.to, ' + seoul(2026, 12, 16, 12, 0) + '); return p; })()');
+}
+
+test('여러 운행이 하루로 이어지고 운행 사이는 건너뜀', () => {
+  const x = sampleDay(), p = plan(x);
+  assert.equal(p.segs.length, 2);
+  assert.equal(p.total, (x.brkA - x.s0.start) + (x.s0.end - x.brkB));
+  assert.equal(p.first, x.s0.start); assert.equal(p.last, x.s0.end);
+  // 쉬는 동안의 시각은 재생 시각이 늘지 않음
+  page.ctx.__segs = p.segs;
+  const a = page.run('rpPlayOf(__segs, ' + x.brkA + ')'), b = page.run('rpPlayOf(__segs, ' + (x.brkA + 20 * MIN) + ')'), c = page.run('rpPlayOf(__segs, ' + x.brkB + ')');
+  assert.equal(a, b); assert.equal(b, c);
+  assert.equal(page.run('rpRealOf(__segs, ' + (a + 1000) + ')'), x.brkB + 1000);
+});
+
+test('카운터: N = 모든 건(취소·회수·B마트 포함), 끝 값 = N, 취소는 취소 시각에 +1', () => {
+  const x = sampleDay(), p = plan(x);
+  page.ctx.__x = x;
+  const trips = page.json('buildTrips(__x.data).length');
+  assert.equal(p.N, trips);
+  page.ctx.__p = p;
+  assert.equal(page.json('rpAt(__p, __p.total).n'), p.N);
+  assert.equal(page.json('rpAt(__p, 0).n'), 0);
+  const cx = p.items.filter(i => i.cancel);
+  assert.ok(cx.length >= 1, '취소 건이 있어야 함');
+  const t0 = x.s0.start + 90 * 1000;
+  const mine = cx.find(i => i.countTs === t0 + 60000);
+  assert.ok(mine, '취소는 마지막 기록(가게 도착) 시각에 셈');
+  assert.ok(p.items.some(i => i.kind === 'recall'), '회수 구분');
+  assert.ok(p.items.some(i => i.bmart), 'B마트 구분');
+  // 완료 건은 배달 완료 시각
+  const done = p.items.filter(i => !i.cancel && i.drop);
+  assert.ok(done.every(i => i.countTs === i.drop.ts));
+  // 취소 건엔 번호가 없고, 나머지는 1부터 차례로
+  const nos = p.items.filter(i => !i.cancel).map(i => i.no);
+  assert.deepEqual(nos, nos.map((_, k) => k + 1));
+});
+
+test('경과 시간 끝 값 = 실제 운행 시간 합, 누적 거리 끝 값 = 그날 주행 거리', () => {
+  const x = sampleDay(), p = plan(x);
+  page.ctx.__p = p; page.ctx.__x = x;
+  const a = page.json('rpAt(__p, __p.total)');
+  const work = page.json('stats(__x.data, __x.from, __x.to).work');
+  assert.equal(a.elapsed, work);
+  assert.ok(Math.abs(a.km - 51.234) < 1e-9, '누적 거리 ' + a.km);
+  // 중간값은 단조 증가, 쉬는 구간 앞뒤로 튀지 않음
+  let prev = -1, prevKm = -1;
+  for (let q = 0; q <= p.total; q += p.total / 400) { const v = page.json('rpAt(__p, ' + q + ')'); assert.ok(v.km >= prevKm - 1e-9 && v.elapsed >= prev); prev = v.elapsed; prevKm = v.km; }
+});
+
+test('튄 GPS 점은 빠지고, 좌표 없는 옛 기록은 가장 가까운 GPS 점에 찍힘', () => {
+  const x = sampleDay(), p = plan(x);
+  assert.ok(p.pts.every(q => q.lat < 37.6 && q.lng < 127.5), '튄 점이 남아 있음');
+  const est = p.items.flatMap(i => [i.pick, i.drop, i.cx]).filter(q => q && q.est);
+  assert.ok(est.length > 0, '추정 좌표가 있어야 함');
+  for (const q of est) {
+    const near = x.track.filter(t => t[1] < 37.6).reduce((a, t) => Math.abs(t[0] - q.ts) < Math.abs(a[0] - q.ts) ? t : a);
+    assert.ok(Math.abs(near[1] - q.lat) < 0.002 && Math.abs(near[2] - q.lng) < 0.002, '추정 위치가 그 시각 GPS와 멀어요');
+  }
+});
+
+test('재생 길이: 1배속 약 1분, 0.5배 약 2분, 2배 약 30초 (하루 길이와 무관)', () => {
+  const x = sampleDay(), p = plan(x);
+  const RP_BASE = page.run('RP_BASE');
+  for (const [sp, sec] of [[0.5, 120], [1, 60], [2, 30]]) {
+    const rate = sp * p.total / RP_BASE; // 재생 ms / 실제 ms
+    assert.equal(Math.round(p.total / rate / 1000), sec);
+  }
+});
+
+test('GPS 0개·주문 0건인 날도 죽지 않음', () => {
+  const x = sampleDay();
+  const noGps = plan(Object.assign({}, x, { track: [] }));
+  assert.equal(noGps.pts.length, 0); assert.ok(noGps.total > 0);
+  page.ctx.__p = noGps; assert.equal(page.json('rpAt(__p, __p.total / 2)').km, 0);
+  const empty = plan({ data: { shifts: x.data.shifts, events: [], stores: [], storeMap: {}, km: {} }, track: x.track, from: x.from, to: x.to });
+  assert.equal(empty.N, 0); assert.ok(empty.total > 0);
+  const none = plan({ data: { shifts: [], events: [], stores: [], storeMap: {}, km: {} }, track: [], from: x.from, to: x.to });
+  assert.equal(none.total, 0); assert.equal(none.N, 0);
+});
+
+test('지인용 GPS 미동의: 재생 버튼은 안내만', () => {
+  const sp = makePage({ now: seoul(2026, 12, 16, 12, 0), share: true });
+  sp.run('window.__msg = null; rpToast = m => { window.__msg = m; }; openReplay()');
+  assert.equal(sp.run('window.__msg'), 'GPS 기록이 없어요');
+  assert.equal(sp.run('RP'), null);
+});
+
+test('개인용 미리보기: 재생 화면이 열리고 닫힘', () => {
+  const pp = makePage({ now: seoul(2026, 12, 16, 12, 0) });
+  pp.run('window.__msg = null; rpToast = m => { window.__msg = m; }; st.routeDay = null; openReplay()');
+  assert.ok(pp.run('RP !== null') || pp.run('window.__msg') === '이날은 운행 기록이 없어요');
+  pp.run('rpSpeed(2); rpToggle(); rpTick(16); rpTick(40); closeReplay()');
+  assert.equal(pp.run('RP'), null);
+  assert.ok(pp.run("renderMap.toString().length > 0"));
+  pp.run("st.tab = 'map'; st.mapView = 'route'");
+  assert.ok(pp.run('renderRoute()').indexOf('타임라인 재생') >= 0);
+});

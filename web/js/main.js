@@ -12,6 +12,8 @@ function setTab(t, back) {
 }
 window.goBack = function () {
   try {
+    // 0. 타임라인 재생: 녹화 중이면 녹화만 멈추고, 아니면 재생 화면을 닫음
+    if (RP) { if (RP.rec) { if (A.replayRecStop) A.replayRecStop(false, '[]'); } else closeReplay(); return true; }
     // 1. 팝업·시트: JS가 직접 붙인 것 → 리포트 화면 → 상태값 시트 (맨 위부터 하나만)
     const own = [...document.body.children].filter(x => x.matches('.msheet, .modal'));
     if (own.length) {
