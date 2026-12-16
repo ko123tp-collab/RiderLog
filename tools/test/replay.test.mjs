@@ -141,3 +141,41 @@ test('개인용 미리보기: 재생 화면이 열리고 닫힘', () => {
   pp.run("st.tab = 'map'; st.mapView = 'route'");
   assert.ok(pp.run('renderRoute()').indexOf('타임라인 재생') >= 0);
 });
+
+test('v132 카메라: 따라가기는 동 단위(14~16단계), 처음·끝 연출, 길이', () => {
+  const x = sampleDay(), p = plan(x);
+  page.ctx.__p = p;
+  const cam = page.json('(() => { const c = rpCamTrack(__p, 412, 880); window.__cam = c; return { over: c.over, n: c.S.length, zmin: Math.min(...c.S.map(s => s.z)), zmax: Math.max(...c.S.map(s => s.z)) }; })()');
+  assert.equal(cam.n, 401);
+  assert.ok(cam.zmin >= 14 && cam.zmax <= 16, cam.zmin + '~' + cam.zmax);
+  assert.ok(cam.over.z <= cam.zmin + 1e-9, '전체 보기가 따라가기보다 넓어야 함');
+  // 1배속 따라가기 = 2.2초 + 60초 + 2.8초
+  assert.equal(page.run('(() => { const L = rpTL(1, "follow"); return L.I + L.D + L.O; })()'), 65000);
+  assert.equal(page.run('(() => { const L = rpTL(2, "all"); return L.I + L.D + L.O; })()'), 31500);
+  const fr = t => page.json('rpFrameAt(__p, window.__cam, 1, "follow", ' + t + ')');
+  assert.equal(fr(0).p, 0); assert.equal(fr(0).cam.z, cam.over.z);
+  assert.equal(fr(2200).phase, 'play'); assert.equal(fr(65000).p, p.total);
+  assert.equal(fr(65000).cam.z, cam.over.z);
+  let prev = -1;
+  for (let t = 0; t <= 65000; t += 500) { const f = fr(t); assert.ok(f.p >= prev); prev = f.p; assert.ok(f.cam.z >= cam.over.z - 1e-9 && f.cam.z <= 16); }
+  // 전체 보기는 카메라가 안 움직임
+  const a = page.json('rpFrameAt(__p, window.__cam, 1, "all", 10000).cam'), b = page.json('rpFrameAt(__p, window.__cam, 1, "all", 40000).cam');
+  assert.deepEqual(a, b);
+});
+
+test('v132 영상 모드: 장면을 끝까지 넘기면 카운터 N/N, 효과음 시각 기록', () => {
+  const x = sampleDay();
+  const payload = JSON.stringify({ data: x.data, track: x.track, from: x.from, to: x.to, date: '2026-11-26', speed: 2, view: 'follow', sound: true, now: seoul(2026, 12, 16, 12, 0) });
+  const vp = makePage({ now: seoul(2026, 12, 16, 12, 0), before: ctx => { ctx.__rpVideo = 1; ctx.RPV = { data: () => payload }; } });
+  assert.equal(vp.run('RP.video'), true);
+  const len = vp.json('JSON.parse(rpvInfo()).len');
+  assert.equal(len, 2200 + 30000 + 2800);
+  for (let t = 0; t <= len; t += 1000 / 30) vp.run('rpvFrame(' + t + ')');
+  vp.run('rpvFrame(' + len + ')');
+  const N = vp.run('RP.plan.N');
+  assert.equal(vp.run('rpAt(RP.plan, RP.p).n'), N);
+  const cues = JSON.parse(vp.run('rpvCues()'));
+  assert.equal(cues[0][1], 'start'); assert.equal(cues[cues.length - 1][1], 'end');
+  assert.ok(cues.every((c, i) => i === 0 || c[0] >= cues[i - 1][0]));
+  assert.equal(cues.filter(c => c[1] === 'drop').length, vp.run('RP.plan.items.filter(i => i.drop).length'));
+});

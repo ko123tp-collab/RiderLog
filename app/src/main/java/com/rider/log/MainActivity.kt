@@ -43,7 +43,6 @@ class MainActivity : Activity() {
         private const val REQ_PERM_ONLY = 11
         private const val REQ_EXPORT = 20
         private const val REQ_EXPORT_CAPTURE = 30
-        private const val REQ_REPLAY_REC = 40
         private const val REQ_REPLAY_PERM = 41
         // 업데이트는 공개 다운로드 저장소에서 (코드 저장소는 비공개). 앱마다 자기 APK 이름만 고름
         private const val REPO = "ko123tp-collab/riderlog-app"
@@ -83,7 +82,7 @@ class MainActivity : Activity() {
         if (BuildConfig.SHARE) { Auth.pairAsync(this); Report.schedule(this); Report.fetchAsync(this) { runOnUiThread { refreshWeb() } } }
         else FriendReports.fetchAsync(this) { runOnUiThread { refreshWeb() } }
         setContentView(web)
-        Replay.listener = { o -> onReplayState(o) }
+        Replay.listener = { o -> onReplayVideo(o) }
         // 네이버 지도 인증이 https://ko123tp-collab.github.io 주소로 등록되어 있어서, 그 주소에서 연 화면으로 띄움
         val html = assets.open("index.html").bufferedReader().use { it.readText() }
         web.loadDataWithBaseURL("https://ko123tp-collab.github.io/", html, "text/html", "utf-8", null)
@@ -257,12 +256,12 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        Replay.visible = true
         refreshWeb()
     }
 
     override fun onPause() {
-        // 타임라인 영상 녹화 중에 앱을 벗어나면(화면 꺼짐·전화·홈) 녹화를 멈추고 임시 파일을 지움
-        if (Replay.state == Replay.RECORDING) Replay.stop(this, false, "[]", "앱을 벗어나서 녹화를 멈췄어요")
+        Replay.visible = false
         // 게임 화면이 열려 있으면 저장하고 멈춤 (소리도 끔)
         if (::web.isInitialized) web.evaluateJavascript("window.onAppPause && window.onAppPause()", null)
         super.onPause()
@@ -308,8 +307,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         preview?.shutdown()
-        if (Replay.listener != null) Replay.listener = null
-        if (Replay.state == Replay.RECORDING) Replay.stop(this, false, "[]")
+        Replay.listener = null
         super.onDestroy()
     }
 
@@ -369,67 +367,16 @@ class MainActivity : Activity() {
 
     // ---------------- 타임라인 재생 영상 저장 (v130) ----------------
 
-    /** 녹화 중: 상태바·내비바 숨김(찍히지 않게) + 화면 켜 둠 */
-    @Suppress("DEPRECATION")
-    private fun replayBars(hide: Boolean) {
-        val f = View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-        val v = window.decorView
-        v.systemUiVisibility = if (hide) v.systemUiVisibility or f else v.systemUiVisibility and f.inv()
-        if (hide) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-    }
-
-    private fun onReplayState(o: JSONObject) {
-        val s = o.optString("state")
-        if (s != "start" && s != "saving") replayBars(false)
-        sendToWeb("onReplayRec", o)
-        if (s == "saved") {
-            val uri = Uri.parse(o.optString("uri"))
-            try {
-                val i = Intent(Intent.ACTION_SEND).setType("video/mp4").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                startActivity(Intent.createChooser(i, "타임라인 영상 공유"))
-            } catch (e: Exception) {}
-        }
-    }
-
-    private fun replayAsk() {
-        if (Build.VERSION.SDK_INT < 29 && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
-            Replay.state = Replay.IDLE
-            requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), REQ_REPLAY_PERM)
-            sendToWeb("onReplayRec", JSONObject().put("state", "denied").put("msg", "갤러리 저장 권한을 허용한 뒤 다시 눌러 주세요"))
-            return
-        }
-        if (Replay.freeBytes(this) < 300_000_000L) {
-            Replay.state = Replay.IDLE
-            sendToWeb("onReplayRec", JSONObject().put("state", "fail").put("msg", "저장 공간이 부족해요 (300MB 이상 비워 주세요)"))
-            return
-        }
-        replayBars(true)
-        try {
-            val mpm = getSystemService(android.media.projection.MediaProjectionManager::class.java)
-            startActivityForResult(mpm.createScreenCaptureIntent(), REQ_REPLAY_REC)
-        } catch (e: Exception) {
-            Replay.state = Replay.IDLE; replayBars(false)
-            sendToWeb("onReplayRec", JSONObject().put("state", "fail").put("msg", "화면 녹화를 쓸 수 없는 폰이에요"))
+    /** 타임라인 영상(ReplayVideoService) 진행 알림: 화면에 안내, 저장되면 앱을 보고 있을 때 공유 창 */
+    private fun onReplayVideo(o: JSONObject) {
+        sendToWeb("onReplayVideo", o)
+        if (o.optString("state") == "saved" && Replay.visible) {
+            try { startActivity(Replay.shareIntent(Uri.parse(o.optString("uri")))) } catch (e: Exception) {}
         }
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == REQ_REPLAY_REC) {
-            if (resultCode == RESULT_OK && data != null) {
-                try {
-                    startForegroundService(Intent(this, ReplayRecService::class.java).setAction(ReplayRecService.START).putExtra("code", resultCode).putExtra("data", data))
-                } catch (e: Exception) {
-                    Replay.state = Replay.IDLE; replayBars(false)
-                    sendToWeb("onReplayRec", JSONObject().put("state", "fail").put("msg", "녹화를 시작하지 못했어요"))
-                }
-            } else {
-                Replay.state = Replay.IDLE; replayBars(false)
-                sendToWeb("onReplayRec", JSONObject().put("state", "denied").put("msg", "화면 녹화를 허용하지 않아 저장하지 않았어요"))
-            }
-            return
-        }
         val uri = data?.data
         if (requestCode == REQ_EXPORT_CAPTURE && resultCode == RESULT_OK && uri != null) {
             Thread {
@@ -467,25 +414,19 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun replayCue(kind: String) = ReplaySound.play(kind)
 
-        /** 타임라인 영상 저장 시작: {date, sound} → 동의 창 → onReplayRec({state:'start'}) */
+        /** 타임라인 영상 만들기 (v132): {date, from, to, speed, view, sound} → ok | busy | space | perm */
         @JavascriptInterface
-        fun replayRecStart(json: String) {
-            if (Replay.state != Replay.IDLE) return
-            val o = try { JSONObject(json) } catch (e: Exception) { JSONObject() }
-            Replay.date = o.optString("date").filter { it.isDigit() || it == '-' }.take(10)
-            Replay.sound = o.optBoolean("sound", true)
-            Replay.state = Replay.ASKING
-            runOnUiThread { replayAsk() }
-        }
-
-        /** JS가 0/N에서 재생을 시작한 순간 (효과음 시각의 기준) */
-        @JavascriptInterface
-        fun replayRecMark() { Replay.mark = android.os.SystemClock.elapsedRealtime() }
-
-        /** 끝까지 재생됨(ok) 또는 중지 */
-        @JavascriptInterface
-        fun replayRecStop(ok: Boolean, cues: String) {
-            if (Replay.state == Replay.RECORDING) Replay.stop(this@MainActivity, ok, cues, if (ok) null else "녹화를 멈췄어요")
+        fun replayVideo(json: String): String {
+            if (ReplayVideoService.busy) return "busy"
+            if (Build.VERSION.SDK_INT < 29 && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+                runOnUiThread { requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), REQ_REPLAY_PERM) }
+                return "perm"
+            }
+            if (Replay.freeBytes(this@MainActivity) < 300_000_000L) return "space"
+            return try {
+                startForegroundService(Intent(this@MainActivity, ReplayVideoService::class.java).setAction(ReplayVideoService.START).putExtra("json", json))
+                "ok"
+            } catch (e: Exception) { "fail" }
         }
 
         @JavascriptInterface

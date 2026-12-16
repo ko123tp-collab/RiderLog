@@ -12,8 +12,8 @@ function setTab(t, back) {
 }
 window.goBack = function () {
   try {
-    // 0. 타임라인 재생: 녹화 중이면 녹화만 멈추고, 아니면 재생 화면을 닫음
-    if (RP) { if (RP.rec) { if (A.replayRecStop) A.replayRecStop(false, '[]'); } else closeReplay(); return true; }
+    // 0. 타임라인 재생: 메뉴가 열려 있으면 메뉴만, 아니면 재생 화면을 닫음
+    if (RP) { if (RP.menu) { RP.menu = false; rpUi(); } else closeReplay(); return true; }
     // 1. 팝업·시트: JS가 직접 붙인 것 → 리포트 화면 → 상태값 시트 (맨 위부터 하나만)
     const own = [...document.body.children].filter(x => x.matches('.msheet, .modal'));
     if (own.length) {
@@ -89,10 +89,13 @@ window.refresh = function () {
   render();
 };
 window.onUpdateInfo = function (info) { st.update = info; if (st.tab === 'home' || st.tab === 'settings') render(); };
-if (A.checkUpdate) A.checkUpdate();
-if (A.rpgLoad) loadRpgCode().then(() => { if (st.tab === 'home') render(); }).catch(() => {});
-document.getElementById('nav').addEventListener('click', e => { const b = e.target.closest('button'); if (b) setTab(b.dataset.tab); });
-setInterval(() => { if (st.tab === 'home' && !st.repOpen) render(); }, 30000);
-render();
-loadNotes();
-
+// 타임라인 영상 만들기 전용 화면(ReplayVideo가 띄움)이면 앱 화면 대신 영상 장면만 준비 (v132)
+if (window.__rpVideo) rpVideoBoot();
+else {
+  if (A.checkUpdate) A.checkUpdate();
+  if (A.rpgLoad) loadRpgCode().then(() => { if (st.tab === 'home') render(); }).catch(() => {});
+  document.getElementById('nav').addEventListener('click', e => { const b = e.target.closest('button'); if (b) setTab(b.dataset.tab); });
+  setInterval(() => { if (st.tab === 'home' && !st.repOpen) render(); }, 30000);
+  render();
+  loadNotes();
+}

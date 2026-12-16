@@ -5,8 +5,8 @@
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
-    <!-- 타임라인 영상 저장: 화면 녹화용 포그라운드 서비스 (v130) -->
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <!-- 타임라인 영상 만들기: 장면을 한 장씩 그리는 포그라운드 서비스 (v132, 화면 녹화 방식은 뺌) -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <!-- 안드로이드 9 이하에서 갤러리에 영상 저장 -->
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
@@ -42,9 +42,9 @@
             android:foregroundServiceType="location" />
 
         <service
-            android:name=".ReplayRecService"
+            android:name=".ReplayVideoService"
             android:exported="false"
-            android:foregroundServiceType="mediaProjection" />
+            android:foregroundServiceType="dataSync" />
 
         <service
             android:name=".ScreenReaderService"
