@@ -263,33 +263,45 @@
   .catbar .v { width: 78px; text-align: right; font-weight: 800; flex: none; }
   .pips { display: flex; gap: 4px; margin-top: 8px; } .pips i { flex: 1; height: 6px; border-radius: 3px; background: var(--line); } .pips i.on { background: var(--ok); }
 
-/* 타임라인 재생 (v130) */
+/* 타임라인 재생 (v130, v131 지도 위 오버레이) */
 body.rpopen { overflow: hidden; }
-#rpwrap { position: fixed; inset: 0; z-index: 9000; background: #0B0D12; color: #fff; }
+#rpwrap { position: fixed; inset: 0; z-index: 9000; background: #E9ECEF; color: #fff; overflow: hidden; }
 #rpmap { position: absolute; inset: 0; }
-.rpmsg { position: absolute; inset: 0; display: grid; place-items: center; color: #9CA3AF; font-size: 13px; }
+#rpmapin { width: 100%; height: 100%; }
+.rpmsg { position: absolute; inset: 0; display: grid; place-items: center; color: #6B7280; font-size: 13px; }
 .rpmsg.float { inset: auto 0 45% 0; z-index: 20; pointer-events: none; font-weight: 700; color: #111; text-shadow: 0 0 4px #fff; }
-.rpban, .rpbox { position: absolute; z-index: 30; background: rgba(17,17,17,0.85); color: #fff; border-radius: 14px; box-shadow: 0 4px 16px rgba(0,0,0,.35); }
-.rpban { top: calc(12px + env(safe-area-inset-top)); left: 12px; right: 12px; padding: 11px 14px; font-size: 15px; font-weight: 700; text-align: center; letter-spacing: -0.3px; }
+.rptap { position: absolute; inset: 0; z-index: 25; display: none; }
+#rpwrap.playing .rptap, #rpwrap.menuopen .rptap { display: block; }
+.rpban, .rpbox { position: absolute; z-index: 30; background: rgba(17,17,17,0.85); color: #fff; box-shadow: 0 4px 14px rgba(0,0,0,.25); pointer-events: none; }
+.rpban { top: calc(12px + env(safe-area-inset-top)); left: 12px; right: 12px; border-radius: 14px; padding: 11px 12px; font-size: 15px; font-weight: 700; text-align: center; letter-spacing: -0.4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rpban .amb { color: #FFB020; }
-.rpbox { top: calc(66px + env(safe-area-inset-top)); left: 12px; padding: 9px 14px 10px; min-width: 120px; }
-.rpbox .big { font-size: 30px; font-weight: 900; letter-spacing: -0.5px; line-height: 1.15; }
-.rpbox .small { font-size: 12.5px; color: #D1D5DB; margin-top: 2px; font-weight: 600; }
-.rpctl { position: absolute; z-index: 30; left: 10px; right: 10px; bottom: calc(12px + env(safe-area-inset-bottom)); background: rgba(17,17,17,0.85); border-radius: 16px; padding: 10px; box-shadow: 0 4px 16px rgba(0,0,0,.35); }
-.rpctl .row { display: flex; gap: 6px; align-items: center; margin: 8px 0; }
-.rpbar { height: 4px; border-radius: 2px; background: rgba(255,255,255,.18); overflow: hidden; }
-.rpbar i { display: block; height: 100%; width: 0; background: #3B82F6; }
-.rpbtn { border: 0; background: rgba(255,255,255,.12); color: #fff; border-radius: 11px; height: 40px; min-width: 42px; padding: 0 10px; font-size: 14px; font-weight: 800; }
-.rpbtn.wide { flex: 1; }
-.rpbtn.rec { width: 100%; background: #FF5A5F; }
-.rpseg { display: flex; background: rgba(255,255,255,.08); border-radius: 11px; padding: 3px; }
-.rpseg button { border: 0; background: none; color: #D1D5DB; font-size: 13px; font-weight: 800; padding: 0 9px; height: 34px; border-radius: 9px; }
+.rpbox { top: calc(68px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); border-radius: 14px; padding: 8px 18px 9px; text-align: center; min-width: 120px; }
+.rpbox .rpbig { font-size: 30px; font-weight: 900; letter-spacing: -0.6px; line-height: 1.1; }
+.rpbox .rpsmall { font-size: 13px; color: #D1D5DB; margin-top: 3px; font-weight: 600; white-space: nowrap; }
+.rpplay { position: absolute; z-index: 31; left: 50%; top: 58%; width: 76px; height: 76px; margin: -38px 0 0 -38px; border-radius: 50%; border: 0; padding: 0; background: rgba(17,17,17,0.55); display: grid; place-items: center; transition: opacity .25s, transform .25s; }
+.rpplay .tri { display: block; width: 0; height: 0; margin-left: 6px; border-style: solid; border-width: 15px 0 15px 25px; border-color: transparent transparent transparent #fff; }
+.rpplay .re { color: #fff; font-size: 34px; line-height: 1; font-weight: 700; }
+#rpwrap.playing .rpplay { opacity: 0; transform: scale(.85); pointer-events: none; }
+.rpround { position: absolute; z-index: 32; border: 0; padding: 0; border-radius: 50%; display: grid; place-items: center; color: #fff; font-size: 17px; font-weight: 800; box-shadow: 0 3px 12px rgba(0,0,0,.3); }
+.rpclose { left: 14px; bottom: calc(20px + env(safe-area-inset-bottom)); width: 40px; height: 40px; background: rgba(17,17,17,0.6); }
+.rpfab { right: 14px; bottom: calc(18px + env(safe-area-inset-bottom)); width: 50px; height: 50px; background: rgba(17,17,17,0.85); }
+#rpwrap.menuopen .rpfab { background: #fff; color: #111; }
+.rpburger { display: grid; gap: 4px; } .rpburger span { display: block; width: 18px; height: 2px; border-radius: 1px; background: #fff; }
+.rpmenu { position: absolute; z-index: 32; right: 14px; bottom: calc(78px + env(safe-area-inset-bottom)); width: 188px; background: rgba(17,17,17,0.92); border-radius: 16px; padding: 12px; box-shadow: 0 6px 20px rgba(0,0,0,.35); opacity: 0; transform: translateY(8px) scale(.97); transform-origin: bottom right; pointer-events: none; transition: opacity .18s, transform .18s; }
+#rpwrap.menuopen .rpmenu { opacity: 1; transform: none; pointer-events: auto; }
+.rpmenu .lbl { font-size: 12px; color: #9CA3AF; font-weight: 700; margin: 0 2px 6px; }
+.rpseg { display: flex; gap: 4px; margin-bottom: 8px; }
+.rpseg button { flex: 1; border: 0; background: rgba(255,255,255,.1); color: #E5E7EB; font-size: 13px; font-weight: 800; height: 34px; border-radius: 9px; }
 .rpseg button.on { background: #fff; color: #111; }
-#rpwrap.recmode .rpctl { display: none; }
+.rpmenu .it { display: block; width: 100%; text-align: left; border: 0; border-top: 1px solid rgba(255,255,255,.12); background: none; color: #fff; font-size: 14px; font-weight: 700; padding: 11px 4px; }
+.rpmenu .it.rec { color: #FF8A8D; }
+.rpbar { position: absolute; z-index: 30; left: 0; right: 0; bottom: 0; height: 3px; background: rgba(0,0,0,.12); pointer-events: none; }
+.rpbar i { display: block; height: 100%; width: 0; background: #3B82F6; }
+#rpwrap.recmode .rpplay, #rpwrap.recmode .rpround, #rpwrap.recmode .rpmenu, #rpwrap.recmode .rpbar { display: none; }
 .rpm { position: relative; width: 0; height: 0; }
 .rpm > * { position: absolute; left: 0; top: 0; transform: translate(-50%, -50%); }
-.rpb { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font: 800 12px/1 sans-serif; border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.4); }
-.rpl { white-space: nowrap; padding: 5px 9px; border-radius: 9px; font: 800 13px/1 sans-serif; border: 2px solid #fff; box-shadow: 0 2px 8px rgba(0,0,0,.45); }
+.rpb { min-width: 24px; height: 24px; box-sizing: border-box; padding: 0 5px; border-radius: 7px; display: grid; place-items: center; font: 800 13px/1 sans-serif; border: 2px solid #fff; box-shadow: 0 1px 5px rgba(0,0,0,.4); }
+.rpl { white-space: nowrap; padding: 6px 9px; border-radius: 8px; font: 800 13px/1 sans-serif; border: 2px solid #fff; box-shadow: 0 2px 8px rgba(0,0,0,.45); }
 .rpb i, .rpl i { position: absolute; right: -6px; top: -6px; width: 14px; height: 14px; border-radius: 50%; background: #2AC1BC; color: #fff; font: 900 9px/14px sans-serif; font-style: normal; text-align: center; border: 1px solid #fff; }
 .rpc { width: 16px; height: 16px; border-radius: 50%; background: #FF5A5F; border: 3px solid #fff; box-shadow: 0 0 0 0 rgba(255,90,95,.6); animation: rppulse 1.4s infinite; }
 @keyframes rppulse { 0% { box-shadow: 0 0 0 0 rgba(255,90,95,.6); } 70% { box-shadow: 0 0 0 14px rgba(255,90,95,0); } 100% { box-shadow: 0 0 0 0 rgba(255,90,95,0); } }
@@ -1963,7 +1975,7 @@ function openReplay() {
   try { plan = replayPlan(load(f, t), JSON.parse(A.getTrack(String(f), String(t))), f, t, Date.now()); } catch (e) { return rpToast('재생을 준비하지 못했어요'); }
   if (!plan.total) return rpToast('이날은 운행 기록이 없어요');
   closeReplay();
-  RP = { d, plan, p: 0, speed: 1, playing: false, rec: 0, sound: rpSoundOn(), map: null, lastT: 0, ev: 0, marks: [], live: [], cues: [], markT: 0, ui: {} };
+  RP = { d, plan, p: 0, speed: 1, playing: false, rec: 0, menu: false, sound: rpSoundOn(), map: null, lastT: 0, ev: 0, marks: [], live: [], cues: [], markT: 0, ui: {} };
   // 지나가며 찍을 일: 픽업·전달·취소 (재생 시각 순)
   const evs = [];
   plan.items.forEach(it => { if (it.pick) evs.push({ p: it.pick.p, k: 'pick', it }); if (it.drop) evs.push({ p: it.drop.p, k: 'drop', it }); if (it.cx) evs.push({ p: it.cx.p, k: 'cancel', it }); });
@@ -1971,19 +1983,25 @@ function openReplay() {
   RP.evs = evs;
   const ov = document.createElement('div'); ov.id = 'rpwrap';
   const tot = '<b class="amb">' + hm(plan.total) + '</b>';
-  ov.innerHTML = '<div id="rpmap"><div class="rpmsg">지도 불러오는 중…</div></div>' +
+  // 지도가 화면 전체, 그 위에 배너·건수 박스·가운데 재생 버튼·오른쪽 아래 메뉴 (v131, 드림라이더 방식)
+  // 지도는 #rpmapin(가로·세로 100%)에 그림: 네이버 지도가 상자 위치 방식을 바꿔도 크기가 0이 되지 않게
+  ov.innerHTML = '<div id="rpmap"><div id="rpmapin"><div class="rpmsg">지도 불러오는 중…</div></div></div>' +
+    '<div class="rptap" onclick="rpTap()"></div>' +
     '<div class="rpban">' + dLabel(d) + ' · ' + clock(plan.first) + ' ~ ' + clock(plan.last) + ' · ' + tot + '</div>' +
-    '<div class="rpbox"><div class="big" id="rpn">0/' + plan.N + '건</div><div class="small" id="rpsub">0km · 0분</div></div>' +
-    '<div class="rpctl"><div class="rpbar"><i id="rpbar"></i></div><div class="row">' +
-    '<button class="rpbtn" onclick="closeReplay()">✕</button>' +
-    '<button class="rpbtn wide" id="rpplay" onclick="rpToggle()">▶ 재생</button>' +
-    '<div class="rpseg" id="rpspd">' + [0.5, 1, 2].map(x => '<button data-s="' + x + '" onclick="rpSpeed(' + x + ')">' + x + '배</button>').join('') + '</div>' +
-    '<button class="rpbtn" id="rpsnd" onclick="rpSound()"></button>' +
-    '</div><button class="rpbtn rec" onclick="rpRecord()">● 영상 저장</button></div>';
+    '<div class="rpbox"><div class="rpbig" id="rpn">0/' + plan.N + '건</div><div class="rpsmall" id="rpsub">0km · 0분</div></div>' +
+    '<button class="rpplay" id="rpplay" onclick="rpToggle()" aria-label="재생"></button>' +
+    '<button class="rpround rpclose" onclick="closeReplay()" aria-label="닫기">✕</button>' +
+    '<div class="rpmenu" id="rpmenu"><div class="lbl">재생 속도</div><div class="rpseg" id="rpspd">' +
+    [0.5, 1, 2].map(x => '<button data-s="' + x + '" onclick="rpSpeed(' + x + ')">' + (x === 1 ? '1배' : x) + '</button>').join('') + '</div>' +
+    '<button class="it" id="rpsnd" onclick="rpSound()"></button>' +
+    '<button class="it" onclick="rpRestart()">↺ 처음부터</button>' +
+    '<button class="it rec" onclick="rpRecord()">● 영상 저장</button></div>' +
+    '<button class="rpround rpfab" id="rpfab" onclick="rpMenu()" aria-label="메뉴"></button>' +
+    '<div class="rpbar"><i id="rpbar"></i></div>';
   document.body.appendChild(ov);
   document.body.classList.add('rpopen');
   rpUi();
-  loadNaver(() => rpMap(), why => { const b = document.getElementById('rpmap'); if (b) mapFail(b, why); });
+  loadNaver(() => rpMap(), why => { const b = document.getElementById('rpmapin'); if (b) mapFail(b, why); });
   RP.raf = requestAnimationFrame(rpTick);
 }
 function closeReplay() {
@@ -1999,17 +2017,40 @@ function rpUi() {
   const R = RP; if (!R) return;
   const ov = document.getElementById('rpwrap'); if (!ov) return;
   ov.classList.toggle('recmode', !!R.rec);
-  const pl = document.getElementById('rpplay'); if (pl) pl.textContent = R.playing ? '❚❚ 일시정지' : (R.p >= R.plan.total ? '↺ 다시' : '▶ 재생');
+  ov.classList.toggle('playing', R.playing);
+  ov.classList.toggle('menuopen', !!R.menu && !R.rec);
+  const pl = document.getElementById('rpplay'); if (pl) pl.innerHTML = R.p >= R.plan.total && !R.playing ? '<b class="re">↺</b>' : '<b class="tri"></b>';
+  const fb = document.getElementById('rpfab'); if (fb) fb.innerHTML = R.menu ? '✕' : '<span class="rpburger"><span></span><span></span><span></span></span>';
   document.querySelectorAll('#rpspd button').forEach(b => b.classList.toggle('on', +b.dataset.s === R.speed));
-  const sn = document.getElementById('rpsnd'); if (sn) sn.textContent = R.sound ? '🔊' : '🔇';
+  const sn = document.getElementById('rpsnd'); if (sn) sn.textContent = R.sound ? '🔊 소리 켬' : '🔇 무음';
 }
 function rpToggle() {
   const R = RP; if (!R || R.rec) return;
   if (!R.playing && R.p >= R.plan.total) rpReset();
-  R.playing = !R.playing; R.lastT = 0; rpUi();
+  R.playing = !R.playing; R.lastT = 0; R.menu = false; rpUi();
 }
+/* 재생 중 화면을 톡: 일시정지 (지도는 재생 중 고정, 멈추면 움직일 수 있음) */
+function rpTap() {
+  const R = RP; if (!R || R.rec) return;
+  if (R.menu) { R.menu = false; rpUi(); return; }
+  if (R.playing) { R.playing = false; rpUi(); }
+}
+function rpMenu() { if (!RP || RP.rec) return; RP.menu = !RP.menu; rpUi(); }
+function rpRestart() { const R = RP; if (!R || R.rec) return; rpReset(); R.playing = true; R.lastT = 0; R.menu = false; rpUi(); }
 function rpSpeed(x) { if (!RP || RP.rec) return; RP.speed = x; rpUi(); }
 function rpSound() { if (!RP || RP.rec) return; RP.sound = !RP.sound; try { localStorage.setItem('rpSound', RP.sound ? '1' : '0'); } catch (e) {} rpUi(); }
+/* 화면 크기가 바뀌면(녹화 때 상태바를 숨김 등) 지도 크기·범위를 다시 맞춤 */
+function rpResize() {
+  const R = RP; if (!R || !R.map) return;
+  const box = document.getElementById('rpmapin'); if (!box) return;
+  try { R.map.setSize(new naver.maps.Size(box.clientWidth, box.clientHeight)); } catch (e) {}
+  rpFit();
+}
+function rpFit() {
+  const R = RP; if (!R || !R.map || !R.bounds) return;
+  R.map.fitBounds(R.bounds, { top: 140, right: 36, bottom: 90, left: 36 });
+}
+if (window.addEventListener) window.addEventListener('resize', () => { if (RP) setTimeout(rpResize, 120); });
 function rpCue(k) {
   const R = RP; if (!R || !R.sound) return;
   if (R.rec === 2) R.cues.push([Math.round(performance.now() - R.markT), k]);
@@ -2023,14 +2064,14 @@ function rpBadge(it, k, label) {
   return '<div class="' + (label ? 'rpl' : 'rpb') + '" style="background:' + c[0] + ';color:' + c[1] + '">' + txt + (k === 'pick' && it.bmart ? '<i>B</i>' : '') + '</div>';
 }
 function rpMap() {
-  const R = RP, box = document.getElementById('rpmap'); if (!R || !box) return;
+  const R = RP, box = document.getElementById('rpmapin'); if (!R || !box) return;
   const P = R.plan;
   const ll = P.pts.map(p => LL(p.lat, p.lng));
   P.items.forEach(it => ['pick', 'drop', 'cx'].forEach(k => { if (it[k]) ll.push(LL(it[k].lat, it[k].lng)); }));
   box.innerHTML = '';
   const map = new naver.maps.Map(box, { zoom: 14, center: ll.length ? ll[0] : LL(37.497, 127.027), scaleControl: false, mapDataControl: false });
   R.map = map;
-  if (ll.length) { const b = new naver.maps.LatLngBounds(); ll.forEach(x => b.extend(x)); map.fitBounds(b, { top: 150, right: 30, bottom: 170, left: 30 }); }
+  if (ll.length) { const b = new naver.maps.LatLngBounds(); ll.forEach(x => b.extend(x)); R.bounds = b; rpFit(); setTimeout(rpResize, 300); }
   else { const m = document.createElement('div'); m.className = 'rpmsg float'; m.textContent = '이날은 GPS 기록이 없어요'; box.appendChild(m); }
   // 끊긴 구간마다 선 하나
   R.lines = []; let cur = null;
@@ -2118,7 +2159,7 @@ function rpRecord() {
   if (!A.replayRecStart) return rpToast('이 버전에서는 영상 저장을 쓸 수 없어요');
   const sec = Math.round(RP_BASE / R.speed / 1000) + 3;
   if (!confirm('[영상 저장]\n\n곧 화면 녹화 동의 창이 떠요. 안드로이드 14 이상이면 \'Rider Log 앱만\'(단일 앱)을 골라 주세요. 알림·상태바가 찍히지 않아요.\n\n녹화가 시작되면 처음부터 끝까지 ' + R.speed + '배속으로 자동 재생돼요 (약 ' + sec + '초, ' + (R.sound ? '소리 있음' : '무음') + ').\n멈추려면 뒤로가기나 알림의 [중지]를 누르세요.')) return;
-  R.rec = 1; R.playing = false; rpReset(); rpUi();
+  R.rec = 1; R.playing = false; R.menu = false; rpReset(); rpUi();
   A.replayRecStart(JSON.stringify({ date: key(R.d), sound: R.sound }));
 }
 window.onReplayRec = function (o) {
