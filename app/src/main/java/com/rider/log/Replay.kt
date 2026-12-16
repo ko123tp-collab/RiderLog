@@ -273,6 +273,7 @@ class ReplayVideoService : Service() {
             Replay.dir(ctx).listFiles()?.forEach { it.delete() }
             val sc = JSONObject(scriptFile(ctx).readText())
             val d = ReplayFrameDrawer(sc)
+            val sec = { ms: Long -> String.format(java.util.Locale.US, "%.0f", ms / 1000.0) }
             // 1) 지도 조각 받기 (8개씩 동시에)
             val t0 = SystemClock.elapsedRealtime()
             val keys = d.neededTiles()
@@ -282,66 +283,149 @@ class ReplayVideoService : Service() {
             pool.shutdown(); pool.awaitTermination(5, java.util.concurrent.TimeUnit.MINUTES)
             val tileMs = SystemClock.elapsedRealtime() - t0
             if (cancel) { done("cancel", "영상 만들기를 취소했어요"); return }
-            // 2) 그리기(이 스레드) + 압축(다른 스레드) 동시에. 비트맵 3장을 돌려 씀
+            // 2) 소리를 먼저 한 번에 압축 (v138: 잘게 쪼개 기다리던 방식이라 37초 걸렸음)
+            val s0 = SystemClock.elapsedRealtime()
+            val aac = if (sound) try { ReplaySound.encodeAac(ReplaySound.track(sc.optJSONArray("cues")?.toString() ?: "[]", 0, d.frames * 1000L / d.fps)) } catch (e: Exception) { null } else null
+            val sndMs = SystemClock.elapsedRealtime() - s0
+            // 3) 장면 그리기 + 압축: 그래픽칩으로 압축기 그림판에 바로 그림. 안 되는 폰이면 예전 방식(호환 모드)
             val sz = Replay.videoSize()
-            val enc = FrameEncoder(sz[0], sz[1], d.fps, File(Replay.dir(ctx), "video.mp4"))
-            val free = java.util.concurrent.ArrayBlockingQueue<Bitmap>(3)
-            repeat(3) { free.put(Bitmap.createBitmap(sz[0], sz[1], Bitmap.Config.ARGB_8888)) }
-            val full = java.util.concurrent.ArrayBlockingQueue<Pair<Int, Bitmap>>(3)
-            var encMs = 0L
-            var encErr: Exception? = null
-            val encT = Thread {
-                try {
-                    while (true) {
-                        val (i, b) = full.take()
-                        if (i < 0) break
-                        val a = SystemClock.elapsedRealtime()
-                        enc.encode(b, i)
-                        encMs += SystemClock.elapsedRealtime() - a
-                        free.put(b)
-                    }
-                } catch (e: Exception) { encErr = e; free.offer(Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)) }
+            val out = File(Replay.dir(ctx), "video.mp4")
+            val r0 = SystemClock.elapsedRealtime()
+            var mode = "그래픽칩"
+            val gpuOk = try { gpuRender(d, sz, out, aac); true } catch (e: Exception) { if (cancel) false else { out.delete(); false } }
+            if (cancel) { done("cancel", "영상 만들기를 취소했어요"); return }
+            var final = out
+            if (!gpuOk) {
+                mode = "호환 모드"
+                val err = cpuRender(d, sz, out)
+                if (cancel) { done("cancel", "영상 만들기를 취소했어요"); return }
+                if (err != null) { done("fail", "영상을 만들다 멈췄어요 ($err)"); return }
+                if (aac != null) {
+                    val mixed = File(Replay.dir(ctx), "mix.mp4")
+                    try { ReplaySound.mux(out, aac, mixed); final = mixed } catch (e: Exception) { mixed.delete() }
+                }
             }
-            encT.start()
-            var drawMs = 0L
-            var lastPct = -1
-            for (i in 0 until d.frames) {
-                if (cancel || encErr != null) break
-                val b = free.take()
-                if (b.width != sz[0]) break
-                val a = SystemClock.elapsedRealtime()
-                d.draw(Canvas(b), i, sz[0], sz[1])
-                drawMs += SystemClock.elapsedRealtime() - a
-                full.put(i to b)
-                val pct = (i + 1) * 100 / d.frames
-                if (pct != lastPct && pct % 2 == 0) { lastPct = pct; progress("$pct% · 다른 앱을 써도 돼요", pct) }
-            }
-            full.put(Pair(-1, Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)))
-            encT.join()
-            if (cancel) { enc.release(); done("cancel", "영상 만들기를 취소했어요"); return }
-            if (encErr != null) { enc.release(); done("fail", "영상을 만들다 멈췄어요 (" + encErr!!.javaClass.simpleName + ")"); return }
-            val ef = SystemClock.elapsedRealtime()
-            enc.finish(d.frames - 1)
-            encMs += SystemClock.elapsedRealtime() - ef
-            // 3) 소리 넣기 → 갤러리
-            val v = File(Replay.dir(ctx), "video.mp4")
-            if (Replay.freeBytes(ctx) < v.length() * 2 + 20_000_000) throw java.io.IOException("ENOSPC")
-            var out = v
-            val m0 = SystemClock.elapsedRealtime()
-            if (sound) {
-                val mixed = File(Replay.dir(ctx), "mix.mp4")
-                try { ReplaySound.mux(v, ReplaySound.track(sc.optJSONArray("cues")?.toString() ?: "[]", 0, d.frames * 1000L / d.fps), mixed); out = mixed } catch (e: Exception) { mixed.delete() }
-            }
-            val uri = Replay.saveToGallery(ctx, out, "RiderLog_" + date.ifBlank { "video" } + ".mp4")
+            val renderMs = SystemClock.elapsedRealtime() - r0
+            if (Replay.freeBytes(ctx) < final.length() + 20_000_000) throw java.io.IOException("ENOSPC")
+            val uri = Replay.saveToGallery(ctx, final, "RiderLog_" + date.ifBlank { "video" } + ".mp4")
             val total = SystemClock.elapsedRealtime() - t0
-            val sec = { ms: Long -> String.format(java.util.Locale.US, "%.0f", ms / 1000.0) }
-            val how = "총 ${sec(total)}초 · 지도 받기 ${sec(tileMs)}초 · 장면 그리기 ${sec(drawMs)}초 · 압축 ${sec(encMs)}초 · 소리 ${sec(SystemClock.elapsedRealtime() - m0)}초"
+            val how = "총 ${sec(total)}초 · 지도 받기 ${sec(tileMs)}초 · 소리 ${sec(sndMs)}초 · 그리기·압축 ${sec(renderMs)}초 · $mode"
             main.post { saved(uri, how) }
         } catch (e: Exception) {
             val full = (e.message ?: "").contains("ENOSPC") || (e.message ?: "").contains("No space")
             // 원인을 알 수 있게 오류 이름을 같이 보여 줌 (v136)
             main.post { done("fail", if (full) "저장 공간이 부족해 영상을 저장하지 못했어요" else "영상을 저장하지 못했어요 (" + e.javaClass.simpleName + ": " + (e.message ?: "").take(80) + ")") }
         }
+    }
+
+    private fun pct(i: Int, n: Int, last: IntArray) {
+        val p = (i + 1) * 100 / n
+        if (p != last[0] && p % 2 == 0) { last[0] = p; progress("$p% · 다른 앱을 써도 돼요", p) }
+    }
+
+    /**
+     * 그래픽칩 방식 (v138): 압축기가 내준 그림판(Surface)에 하드웨어 캔버스로 바로 그림 → 색 변환을 압축기가 함.
+     * 압축기가 붙이는 시각은 실제 시계라, 나온 순서대로 장면 번호 × (1/fps)로 다시 매김. 소리는 같은 파일에 함께 씀.
+     */
+    private fun gpuRender(d: ReplayFrameDrawer, sz: IntArray, out: File, aac: ReplaySound.Aac?) {
+        val f = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, sz[0], sz[1]).apply {
+            setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+            setInteger(MediaFormat.KEY_BIT_RATE, 8_000_000)
+            setInteger(MediaFormat.KEY_FRAME_RATE, d.fps)
+            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+            setInteger("max-bframes", 0)
+        }
+        val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+        var muxer: MediaMuxer? = null
+        var surface: android.view.Surface? = null
+        var drainErr: Exception? = null
+        try {
+            codec.configure(f, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            surface = codec.createInputSurface()
+            codec.start()
+            val mx = MediaMuxer(out.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            muxer = mx
+            // 압축된 결과를 계속 꺼내 파일에 쓰는 스레드
+            val drainT = Thread {
+                try {
+                    val info = MediaCodec.BufferInfo()
+                    var vt = -1; var at = -1; var started = false; var k = 0L; var ai = 0
+                    val step = 1_000_000L / d.fps
+                    while (true) {
+                        val oi = codec.dequeueOutputBuffer(info, 10_000)
+                        if (oi == MediaCodec.INFO_TRY_AGAIN_LATER) continue
+                        if (oi == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                            vt = mx.addTrack(codec.outputFormat)
+                            if (aac != null) at = mx.addTrack(aac.format)
+                            mx.start(); started = true; continue
+                        }
+                        if (oi < 0) continue
+                        val ob = codec.getOutputBuffer(oi)!!
+                        val eos = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+                        if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0 && info.size > 0 && started) {
+                            val pts = k * step; k++
+                            if (at >= 0) while (ai < aac!!.samples.size && aac.samples[ai].second.presentationTimeUs <= pts) { val s = aac.samples[ai++]; mx.writeSampleData(at, ByteBuffer.wrap(s.first), s.second) }
+                            val bi = MediaCodec.BufferInfo(); bi.set(info.offset, info.size, pts, info.flags)
+                            ob.position(info.offset); ob.limit(info.offset + info.size)
+                            mx.writeSampleData(vt, ob, bi)
+                        }
+                        codec.releaseOutputBuffer(oi, false)
+                        if (eos) {
+                            if (at >= 0) while (ai < aac!!.samples.size) { val s = aac.samples[ai++]; mx.writeSampleData(at, ByteBuffer.wrap(s.first), s.second) }
+                            break
+                        }
+                    }
+                } catch (e: Exception) { drainErr = e }
+            }
+            drainT.start()
+            val last = intArrayOf(-1)
+            for (i in 0 until d.frames) {
+                if (cancel) throw InterruptedException("cancel")
+                if (drainErr != null) throw drainErr!!
+                val c = surface.lockHardwareCanvas()
+                try { d.draw(c, i, sz[0], sz[1]) } finally { surface.unlockCanvasAndPost(c) }
+                pct(i, d.frames, last)
+            }
+            codec.signalEndOfInputStream()
+            drainT.join(60_000)
+            if (drainErr != null) throw drainErr!!
+            if (drainT.isAlive) throw IllegalStateException("drain timeout")
+            mx.stop()
+        } finally {
+            try { codec.stop() } catch (e: Exception) {}
+            try { codec.release() } catch (e: Exception) {}
+            try { surface?.release() } catch (e: Exception) {}
+            try { muxer?.release() } catch (e: Exception) {}
+        }
+    }
+
+    /** 호환 모드 (v135 방식): 일반 메모리에 그려 색을 손으로 바꿔 압축. 그리기와 압축은 다른 스레드에서 동시에. 실패하면 오류 이름 */
+    private fun cpuRender(d: ReplayFrameDrawer, sz: IntArray, out: File): String? {
+        val enc = FrameEncoder(sz[0], sz[1], d.fps, out)
+        val free = java.util.concurrent.ArrayBlockingQueue<Bitmap>(3)
+        repeat(3) { free.put(Bitmap.createBitmap(sz[0], sz[1], Bitmap.Config.ARGB_8888)) }
+        val full = java.util.concurrent.ArrayBlockingQueue<Pair<Int, Bitmap>>(3)
+        var encErr: Exception? = null
+        val encT = Thread {
+            try {
+                while (true) { val (i, b) = full.take(); if (i < 0) break; enc.encode(b, i); free.put(b) }
+            } catch (e: Exception) { encErr = e; free.offer(Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)) }
+        }
+        encT.start()
+        val last = intArrayOf(-1)
+        for (i in 0 until d.frames) {
+            if (cancel || encErr != null) break
+            val b = free.take()
+            if (b.width != sz[0]) break
+            d.draw(Canvas(b), i, sz[0], sz[1])
+            full.put(i to b)
+            pct(i, d.frames, last)
+        }
+        full.put(Pair(-1, Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)))
+        encT.join()
+        if (cancel || encErr != null) { enc.release(); return encErr?.javaClass?.simpleName }
+        enc.finish(d.frames - 1)
+        return null
     }
 
     private fun saved(uri: Uri, how: String) {
@@ -578,7 +662,6 @@ class ReplayFrameDrawer(private val sc: JSONObject) {
         val n = fn.getString(i); val s = fs.getString(i)
         if (boxKey != "$n|$s" || boxPic == null) {
             boxKey = "$n|$s"
-            boxPic?.bmp?.recycle()
             tp.textSize = 30f; val wn = tp.measureText(n); tp.textSize = 13f; val ws = tp.measureText(s)
             val bw = maxOf(120f, maxOf(wn, ws) + 36f)
             boxPic = pic(bw, 62f, 6f) { cc ->
@@ -681,12 +764,15 @@ object ReplaySound {
     }
 
     /** 녹화 영상(무음) + 소리 → 새 MP4 (AAC) */
-    fun mux(video: File, pcm: ShortArray, out: File) {
-        // 1) 소리를 AAC로
+    /** 압축한 소리 (형식 + 조각들) */
+    class Aac(val format: MediaFormat, val samples: List<Pair<ByteArray, MediaCodec.BufferInfo>>)
+
+    /** 소리 → AAC (v138: 큰 덩어리로 넣고, 결과는 기다리지 않고 바로바로 꺼냄 — 예전엔 0.01초씩 수백 번 기다려 37초 걸렸음) */
+    fun encodeAac(pcm: ShortArray): Aac {
         val fmt = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, SR, 1).apply {
             setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
             setInteger(MediaFormat.KEY_BIT_RATE, 128_000)
-            setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16384)
+            setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 65536)
         }
         val enc = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
         enc.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
@@ -695,36 +781,42 @@ object ReplaySound {
         var aFmt: MediaFormat? = null
         val info = MediaCodec.BufferInfo()
         var pos = 0; var inDone = false; var outDone = false
-        while (!outDone) {
-            if (!inDone) {
-                val ii = enc.dequeueInputBuffer(10_000)
-                if (ii >= 0) {
-                    val ib = enc.getInputBuffer(ii)!!
-                    ib.clear()
-                    val cnt = minOf((ib.capacity() / 2).coerceAtMost(4096), pcm.size - pos)
-                    val pts = pos.toLong() * 1_000_000 / SR
-                    if (cnt <= 0) { enc.queueInputBuffer(ii, 0, 0, pts, MediaCodec.BUFFER_FLAG_END_OF_STREAM); inDone = true }
-                    else {
-                        val bb = ByteBuffer.allocate(cnt * 2).order(ByteOrder.LITTLE_ENDIAN)
-                        for (i in 0 until cnt) bb.putShort(pcm[pos + i])
-                        ib.put(bb.array()); enc.queueInputBuffer(ii, 0, cnt * 2, pts, 0); pos += cnt
+        try {
+            while (!outDone) {
+                if (!inDone) {
+                    val ii = enc.dequeueInputBuffer(2_000)
+                    if (ii >= 0) {
+                        val ib = enc.getInputBuffer(ii)!!
+                        ib.clear(); ib.order(ByteOrder.LITTLE_ENDIAN)
+                        val cnt = minOf(ib.capacity() / 2, pcm.size - pos)
+                        val pts = pos.toLong() * 1_000_000 / SR
+                        if (cnt <= 0) { enc.queueInputBuffer(ii, 0, 0, pts, MediaCodec.BUFFER_FLAG_END_OF_STREAM); inDone = true }
+                        else { ib.asShortBuffer().put(pcm, pos, cnt); enc.queueInputBuffer(ii, 0, cnt * 2, pts, 0); pos += cnt }
                     }
                 }
-            }
-            val oi = enc.dequeueOutputBuffer(info, 10_000)
-            if (oi == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) aFmt = enc.outputFormat
-            else if (oi >= 0) {
-                val ob = enc.getOutputBuffer(oi)!!
-                if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0 && info.size > 0) {
-                    val bytes = ByteArray(info.size); ob.position(info.offset); ob.get(bytes)
-                    val bi = MediaCodec.BufferInfo(); bi.set(0, info.size, info.presentationTimeUs, info.flags)
-                    aSamples.add(bytes to bi)
+                while (true) {
+                    val oi = enc.dequeueOutputBuffer(info, if (inDone) 5_000 else 0)
+                    if (oi == MediaCodec.INFO_TRY_AGAIN_LATER) break
+                    if (oi == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) { aFmt = enc.outputFormat; continue }
+                    if (oi < 0) continue
+                    val ob = enc.getOutputBuffer(oi)!!
+                    if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0 && info.size > 0) {
+                        val bytes = ByteArray(info.size); ob.position(info.offset); ob.get(bytes)
+                        val bi = MediaCodec.BufferInfo(); bi.set(0, info.size, info.presentationTimeUs, info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM.inv())
+                        aSamples.add(bytes to bi)
+                    }
+                    enc.releaseOutputBuffer(oi, false)
+                    if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) { outDone = true; break }
                 }
-                enc.releaseOutputBuffer(oi, false)
-                if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) outDone = true
             }
-        }
-        enc.stop(); enc.release()
+        } finally { try { enc.stop() } catch (e: Exception) {}; enc.release() }
+        return Aac(aFmt ?: throw IllegalStateException("no audio format"), aSamples)
+    }
+
+    /** 녹화 영상(무음) + 압축한 소리 → 새 MP4 (호환 모드에서만 씀) */
+    fun mux(video: File, aac: Aac, out: File) {
+        val aSamples = aac.samples
+        val aFmt: MediaFormat? = aac.format
         // 2) 영상 트랙과 합치기 (시각 순서로 번갈아 씀)
         val ex = MediaExtractor()
         ex.setDataSource(video.absolutePath)
