@@ -89,13 +89,9 @@ window.refresh = function () {
   render();
 };
 window.onUpdateInfo = function (info) { st.update = info; if (st.tab === 'home' || st.tab === 'settings') render(); };
-// 타임라인 영상 만들기 전용 화면(ReplayVideo가 띄움)이면 앱 화면 대신 영상 장면만 준비 (v132)
-if (window.__rpVideo) rpVideoBoot();
-else {
-  if (A.checkUpdate) A.checkUpdate();
-  if (A.rpgLoad) loadRpgCode().then(() => { if (st.tab === 'home') render(); }).catch(() => {});
-  document.getElementById('nav').addEventListener('click', e => { const b = e.target.closest('button'); if (b) setTab(b.dataset.tab); });
-  setInterval(() => { if (st.tab === 'home' && !st.repOpen) render(); }, 30000);
-  render();
-  loadNotes();
-}
+if (A.checkUpdate) A.checkUpdate();
+if (A.rpgLoad) loadRpgCode().then(() => { if (st.tab === 'home') render(); }).catch(() => {});
+document.getElementById('nav').addEventListener('click', e => { const b = e.target.closest('button'); if (b) setTab(b.dataset.tab); });
+setInterval(() => { if (st.tab === 'home' && !st.repOpen) render(); }, 30000);
+render();
+loadNotes();

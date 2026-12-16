@@ -163,21 +163,20 @@ test('v132 카메라: 따라가기는 동 단위(14~16단계), 처음·끝 연�
   assert.deepEqual(a, b);
 });
 
-test('v132 영상 모드: 장면을 끝까지 넘기면 카운터 N/N, 효과음 시각 기록', () => {
+test('v135 영상 대본: 장면 수·마지막 카운터 N/N·배지·효과음', () => {
   const x = sampleDay();
-  const payload = JSON.stringify({ data: x.data, track: x.track, from: x.from, to: x.to, date: '2026-11-26', speed: 2, view: 'follow', sound: true, now: seoul(2026, 12, 16, 12, 0) });
-  const vp = makePage({ now: seoul(2026, 12, 16, 12, 0), before: ctx => { ctx.__rpVideo = 1; ctx.RPV = { data: () => payload }; } });
-  assert.equal(vp.run('RP.video'), true);
-  const len = vp.json('JSON.parse(rpvInfo()).len');
-  assert.equal(len, 30000 + 2800);
-  for (let t = 0; t <= len; t += 1000 / 30) vp.run('rpvFrame(' + t + ')');
-  vp.run('rpvFrame(' + len + ')');
-  const N = vp.run('RP.plan.N');
-  assert.equal(vp.run('rpAt(RP.plan, RP.p).n'), N);
-  const cues = JSON.parse(vp.run('rpvCues()'));
-  assert.equal(cues[0][1], 'start'); assert.equal(cues[cues.length - 1][1], 'end');
-  assert.ok(cues.every((c, i) => i === 0 || c[0] >= cues[i - 1][0]));
-  assert.equal(cues.filter(c => c[1] === 'drop').length, vp.run('RP.plan.items.filter(i => i.drop).length'));
+  page.ctx.__x = x;
+  const sc = page.json('(() => { const plan = replayPlan(__x.data, __x.track, __x.from, __x.to, ' + seoul(2026, 12, 16, 12, 0) + '); const R = { d: new Date(2026, 10, 26), plan, speed: 2, view: "follow", mtype: "gray" }; return rpvScript(R, 30); })()');
+  assert.equal(sc.frames, Math.floor((30000 + 2800) * 30 / 1000) + 1);
+  for (const k of ['cx', 'cy', 'z', 'i', 'tf', 'j0', 'n', 's']) assert.equal(sc.fr[k].length, sc.frames, k);
+  const N = sc.marks.length ? sc.fr.n[sc.frames - 1] : '';
+  assert.match(N, /^(\d+)\/\1건$/);
+  assert.equal(sc.layer, 'white');
+  assert.equal(sc.cues[0][1], 'start'); assert.equal(sc.cues[sc.cues.length - 1][1], 'end');
+  // 전달 배지 라벨은 언젠가 꺼지고, 배지는 장면 순서대로 나타남
+  assert.ok(sc.marks.every((m, i) => i === 0 || m.a >= sc.marks[i - 1].a));
+  assert.ok(sc.marks.filter(m => m.l === '전달').every(m => m.u > m.a || m.u === -1));
+  assert.equal(sc.pts.length, sc.c.length);
 });
 
 test('v133 멈춘 시간 줄이기: 움직인 구간이 화면 시간 대부분, 숫자 끝 값은 그대로', () => {
@@ -198,7 +197,7 @@ test('v133 멈춘 시간 줄이기: 움직인 구간이 화면 시간 대부분,
 });
 
 test('v134 V월드 지도: 조각 주소·좌표 변환', () => {
-  assert.equal(page.run("rpTileUrl('gray', 15, 27955, 12692)"), 'https://api.vworld.kr/req/wmts/1.0.0/40F2B135-3BB0-443D-ADC0-895C5E62AD95/gray/15/12692/27955.png');
+  assert.equal(page.run("rpTileUrl('gray', 15, 27955, 12692)"), 'https://api.vworld.kr/req/wmts/1.0.0/40F2B135-3BB0-443D-ADC0-895C5E62AD95/white/15/12692/27955.png');
   const w = page.json('rpMerc(37.4979, 127.0276)');
   // 강남역 근처: 15단계 조각 번호
   assert.equal(Math.floor(w[0] * 32768), 27946); assert.equal(Math.floor(w[1] * 32768), 12697);

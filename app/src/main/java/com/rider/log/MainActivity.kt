@@ -414,9 +414,9 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun replayCue(kind: String) = ReplaySound.play(kind)
 
-        /** 타임라인 영상 만들기 (v132): {date, from, to, speed, view, sound} → ok | busy | space | perm */
+        /** 타임라인 영상 만들기 (v135): {date, sound} + 장면 대본(rpvScript) → ok | busy | space | perm */
         @JavascriptInterface
-        fun replayVideo(json: String): String {
+        fun replayVideo(json: String, script: String): String {
             if (ReplayVideoService.busy) return "busy"
             if (Build.VERSION.SDK_INT < 29 && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
                 runOnUiThread { requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), REQ_REPLAY_PERM) }
@@ -424,6 +424,7 @@ class MainActivity : Activity() {
             }
             if (Replay.freeBytes(this@MainActivity) < 300_000_000L) return "space"
             return try {
+                ReplayVideoService.scriptFile(this@MainActivity).writeText(script)
                 startForegroundService(Intent(this@MainActivity, ReplayVideoService::class.java).setAction(ReplayVideoService.START).putExtra("json", json))
                 "ok"
             } catch (e: Exception) { "fail" }
