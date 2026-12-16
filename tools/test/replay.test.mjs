@@ -196,3 +196,10 @@ test('v133 멈춘 시간 줄이기: 움직인 구간이 화면 시간 대부분,
   for (const f of [0, 0.13, 0.5, 0.87, 1]) assert.ok(Math.abs(page.run('rpWarp(__p, rpUnwarp(__p, ' + f + '))') - f) < 1e-6);
   assert.equal(page.run('rpUnwarp(__p, 1)'), p.total);
 });
+
+test('v134 V월드 지도: 조각 주소·좌표 변환', () => {
+  assert.equal(page.run("rpTileUrl('gray', 15, 27955, 12692)"), 'https://api.vworld.kr/req/wmts/1.0.0/40F2B135-3BB0-443D-ADC0-895C5E62AD95/gray/15/12692/27955.png');
+  const w = page.json('rpMerc(37.4979, 127.0276)');
+  // 강남역 근처: 15단계 조각 번호
+  assert.equal(Math.floor(w[0] * 32768), 27946); assert.equal(Math.floor(w[1] * 32768), 12697);
+});

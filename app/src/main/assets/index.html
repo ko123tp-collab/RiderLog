@@ -266,8 +266,12 @@
 /* 타임라인 재생 (v130, v131 지도 위 오버레이) */
 body.rpopen { overflow: hidden; }
 #rpwrap { position: fixed; inset: 0; z-index: 9000; background: #E9ECEF; color: #fff; overflow: hidden; }
-#rpmap { position: absolute; inset: 0; }
-#rpmapin { width: 100%; height: 100%; transform-origin: 50% 50%; }
+#rpmap { position: absolute; inset: 0; z-index: 0; }
+#rpcv { position: absolute; left: 0; top: 0; touch-action: none; }
+#rplayer { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.rpattr { position: absolute; z-index: 29; right: 6px; bottom: 5px; font: 700 10.5px/1 sans-serif; color: #374151; background: rgba(255,255,255,.75); padding: 3px 6px; border-radius: 6px; pointer-events: none; }
+.rpprep { position: absolute; z-index: 29; left: 50%; top: 46%; transform: translate(-50%, -50%); background: rgba(17,17,17,.8); color: #fff; font-size: 13px; font-weight: 700; padding: 8px 14px; border-radius: 12px; pointer-events: none; }
+#rpwrap.recmode .rpprep { display: none !important; }
 .rpmsg { position: absolute; inset: 0; display: grid; place-items: center; color: #6B7280; font-size: 13px; }
 .rpmsg.float { inset: auto 0 45% 0; z-index: 20; pointer-events: none; font-weight: 700; color: #111; text-shadow: 0 0 4px #fff; }
 .rptap { position: absolute; inset: 0; z-index: 25; display: none; }
@@ -283,11 +287,11 @@ body.rpopen { overflow: hidden; }
 .rpplay .re { color: #fff; font-size: 34px; line-height: 1; font-weight: 700; }
 #rpwrap.playing .rpplay { opacity: 0; transform: scale(.85); pointer-events: none; }
 .rpround { position: absolute; z-index: 32; border: 0; padding: 0; border-radius: 50%; display: grid; place-items: center; color: #fff; font-size: 17px; font-weight: 800; box-shadow: 0 3px 12px rgba(0,0,0,.3); }
-.rpclose { left: 14px; bottom: calc(20px + env(safe-area-inset-bottom)); width: 40px; height: 40px; background: rgba(17,17,17,0.6); }
-.rpfab { right: 14px; bottom: calc(18px + env(safe-area-inset-bottom)); width: 50px; height: 50px; background: rgba(17,17,17,0.85); }
+.rpclose { left: 14px; bottom: calc(28px + env(safe-area-inset-bottom)); width: 40px; height: 40px; background: rgba(17,17,17,0.6); }
+.rpfab { right: 14px; bottom: calc(26px + env(safe-area-inset-bottom)); width: 50px; height: 50px; background: rgba(17,17,17,0.85); }
 #rpwrap.menuopen .rpfab { background: #fff; color: #111; }
 .rpburger { display: grid; gap: 4px; } .rpburger span { display: block; width: 18px; height: 2px; border-radius: 1px; background: #fff; }
-.rpmenu { position: absolute; z-index: 32; right: 14px; bottom: calc(78px + env(safe-area-inset-bottom)); width: 188px; background: rgba(17,17,17,0.92); border-radius: 16px; padding: 12px; box-shadow: 0 6px 20px rgba(0,0,0,.35); opacity: 0; transform: translateY(8px) scale(.97); transform-origin: bottom right; pointer-events: none; transition: opacity .18s, transform .18s; }
+.rpmenu { position: absolute; z-index: 32; right: 14px; bottom: calc(86px + env(safe-area-inset-bottom)); width: 188px; background: rgba(17,17,17,0.92); border-radius: 16px; padding: 12px; box-shadow: 0 6px 20px rgba(0,0,0,.35); opacity: 0; transform: translateY(8px) scale(.97); transform-origin: bottom right; pointer-events: none; transition: opacity .18s, transform .18s; }
 #rpwrap.menuopen .rpmenu { opacity: 1; transform: none; pointer-events: auto; }
 .rpmenu .lbl { font-size: 12px; color: #9CA3AF; font-weight: 700; margin: 0 2px 6px; }
 .rpseg { display: flex; gap: 4px; margin-bottom: 8px; }
@@ -298,7 +302,7 @@ body.rpopen { overflow: hidden; }
 .rpbar { position: absolute; z-index: 30; left: 0; right: 0; bottom: 0; height: 3px; background: rgba(0,0,0,.12); pointer-events: none; }
 .rpbar i { display: block; height: 100%; width: 0; background: #3B82F6; }
 #rpwrap.recmode .rpplay, #rpwrap.recmode .rpround, #rpwrap.recmode .rpmenu, #rpwrap.recmode .rpbar { display: none; }
-.rpm { position: relative; width: 0; height: 0; }
+.rpm { position: absolute; left: 0; top: 0; width: 0; height: 0; }
 .rpm > * { position: absolute; left: 0; top: 0; transform: translate(-50%, -50%) scale(var(--rpinv, 1)); }
 .rpb { min-width: 24px; height: 24px; box-sizing: border-box; padding: 0 5px; border-radius: 7px; display: grid; place-items: center; font: 800 13px/1 sans-serif; border: 2px solid #fff; box-shadow: 0 1px 5px rgba(0,0,0,.4); }
 .rpl { white-space: nowrap; padding: 6px 9px; border-radius: 8px; font: 800 13px/1 sans-serif; border: 2px solid #fff; box-shadow: 0 2px 8px rgba(0,0,0,.45); }
@@ -2010,8 +2014,8 @@ function rpCamTrack(plan, W, H, mpp15) {
   let over;
   if (all.length) {
     const b = rpBox(all), lat = (b.n + b.s) / 2;
-    // 정수 단계로 (소수면 CSS 배율이 걸려 네이버 로고가 화면 밖으로 밀림)
-    const z = Math.max(10, Math.min(RP_ZMAX, Math.floor(rpFitZoom(b, lat, W * 0.88, (H - RP_TOPUI) * 0.82, mpp15) + 0.2)));
+    // 지도를 앱이 직접 그려서 소수 확대도 그대로 씀 (v134)
+    const z = Math.max(10, Math.min(RP_ZMAX, rpFitZoom(b, lat, W * 0.88, (H - RP_TOPUI) * 0.82, mpp15)));
     over = { lat: rpShift(lat, z, mpp15), lng: (b.e + b.w) / 2, z };
   } else over = { lat: 37.497, lng: 127.027, z: 14 };
   const K = 400, S = [];
@@ -2086,8 +2090,8 @@ function rpBuild(d, plan, video) {
   const ov = document.createElement('div'); ov.id = 'rpwrap';
   if (video) ov.className = 'recmode';
   const tot = '<b class="amb">' + hm(plan.total) + '</b>';
-  // 지도는 #rpmapin(가로·세로 100%)에 그림: 네이버 지도가 상자 위치 방식을 바꿔도 크기가 0이 되지 않게 (v131)
-  ov.innerHTML = '<div id="rpmap"><div id="rpmapin"><div class="rpmsg">지도 불러오는 중…</div></div></div>' +
+  // 지도: V월드 배경지도 조각을 앱이 캔버스에 직접 그림 (v134). 배지·현재 위치는 그 위 층(#rplayer)
+  ov.innerHTML = '<div id="rpmap"><canvas id="rpcv"></canvas><div id="rplayer"></div><div class="rpattr">국토교통부 V월드</div><div class="rpprep" id="rpprep" style="display:none"></div></div>' +
     '<div class="rptap" onclick="rpTap()"></div>' +
     '<div class="rpban">' + dLabel(d) + ' · ' + clock(plan.first) + ' ~ ' + clock(plan.last) + ' · ' + tot + '</div>' +
     '<div class="rpbox"><div class="rpbig" id="rpn">0/' + plan.N + '건</div><div class="rpsmall" id="rpsub">0km · 0분</div></div>' +
@@ -2097,6 +2101,7 @@ function rpBuild(d, plan, video) {
       '<div class="rpmenu" id="rpmenu"><div class="lbl">재생 속도</div><div class="rpseg" id="rpspd">' +
       [0.5, 1, 2].map(x => '<button data-s="' + x + '" onclick="rpSpeed(' + x + ')">' + (x === 1 ? '1배' : x) + '</button>').join('') + '</div>' +
       '<button class="it" id="rpvw" onclick="rpViewToggle()"></button>' +
+      '<button class="it" id="rpmt" onclick="rpMapType()"></button>' +
       '<button class="it" id="rpsnd" onclick="rpSound()"></button>' +
       '<button class="it" onclick="rpRestart()">↺ 처음부터</button>' +
       '<button class="it rec" onclick="rpRecord()">● 영상 저장</button></div>' +
@@ -2115,16 +2120,16 @@ function openReplay() {
   try { plan = replayPlan(load(f, t), JSON.parse(A.getTrack(String(f), String(t))), f, t, Date.now()); } catch (e) { return rpToast('재생을 준비하지 못했어요'); }
   if (!plan.total) return rpToast('이날은 운행 기록이 없어요');
   closeReplay();
-  RP = { d, f, plan, t: 0, p: 0, speed: 1, view: rpViewPref(), playing: false, menu: false, sound: rpSoundOn(), map: null, cam: null, lastT: 0, ev: 0, marks: [], live: [], lines: [], ui: {}, evs: rpEvents(plan) };
+  RP = { d, f, plan, t: 0, p: 0, speed: 1, view: rpViewPref(), mtype: rpTypePref(), playing: false, menu: false, sound: rpSoundOn(), cam: null, lastT: 0, ev: 0, marks: [], live: [], lines: [], ui: {}, evs: rpEvents(plan) };
   rpBuild(d, plan, false);
   rpUi();
-  loadNaver(() => rpMap(), why => { const b = document.getElementById('rpmapin'); if (b) mapFail(b, why); });
+  rpMap();
   RP.raf = requestAnimationFrame(rpTick);
 }
 function closeReplay() {
   if (!RP) return;
   cancelAnimationFrame(RP.raf);
-  try { if (RP.map) RP.map.destroy(); } catch (e) {}
+  RP_Q.length = 0;
   const ov = document.getElementById('rpwrap'); if (ov) ov.remove();
   document.body.classList.remove('rpopen');
   RP = null;
@@ -2140,6 +2145,7 @@ function rpUi() {
   document.querySelectorAll('#rpspd button').forEach(b => b.classList.toggle('on', +b.dataset.s === R.speed));
   const sn = document.getElementById('rpsnd'); if (sn) sn.textContent = R.sound ? '🔊 소리 켬' : '🔇 무음';
   const vw = document.getElementById('rpvw'); if (vw) vw.textContent = R.view === 'all' ? '🗺 전체 보기 켬' : '🗺 전체 보기 끔 (따라가기)';
+  const mt = document.getElementById('rpmt'); if (mt) mt.textContent = '🎨 지도: ' + (RP_LAYERS[R.mtype] || RP_LAYERS.gray)[2];
 }
 function rpToggle() {
   const R = RP; if (!R) return;
@@ -2166,16 +2172,21 @@ function rpViewToggle() {
   const R = RP; if (!R) return;
   rpRetime(R, () => { R.view = R.view === 'all' ? 'follow' : 'all'; });
   try { localStorage.setItem('rpView', R.view); } catch (e) {}
-  rpUi(); rpRedraw(true);
+  rpUi(); rpPrefetch(R); rpRedraw(true);
+}
+function rpMapType() {
+  const R = RP; if (!R) return;
+  const ks = Object.keys(RP_LAYERS); R.mtype = ks[(ks.indexOf(R.mtype) + 1) % ks.length];
+  try { localStorage.setItem('rpMapType', R.mtype); } catch (e) {}
+  rpUi(); rpPrefetch(R); rpRedraw(true);
 }
 function rpSound() { if (!RP) return; RP.sound = !RP.sound; try { localStorage.setItem('rpSound', RP.sound ? '1' : '0'); } catch (e) {} rpUi(); }
 /* 화면 크기가 바뀌면 지도 크기·카메라를 다시 맞춤 */
 function rpResize() {
-  const R = RP; if (!R || !R.map) return;
-  const box = document.getElementById('rpmapin'); if (!box) return;
-  try { R.map.setSize(new naver.maps.Size(box.clientWidth, box.clientHeight)); } catch (e) {}
-  R.cam = rpCamTrack(R.plan, box.clientWidth || 400, box.clientHeight || 800, R.mpp15);
-  R.vz = null; R.vc = null; rpRedraw(true);
+  const R = RP; if (!R || !R.cv) return;
+  rpCanvasSize(R);
+  R.cam = rpCamTrack(R.plan, R.W, R.H);
+  rpRedraw(true);
 }
 if (window.addEventListener) window.addEventListener('resize', () => { if (RP && !RP.video) setTimeout(rpResize, 120); });
 function rpCue(k) {
@@ -2183,34 +2194,174 @@ function rpCue(k) {
   if (R.video) { R.cues.push([Math.round(R.t), k]); return; }
   if (A.replayCue) try { A.replayCue(k); } catch (e) {}
 }
-/* 지도 */
-function rpIcon(html) { return { content: '<div class="rpm">' + html + '</div>', anchor: new naver.maps.Point(0, 0) }; }
 function rpBadge(it, k, label) {
   const c = it.cancel ? RP_COL.cancel : it.kind === 'recall' ? RP_COL.recall : RP_COL[k];
   const txt = it.cancel ? '✕' : it.no + (label ? ' ' + (k === 'pick' ? '픽업' : '전달') : '');
   return '<div class="' + (label ? 'rpl' : 'rpb') + '" style="background:' + c[0] + ';color:' + c[1] + '">' + txt + (k === 'pick' && it.bmart ? '<i>B</i>' : '') + '</div>';
 }
+/* 지도 (v134): V월드 배경지도(WMTS) 조각을 받아 캔버스에 직접 그림.
+ * 새 조각이 아직 없으면 한 단계 위(더 넓은) 조각을 늘려 그려서 빈 칸 깜빡임이 없음. 받은 조각은 앱이 켜져 있는 동안 메모리에만 둠.
+ * 출처 표시(국토교통부 V월드)는 화면·영상 오른쪽 아래에 항상 */
+const RP_KEY = '40F2B135-3BB0-443D-ADC0-895C5E62AD95';
+const RP_LAYERS = { gray: ['gray', 'png', '회색', '#E9ECEF'], Base: ['Base', 'png', '일반', '#EEF0EA'], midnight: ['midnight', 'png', '야간', '#1B2533'] };
+function rpTypePref() { try { const t = localStorage.getItem('rpMapType'); return RP_LAYERS[t] ? t : 'gray'; } catch (e) { return 'gray'; } }
+function rpTileUrl(type, z, x, y) { const L = RP_LAYERS[type] || RP_LAYERS.gray; return 'https://api.vworld.kr/req/wmts/1.0.0/' + RP_KEY + '/' + L[0] + '/' + z + '/' + y + '/' + x + '.' + L[1]; }
+/** 위경도 → 웹 메르카토르 0~1 */
+function rpMerc(lat, lng) { const s = Math.sin(Math.max(-85, Math.min(85, lat)) * Math.PI / 180); return [(lng + 180) / 360, 0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)]; }
+/* 조각 저장소(메모리)와 받기 줄: 지금 화면에 필요한 조각이 먼저, 동시에 10개까지 */
+const RP_TILES = new Map(), RP_Q = [];
+let rpInFlight = 0;
+function rpTileGet(type, z, x, y) { const t = RP_TILES.get(type + '/' + z + '/' + x + '/' + y); if (t) t.used = Date.now(); return t; }
+function rpTileWant(type, z, x, y, urgent) {
+  const k = type + '/' + z + '/' + x + '/' + y;
+  let t = RP_TILES.get(k);
+  if (t) { if (urgent && t.queued) { const i = RP_Q.indexOf(t); if (i > 0) { RP_Q.splice(i, 1); RP_Q.unshift(t); } } return t; }
+  t = { k, type, z, x, y, ok: false, err: false, queued: true, used: Date.now(), img: null };
+  RP_TILES.set(k, t);
+  if (urgent) RP_Q.unshift(t); else RP_Q.push(t);
+  rpPump();
+  // 메모리: 2,000장 넘으면 오래 안 쓴 것부터 버림
+  if (RP_TILES.size > 2000) { const arr = [...RP_TILES.values()].filter(v => !v.queued).sort((a, b) => a.used - b.used); for (let i = 0; i < 300 && i < arr.length; i++) RP_TILES.delete(arr[i].k); }
+  return t;
+}
+function rpPump() {
+  while (rpInFlight < 10 && RP_Q.length) {
+    const t = RP_Q.shift(); t.queued = false; rpInFlight++;
+    const img = new Image();
+    const end = ok => { rpInFlight--; t.ok = ok; t.err = !ok; if (ok) t.img = img; const R = RP; if (R && R.pf && R.pf.keys && R.pf.keys.has(t.k)) R.pf.done++; rpPump(); if (R && !R.video && !R.playing) rpDraw(R); };
+    img.onload = () => end(true); img.onerror = () => end(false);
+    img.src = rpTileUrl(t.type, t.z, t.x, t.y);
+  }
+}
+function rpCanvasSize(R) {
+  const box = document.getElementById('rpmap'); if (!box || !R.cv) return;
+  R.W = box.clientWidth || 400; R.H = box.clientHeight || 800; R.dpr = Math.min(3, window.devicePixelRatio || 1);
+  R.cv.width = Math.round(R.W * R.dpr); R.cv.height = Math.round(R.H * R.dpr);
+  R.cv.style.width = R.W + 'px'; R.cv.style.height = R.H + 'px';
+}
 function rpMap() {
-  const R = RP, box = document.getElementById('rpmapin'); if (!R || !box) return;
+  const R = RP; if (!R) return;
   const P = R.plan;
-  box.innerHTML = '';
-  const c0 = P.pts.length ? P.pts[0] : (P.items.map(it => it.pick || it.drop || it.cx).find(x => x) || { lat: 37.497, lng: 127.027 });
-  // 앱 화면: 주변 지도 조각을 미리 받아(tileSpare) 따라갈 때 빈 칸을 줄임. 영상: 조각 서서히 나타나기 끔(장면마다 다 뜬 뒤 찍음)
-  const map = new naver.maps.Map(box, Object.assign({ zoom: 15, center: LL(c0.lat, c0.lng), scaleControl: false, mapDataControl: false }, R.video ? { tileTransition: false } : { tileSpare: 3 }));
-  R.map = map;
-  // 이 폰에서 확대 15단계의 1px이 몇 m인지 (네이버 좌표계 기준으로 재서 카메라 계산에 씀)
-  try {
-    const pr = map.getProjection(), a = pr.fromCoordToOffset(LL(c0.lat, c0.lng)), b = pr.fromCoordToOffset(LL(c0.lat + 0.01, c0.lng));
-    const px = Math.hypot(a.x - b.x, a.y - b.y); if (px > 1) R.mpp15 = 1105.4 / px;
-  } catch (e) {}
-  R.cam = rpCamTrack(P, box.clientWidth || 400, box.clientHeight || 800, R.mpp15);
+  R.cv = document.getElementById('rpcv'); R.cx = R.cv && R.cv.getContext ? R.cv.getContext('2d') : null;
+  if (!R.cx) { R.cv = null; return; }
+  R.layer = document.getElementById('rplayer');
+  rpCanvasSize(R);
+  P.wm = P.pts.map(q => rpMerc(q.lat, q.lng));
+  R.cam = rpCamTrack(P, R.W, R.H);
   if (!P.pts.length && !P.items.some(it => it.pick || it.drop || it.cx)) { const m = document.createElement('div'); m.className = 'rpmsg float'; m.textContent = '이날은 GPS 기록이 없어요'; document.getElementById('rpmap').appendChild(m); }
-  // 끊긴 구간마다 선 하나 (선은 그 구간에 들어설 때 만듦)
+  // 끊긴 구간마다 선 하나
   R.lines = []; let cur = null;
-  P.pts.forEach((p, i) => { if (!cur || cur.c !== p.c) { cur = { c: p.c, i0: i, i1: i, done: false, poly: null }; R.lines.push(cur); } cur.i1 = i; });
-  R.cur = P.pts.length ? new naver.maps.Marker({ map, position: LL(c0.lat, c0.lng), icon: rpIcon('<div class="rpc"></div>'), zIndex: 300 }) : null;
-  R.vz = null;
+  P.pts.forEach((p, i) => { if (!cur || cur.c !== p.c) { cur = { c: p.c, i0: i, i1: i }; R.lines.push(cur); } cur.i1 = i; });
+  R.cur = P.pts.length ? rpMark(R, P.pts[0], '<div class="rpc"></div>', 300) : null;
+  if (!R.video) rpGestures(R);
+  rpPrefetch(R);
   rpRedraw(true);
+}
+/** 지도 위 배지 (DOM): 그릴 때마다 화면 좌표로 옮김 */
+function rpMark(R, q, html, z) {
+  const el = document.createElement('div'); el.className = 'rpm'; el.style.zIndex = z; el.innerHTML = html;
+  if (R.layer) R.layer.appendChild(el);
+  const m = { el, w: rpMerc(q.lat, q.lng) };
+  if (z < 300) R.marks.push(m);
+  return m;
+}
+/** 화면 v(중심·확대)에서 보이는 조각 범위 */
+function rpTilesFor(v, W, H) {
+  const zt = Math.max(6, Math.min(19, Math.round(v.z))), n = Math.pow(2, zt), ws = 256 * Math.pow(2, v.z), c = rpMerc(v.lat, v.lng);
+  return { zt, n, ws, c, x0: Math.floor((c[0] - W / 2 / ws) * n), x1: Math.floor((c[0] + W / 2 / ws) * n), y0: Math.floor((c[1] - H / 2 / ws) * n), y1: Math.floor((c[1] + H / 2 / ws) * n) };
+}
+/** 재생 화면을 열 때: 카메라가 지나갈 자리의 조각을 미리 받음 (진행률 표시) */
+function rpPrefetch(R) {
+  if (!R.cv) return;
+  const views = R.view === 'all' || !R.cam.S.length ? [R.cam.over] : [R.cam.over].concat(R.cam.S.filter((_, k) => k % 2 === 0));
+  const keys = new Set(), list = [];
+  for (const v of views) {
+    const T = rpTilesFor(v, R.W, R.H);
+    for (let x = T.x0; x <= T.x1; x++) for (let y = T.y0; y <= T.y1; y++) {
+      if (x < 0 || y < 0 || x >= T.n || y >= T.n) continue;
+      const k = R.mtype + '/' + T.zt + '/' + x + '/' + y;
+      if (!keys.has(k)) { keys.add(k); list.push([T.zt, x, y]); }
+    }
+  }
+  R.pf = { keys, total: keys.size, done: 0 };
+  for (const [z, x, y] of list) { const t = rpTileWant(R.mtype, z, x, y, false); if (t.ok || t.err) R.pf.done++; }
+}
+/** 멈춘 상태에서 손가락으로 지도 옮기기·두 손가락 확대 */
+function rpGestures(R) {
+  const el = R.cv, pts = new Map(); let base = null;
+  const snap = () => { const a = [...pts.values()]; base = { v: Object.assign({}, R.vw), a: a.map(p => p.slice()), d: a.length > 1 ? Math.hypot(a[0][0] - a[1][0], a[0][1] - a[1][1]) : 0 }; };
+  el.addEventListener('pointerdown', e => { if (R.playing) return; el.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); snap(); });
+  el.addEventListener('pointermove', e => {
+    if (R.playing || !pts.has(e.pointerId) || !base || !R.vw) return;
+    pts.set(e.pointerId, [e.clientX, e.clientY]);
+    const a = [...pts.values()], v = Object.assign({}, base.v);
+    if (a.length > 1 && base.d > 0) v.z = Math.max(10, Math.min(18, base.v.z + Math.log2(Math.hypot(a[0][0] - a[1][0], a[0][1] - a[1][1]) / base.d)));
+    const ws = 256 * Math.pow(2, v.z), c = rpMerc(base.v.lat, base.v.lng);
+    const nx = c[0] - (a[0][0] - base.a[0][0]) / ws, ny = c[1] - (a[0][1] - base.a[0][1]) / ws;
+    const lat = Math.atan(Math.sinh(Math.PI * (1 - 2 * ny))) * 180 / Math.PI;
+    R.vw = { lat, lng: nx * 360 - 180, z: v.z }; R.manual = true; rpDraw(R);
+  });
+  const up = e => { pts.delete(e.pointerId); if (pts.size) snap(); else base = null; };
+  el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+}
+/** 한 장면 그리기: 지도 조각 → 지나온 경로 → 최근 구간 → 배지·현재 위치 자리 */
+function rpDraw(R) {
+  const ctx = R.cx, v = R.vw; if (!ctx || !v) return;
+  const W = R.W, H = R.H, P = R.plan, L = RP_LAYERS[R.mtype] || RP_LAYERS.gray;
+  ctx.setTransform(R.dpr, 0, 0, R.dpr, 0, 0);
+  ctx.fillStyle = L[3]; ctx.fillRect(0, 0, W, H);
+  const T = rpTilesFor(v, W, H), ts = T.ws / T.n;
+  const px = w => [(w[0] - T.c[0]) * T.ws + W / 2, (w[1] - T.c[1]) * T.ws + H / 2];
+  let need = 0;
+  for (let x = T.x0; x <= T.x1; x++) for (let y = T.y0; y <= T.y1; y++) {
+    if (x < 0 || y < 0 || x >= T.n || y >= T.n) continue;
+    const sx = (x / T.n - T.c[0]) * T.ws + W / 2, sy = (y / T.n - T.c[1]) * T.ws + H / 2;
+    const t = rpTileWant(R.mtype, T.zt, x, y, true);
+    if (t.ok) { ctx.drawImage(t.img, sx, sy, ts + 0.5, ts + 0.5); continue; }
+    if (!t.err) need++;
+    // 아직 없으면 위 단계(더 넓은 조각)를 잘라 늘려 그림
+    for (let d = 1; d <= 4; d++) {
+      const pt = rpTileGet(R.mtype, T.zt - d, x >> d, y >> d);
+      if (pt && pt.ok) { const k = 1 << d, s = 256 / k; ctx.drawImage(pt.img, (x - ((x >> d) << d)) * s, (y - ((y >> d) << d)) * s, s, s, sx, sy, ts + 0.5, ts + 0.5); break; }
+    }
+  }
+  R.need = need;
+  // 경로
+  const pts = P.pts, wm = P.wm || [];
+  const i = pts.length ? rpLE(pts, R.p, x => x.p) : -1;
+  let tail = null;
+  if (i >= 0) {
+    const a = pts[i], b = pts[i + 1];
+    if (b && b.c === a.c && b.p > a.p) { const f = Math.min(1, (R.p - a.p) / (b.p - a.p)); tail = [wm[i][0] + (wm[i + 1][0] - wm[i][0]) * f, wm[i][1] + (wm[i + 1][1] - wm[i][1]) * f]; }
+    else tail = wm[i];
+  }
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  const stroke = (from, to, color, w) => {
+    if (to < from) return;
+    ctx.beginPath(); let q = px(wm[from]); ctx.moveTo(q[0], q[1]);
+    for (let k = from + 1; k <= to; k++) { q = px(wm[k]); ctx.lineTo(q[0], q[1]); }
+    if (to === i && tail) { q = px(tail); ctx.lineTo(q[0], q[1]); }
+    ctx.strokeStyle = color; ctx.lineWidth = w; ctx.stroke();
+  };
+  if (i >= 0) {
+    for (const Ln of R.lines) { if (i < Ln.i0) break; stroke(Ln.i0, Math.min(i, Ln.i1), '#3B82F6', 5); }
+    const real = rpRealOf(P.segs, R.p), win = Math.max(3 * 60000, P.total / 60);
+    let j0 = Math.max(0, rpLE(pts, real - win, x => x.ts) + 1);
+    while (j0 < i && pts[j0].c !== pts[i].c) j0++;
+    if (j0 <= i) stroke(j0, i, '#7DB4FF', 6);
+  }
+  // 배지·현재 위치
+  const place = (m, w) => { const q = px(w); m.el.style.transform = 'translate(' + q[0].toFixed(1) + 'px,' + q[1].toFixed(1) + 'px)'; };
+  for (const m of R.marks) place(m, m.w);
+  if (!R.video) rpPrepUi(R);
+  if (R.cur) { R.cur.el.style.display = i >= 0 ? '' : 'none'; if (i >= 0) place(R.cur, tail); }
+}
+/** 미리 받기 진행률 (다 받으면 숨김) */
+function rpPrepUi(R) {
+  const e = document.getElementById('rpprep'); if (!e || !R.pf) return;
+  const pf = R.pf, left = pf.done < pf.total;
+  const txt = left ? '지도 준비 중 ' + Math.floor(pf.done / Math.max(1, pf.total) * 100) + '%' : '';
+  if (e.textContent !== txt) { e.textContent = txt; e.style.display = left ? '' : 'none'; }
 }
 function rpTick(ts) {
   const R = RP; if (!R) return;
@@ -2225,44 +2376,10 @@ function rpTick(ts) {
 function rpReset() {
   const R = RP; if (!R) return;
   R.t = 0; R.p = 0; R.ev = 0; R.live = []; R.started = false; R.endCued = false;
-  R.marks.forEach(m => m.setMap(null)); R.marks = [];
+  R.marks.forEach(m => m.el.remove()); R.marks = [];
   R.plan.items.forEach(it => { delete it._pick; delete it._drop; delete it._cancel; });
-  R.lines.forEach(L => { if (L.poly) L.poly.setMap(null); L.poly = null; L.done = false; L.arr = null; });
-  if (R.recent) { R.recent.setMap(null); R.recent = null; }
-  R.lastDraw = -1; rpRedraw(true);
+  R.manual = null; rpRedraw(true);
 }
-/** 확대 단계 z(소수 가능)로 지도 보기: 정수 단계는 네이버 지도, 남는 소수는 CSS 배율 (배지·선 굵기는 거꾸로 보정) */
-function rpSetView(R, v) {
-  if (!R.map || !v) return;
-  if (!R.video) return rpSetViewLive(R, v);
-  const zi = Math.floor(v.z + 1e-6), s = Math.pow(2, v.z - zi);
-  if (R.vz !== zi) { R.map.setZoom(zi, false); R.vz = zi; }
-  R.map.setCenter(LL(v.lat, v.lng));
-  const s2 = Math.round(s * 1000) / 1000;
-  if (R.vs !== s2) {
-    R.vs = s2;
-    const box = document.getElementById('rpmapin');
-    if (box) { box.style.transform = s2 === 1 ? '' : 'scale(' + s2 + ')'; box.style.setProperty('--rpinv', String(1 / s2)); }
-    R.lines.forEach(L => { if (L.poly) L.poly.setOptions({ strokeWeight: 5 / s2 }); });
-    if (R.recent) R.recent.setOptions({ strokeWeight: 6 / s2 });
-  }
-}
-/** 앱 화면 (v133 깜빡임 수정): 확대 단계가 바뀔 땐 네이버 지도 자체 애니메이션(morph)으로 — 옛 조각을 늘려 보여 주다 새 조각으로 바꿔서 빈 칸이 안 보임.
- *  (영상은 장면마다 지도 조각을 기다리니 CSS 배율 방식 그대로) 중심은 0.5px 넘게 움직일 때만 옮김 */
-function rpSetViewLive(R, v) {
-  const zi = Math.round(v.z), now = performance.now();
-  if (R.vz == null) { R.map.setZoom(zi, false); R.map.setCenter(LL(v.lat, v.lng)); R.vz = zi; R.vc = v; return; }
-  if (R.vz !== zi) {
-    R.vz = zi; R.vc = v; R.morphUntil = now + 520;
-    try { R.map.morph(LL(v.lat, v.lng), zi, { duration: 500, easing: 'easeOutCubic' }); } catch (e) { R.map.setZoom(zi, true); }
-    return;
-  }
-  if (R.morphUntil && now < R.morphUntil) return;
-  const m = rpMpp(R.mpp15 || 4.77, zi), c = R.vc;
-  if (c && Math.abs(c.lat - v.lat) * 110540 / m < 0.5 && Math.abs(c.lng - v.lng) * 88000 / m < 0.5) return;
-  R.vc = v; R.map.setCenter(LL(v.lat, v.lng));
-}
-function rpPoly(R, path, color, w, z) { return new naver.maps.Polyline({ map: R.map, path, strokeColor: color, strokeWeight: w / (R.vs || 1), strokeOpacity: 1, strokeLineCap: 'round', strokeLineJoin: 'round', zIndex: z }); }
 function rpRedraw(force) {
   const R = RP; if (!R) return;
   const P = R.plan, F = rpFrameAt(P, R.cam, R.speed, R.view, R.t);
@@ -2278,55 +2395,23 @@ function rpRedraw(force) {
   while (R.ev < R.evs.length && R.evs[R.ev].p <= R.p && (F.phase !== 'intro')) {
     const x = R.evs[R.ev++], it = x.it, q = x.k === 'cancel' ? it.cx : it[x.k];
     rpCue(x.k);
-    if (!R.map) continue;
-    const m = new naver.maps.Marker({ map: R.map, position: LL(q.lat, q.lng), icon: rpIcon(rpBadge(it, x.k === 'cancel' ? 'pick' : x.k, x.k !== 'cancel')), zIndex: 100 + R.marks.length });
-    R.marks.push(m); it['_' + x.k] = m;
+    if (!R.cv) continue;
+    const m = rpMark(R, q, rpBadge(it, x.k === 'cancel' ? 'pick' : x.k, x.k !== 'cancel'), 100 + R.marks.length);
+    it['_' + x.k] = m;
     if (x.k !== 'cancel') R.live.push({ it, k: x.k, m, at: F.f });
-    if (x.k === 'drop' && it._pick) it._pick.setIcon(rpIcon(rpBadge(it, 'pick', false)));
+    if (x.k === 'drop' && it._pick) it._pick.el.innerHTML = rpBadge(it, 'pick', false);
   }
-  if (!R.map) return;
+  if (!R.cv) return;
   // 진행 중 라벨: 픽업은 전달 전까지, 전달은 잠깐(재생 길이의 3%)
   R.live = R.live.filter(L => {
     const off = L.k === 'pick' ? (!L.it.drop || L.it._drop != null) : F.f - L.at > 0.03;
-    if (off) { if (!(L.k === 'pick' && L.it._drop)) L.m.setIcon(rpIcon(rpBadge(L.it, L.k, false))); return false; }
+    if (off) { if (!(L.k === 'pick' && L.it._drop)) L.m.el.innerHTML = rpBadge(L.it, L.k, false); return false; }
     return true;
   });
-  // 카메라: 재생 중이거나 처음·끝 연출 때만 (멈추면 손으로 지도를 움직일 수 있게 그대로 둠)
-  if (R.video || R.playing || force) rpSetView(R, F.cam);
-  const pts = P.pts; if (!pts.length) return;
-  if (!P.ll) P.ll = pts.map(q => LL(q.lat, q.lng));
-  const i = rpLE(pts, R.p, x => x.p);
-  // 현재 위치: 두 GPS 점 사이를 이어서 매 장면 부드럽게
-  let tail = null;
-  if (i >= 0) {
-    const a = pts[i], b = pts[i + 1];
-    tail = b && b.c === a.c && b.p > a.p ? LL(a.lat + (b.lat - a.lat) * Math.min(1, (R.p - a.p) / (b.p - a.p)), a.lng + (b.lng - a.lng) * Math.min(1, (R.p - a.p) / (b.p - a.p))) : P.ll[i];
-    if (R.cur) R.cur.setPosition(tail);
-  }
-  // 경로: 앱 화면은 0.033초마다(초당 30번), 영상은 매 장면. 지나온 점은 쌓아 두고 새 점만 붙임
-  const now = R.video ? 0 : performance.now();
-  if (!force && !R.video && R.lastDraw > 0 && now - R.lastDraw < 33) return;
-  R.lastDraw = now;
-  const real = rpRealOf(P.segs, R.p);
-  for (const L of R.lines) {
-    if (L.done || i < L.i0) continue;
-    if (!L.arr) { L.arr = []; L.n = L.i0; }
-    const upto = Math.min(i, L.i1);
-    while (L.n <= upto) L.arr.push(P.ll[L.n++]);
-    if (i >= L.i1) {
-      if (L.poly) L.poly.setPath(L.arr); else if (L.arr.length > 1) L.poly = rpPoly(R, L.arr, '#3B82F6', 5, 1);
-      L.done = true; continue;
-    }
-    const path = tail ? L.arr.concat([tail]) : L.arr;
-    if (path.length < 2) continue;
-    if (L.poly) L.poly.setPath(path); else L.poly = rpPoly(R, path, '#3B82F6', 5, 1);
-  }
-  // 가장 최근 구간 (실제 시간 3분 또는 재생 1초어치)
-  const win = Math.max(3 * 60000, P.total / 60);
-  const j0 = Math.max(0, rpLE(pts, real - win, x => x.ts) + 1), rc = [];
-  if (i >= 0) { for (let k = j0; k <= i; k++) if (pts[k].c === pts[i].c) rc.push(P.ll[k]); if (tail) rc.push(tail); }
-  if (rc.length > 1) { if (R.recent) R.recent.setPath(rc); else R.recent = rpPoly(R, rc, '#7DB4FF', 6, 5); }
-  else if (R.recent) { R.recent.setMap(null); R.recent = null; }
+  // 카메라: 재생 중·영상·처음 그릴 때 (멈춘 뒤 손으로 옮긴 지도는 그대로 둠)
+  if (R.playing) R.manual = null;
+  if (R.video || R.playing || !R.manual) R.vw = F.cam;
+  rpDraw(R);
 }
 /* 영상 저장 (v132): 화면 녹화 대신, 앱이 안 보이는 지도에서 장면을 한 장씩 그려 MP4로 만듦. 그동안 다른 앱을 써도 됨 */
 function rpRecord() {
@@ -2345,19 +2430,15 @@ function rpVideoBoot() {
   document.body.innerHTML = '';
   const plan = replayPlan(J.data.storeMap ? J.data : Object.assign(J.data, { storeMap: (J.data.stores || []).reduce((m, s) => (m[s.id] = s, m), {}) }), J.track, J.from, J.to, J.now);
   const d = parseKey(J.date);
-  RP = { video: true, d, f: J.from, plan, t: 0, p: 0, speed: J.speed, view: J.view, playing: false, sound: J.sound, map: null, cam: null, ev: 0, marks: [], live: [], lines: [], ui: {}, evs: rpEvents(plan), cues: [] };
+  RP = { video: true, d, f: J.from, plan, t: 0, p: 0, speed: J.speed, view: J.view, mtype: rpTypePref(), playing: false, sound: J.sound, cam: null, ev: 0, marks: [], live: [], lines: [], ui: {}, evs: rpEvents(plan), cues: [], boot: Date.now() };
   rpBuild(d, plan, true);
-  loadNaver(() => { rpMap(); RP.mapOk = true; }, () => { RP.mapFail = true; });
+  rpMap();
 }
-function rpvInfo() { const R = RP; if (!R) return JSON.stringify({ fail: true }); return JSON.stringify({ ok: !!R.mapOk, fail: !!R.mapFail, len: rpLen(R), total: R.plan.total }); }
+/** 영상: 지도 미리 받기가 끝나면(또는 18초 지나면) 시작. 장면마다 rpvReady로 그 장면 조각을 다시 기다림 */
+function rpvInfo() { const R = RP; if (!R) return JSON.stringify({ fail: true }); const pf = R.pf || { done: 0, total: 0 }; return JSON.stringify({ ok: !!R.cv && (pf.done >= pf.total || Date.now() - R.boot > 18000), fail: !R.cv, len: rpLen(R), total: R.plan.total }); }
 function rpvFrame(t) { const R = RP; if (!R) return 0; R.t = t; rpRedraw(true); return 1; }
-/** 지도 조각 그림이 다 떴는지 */
-function rpvReady() {
-  const box = document.getElementById('rpmapin'); if (!box) return 1;
-  const im = box.querySelectorAll('img');
-  for (const x of im) if (!x.complete) return 0;
-  return 1;
-}
+/** 이 장면에 필요한 지도 조각이 다 떴는지 (못 받은 조각은 기다리지 않음) */
+function rpvReady() { const R = RP; if (!R || !R.cv) return 1; rpDraw(R); return R.need ? 0 : 1; }
 function rpvCues() { return JSON.stringify(RP ? RP.cues : []); }
 function exploreList(R) {
   const now = R.now, ds = R.dongs;
