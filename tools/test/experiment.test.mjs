@@ -65,7 +65,10 @@ json.dump(raw, open(os.path.join(tmp, 'days', '2026-12-17.json'), 'w'))
 json.dump([{'id': 1, 'name': '가짜국밥 서초점', 'lat': S3[0], 'lng': S3[1]}], open(os.path.join(tmp, 'stores.json'), 'w'))
 zc = {'zones': {'배민 서초A': dict(zone, platform='baemin', target=0.8)}, 'riders': {'master': '배민 서초A'}}
 rep = A.exp_report({'id': 'exp1', 'started': '2026-12-17', 'target': 15, 'zone': '배민 서초A'}, tmp, None, zc, at, A.Date(2026, 12, 17))
-print(json.dumps({'dw': dw, 'ep': ep, 'ex': [ex_dispatch, ex_stop, ex_single], 'prog': rep['progress'], 'arms': rep['arms']['A']}, ensure_ascii=False))
+# 5) 자정 넘는 시간대 (2026-12-18 야간 실험) + riders 지정이면 권역과 상관없이 그 사람만
+hrs = [A._in_hours(h, (20, 4)) for h in (19, 20, 23, 0, 3, 4)] + [A._in_hours(h, (6, 22)) for h in (5, 6, 21, 22)]
+rep2 = A.exp_report({'id': 'exp1', 'started': '2026-12-17', 'target': 15, 'zone': '배민 강남A', 'riders': ['master']}, tmp, None, dict(zc, zones=dict(zc['zones'], **{'배민 강남A': dict(zone, platform='baemin', target=0.8)})), at, A.Date(2026, 12, 17))
+print(json.dumps({'hrs': hrs, 'prog2': rep2['progress'], 'dw': dw, 'ep': ep, 'ex': [ex_dispatch, ex_stop, ex_single], 'prog': rep['progress'], 'arms': rep['arms']['A']}, ensure_ascii=False))
 `;
 
 test('실험 퀘스트: 체류·에피소드 측정·제외·집계', () => {
@@ -92,4 +95,6 @@ test('실험 퀘스트: 체류·에피소드 측정·제외·집계', () => {
   assert.deepEqual(o.prog, { A: 1, B: 0, target: 15 });
   assert.equal(o.arms.next_min_med, 15);
   assert.equal(o.arms.hourly60, 5000);
+  assert.deepEqual(o.hrs, [false, true, true, true, true, false, false, true, true, false], '20-4는 자정을 넘김, 6-22는 그대로');
+  assert.deepEqual(o.prog2, { A: 1, B: 0, target: 15 }, 'riders 지정 실험은 zones.json 권역이 달라도 그 사람 기록을 셈');
 });
