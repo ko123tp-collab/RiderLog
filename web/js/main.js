@@ -8,6 +8,7 @@ function setTab(t, back) {
     window.navGen++; st.dayBack = null;
     if (!back && navStack[navStack.length - 1] !== st.tab) { navStack.push(st.tab); if (navStack.length > 20) navStack.shift(); }
   }
+  if (t === 'map' && t !== st.tab) { st.honeyH = null; st.mapView = 'honey'; } // 지도 탭을 열면 지금 시각 꿀존부터 (2026-12-18)
   if (t !== 'rec') st.trip = null; if (t === 'home') st.game = null; st.tab = t; render(); window.scrollTo(0, 0);
 }
 window.goBack = function () {
@@ -26,6 +27,7 @@ window.goBack = function () {
     if (st.notesAll) { st.notesAll = 0; render(); return true; }
     if (st.repList) { st.repList = 0; render(); return true; }
     if (st.frList) { st.frList = 0; render(); return true; }
+    if (st.mbList) { st.mbList = 0; render(); return true; }
     if (st.gate) { st.gate = false; render(); return true; }
     if (st.tab === 'money') {
       if (st.mix) { st.mix = null; render(); return true; }
@@ -63,7 +65,7 @@ function render() {
   { const mb = document.querySelector('nav button[data-tab="money"]'); if (mb && mb.lastChild) mb.lastChild.textContent = appInfo().share ? '목표' : '돈'; }
   const fn = { home: renderHome, money: renderMoney, rec: renderRec, map: renderMap, dex: renderDexTab, settings: renderSettings, cams: renderCams, vault: renderVault, adv: renderAdv, rpg: renderAdv }[st.tab] || renderHome;
   try {
-    document.getElementById('view').innerHTML = fn() + (st.gate ? gateSheet() : '') + (st.repList ? reportListSheet() : '') + (st.frList ? freportListSheet() : '') + (st.notesAll ? notesSheet() : '') + (!st.repOpen && st.notesPop ? notesPopup() : '');
+    document.getElementById('view').innerHTML = fn() + (st.gate ? gateSheet() : '') + (st.repList ? reportListSheet() : '') + (st.frList ? freportListSheet() : '') + (st.mbList ? myBriefListSheet() : '') + (st.notesAll ? notesSheet() : '') + (!st.repOpen && st.notesPop ? notesPopup() : '');
   } catch (e) {
     document.getElementById('view').innerHTML = '<div class="card warn">화면 오류: ' + esc(e.message) + '</div>';
   }

@@ -15,10 +15,76 @@ function bandVal(d, band) { const a = (d.dwell && d.dwell[band || 'all']) || [0,
 function hoursText(ms) { return (ms / H).toFixed(1) + '시간'; }
 function metricOf(d, band, metric) { const b = bandVal(d, band); return metric === 'avg' ? b.avg : metric === 'n' ? b.n : b.hourly; }
 function metricText(v, metric) { return v == null ? '-' : metric === 'n' ? num(v) + '건' : won(v); }
+/* ---------- 지도: 꿀존 (2026-12-18) — 지도 탭 첫 화면. 지금 요일·시각의 꿀존, 거리까지 따진 추천(★) ---------- */
+function honeyData() {
+  try {
+    const raw = JSON.parse((A.honeyJson && A.honeyJson()) || '{}'), ps = raw.platforms || {};
+    const pf = ps.baemin ? 'baemin' : Object.keys(ps)[0];
+    return pf ? { raw, pf, m: ps[pf] } : { raw };
+  } catch (e) { return {}; }
+}
+function honeyKey(dow, h) { return dow + '-' + String(h).padStart(2, '0'); }
+function honeyNow() { const d = new Date(); return { dow: (d.getDay() + 6) % 7, h: d.getHours() }; }
+function honeyRank(spots, me) {
+  // 가는 시간(직선×1.3, 시속 18km) + 평소 대기 → 가장 짧은 곳이 ★
+  return spots.map((s, i) => {
+    const dm = me && me.lat ? geoDist(me.lat, me.lng, s.lat, s.lng) : null;
+    const go = dm == null ? null : dm * 1.3 / 300;   // 분 (300m/분)
+    return Object.assign({}, s, { i, dm, go, cost: go == null ? s.wait : go + s.wait });
+  });
+}
+function geoDist(a, b, c, d) { const R = 6371000, r = Math.PI / 180, x = Math.sin((c - a) * r / 2), y = Math.sin((d - b) * r / 2); return 2 * R * Math.asin(Math.sqrt(x * x + Math.cos(a * r) * Math.cos(c * r) * y * y)); }
+const CONF = { high: '확신 높음', mid: '확신 중간', low: '확신 낮음' };
+function renderHoney() {
+  const H = honeyData(), now = honeyNow();
+  if (st.honeyH == null) st.honeyH = now.h;
+  const h0 = st.honeyH, dow = now.dow;
+  let h = '<div class="chipsel" style="overflow-x:auto;white-space:nowrap">';
+  for (let k = -2; k <= 6; k++) { const hh = (now.h + k + 24) % 24; h += '<button class="' + (hh === h0 ? 'on' : '') + '" onclick="st.honeyH=' + hh + ';render()">' + (k === 0 ? '지금 ' : '') + hh + '시</button>'; }
+  h += '</div>';
+  if (!H.m) {
+    return h + '<div class="card"><b>🍯 꿀존을 아직 못 받았어요</b><div class="muted" style="margin-top:6px;font-size:13px">매일 오전 6시에 새로 계산해요. 인터넷이 연결되면 받아 와요.</div><button class="btn" style="margin-top:10px" onclick="A.playbookRefresh&&A.playbookRefresh();setTimeout(render,3000)">지금 받아 오기</button></div>';
+  }
+  const spots = (H.m.spots || {})[honeyKey(dow, h0)] || [];
+  const me = myLoc(), R = honeyRank(spots, me);
+  const best = R.length ? R.reduce((a, b) => (b.cost < a.cost ? b : a)) : null;
+  st.honeyDraw = { spots: R, best: best && best.i, me };
+  h += '<div class="card" style="padding:10px"><div id="honeymap" style="height:52vh;border-radius:12px;display:grid;place-items:center;color:var(--sub);font-size:13px">지도 불러오는 중…</div></div>';
+  if (!spots.length) h += '<div class="card muted">이 시각은 기록이 거의 없어 꿀존을 못 만들었어요.</div>';
+  R.forEach(s => {
+    const star = best && s.i === best.i;
+    h += '<div class="card" style="padding:12px 14px;' + (star ? 'border:2px solid var(--or)' : '') + '" onclick="honeyFocus(' + s.i + ')"><div class="row between"><b>' + (star ? '★ ' : '') + (s.i + 1) + '. ' + esc(s.label) + '</b><span class="muted" style="font-size:12px">' + esc(s.dong || '') + '</span></div>' +
+      '<div class="muted" style="font-size:13px;margin-top:4px">평소 다음 콜까지 <b style="color:var(--ink)">' + Math.round(s.wait) + '분</b>' + (s.dm != null ? ' · 여기서 ' + (s.dm / 1000).toFixed(1) + 'km(약 ' + Math.max(1, Math.round(s.go)) + '분)' : '') + ' · ' + CONF[s.conf] + '</div>' +
+      (s.stores && s.stores.length ? '<div class="muted" style="font-size:12px;margin-top:3px">' + s.stores.map(esc).join(' · ') + '</div>' : '') + '</div>';
+  });
+  const hit = H.m.hit || {};
+  h += '<div class="legend" style="margin:4px 4px 12px">' + (best ? '★ = 가는 시간까지 따져 가장 빨리 콜 받을 것 같은 곳. ' : '') + '원 = 반경 약 400m. 1~5번은 그 시각 반경 1km 안 가게들이 콜을 낼 기대값 순서예요(요일·시각·최근일수록·뒷콜 붙는 콜일수록 크게, 마트 제외, Rider Log 사용자 기록 합산).' +
+    (hit.in_wait && hit.out_wait ? ' 최근 30일 꿀존 안에서 빈손이면 평균 ' + hit.in_wait + '분, 밖이면 ' + hit.out_wait + '분 만에 콜을 받았어요.' : '') +
+    (H.raw.generated ? ' · ' + esc(H.raw.generated.slice(5, 16).replace('T', ' ')) + ' 계산' : '') + (H.raw.note ? '<br>' + esc(H.raw.note) : '') + '</div>';
+  setTimeout(drawHoney, 0);
+  return h;
+}
+let honeyMapObj = null;
+function honeyFocus(i) { const s = (st.honeyDraw || {}).spots && st.honeyDraw.spots[i]; if (s && honeyMapObj) { honeyMapObj.setCenter(LL(s.lat, s.lng)); honeyMapObj.setZoom(15); } }
+function drawHoney() {
+  const box = document.getElementById('honeymap'), D = st.honeyDraw; if (!box || !D) return;
+  loadNaver(() => {
+    box.innerHTML = '';
+    const c = D.spots.length ? D.spots[D.best != null ? D.best : 0] : { lat: 37.497, lng: 127.03 };
+    const map = honeyMapObj = new naver.maps.Map(box, { center: LL(c.lat, c.lng), zoom: 14, scaleControl: false, mapDataControl: false });
+    D.spots.forEach(s => {
+      const star = s.i === D.best, a = Math.max(0.12, s.rel / 100 * 0.35);
+      new naver.maps.Circle({ map, center: LL(s.lat, s.lng), radius: 400, strokeColor: '#FF7A2A', strokeWeight: star ? 3 : 1.5, strokeOpacity: 0.9, fillColor: '#FF7A2A', fillOpacity: a });
+      new naver.maps.Marker({ map, position: LL(s.lat, s.lng), icon: { content: '<div style="transform:translate(-50%,-50%);width:28px;height:28px;border-radius:50%;background:' + (star ? '#E8590C' : '#FF7A2A') + ';color:#fff;font:900 14px sans-serif;display:grid;place-items:center;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.3)">' + (star ? '★' : s.i + 1) + '</div>', anchor: new naver.maps.Point(0, 0) } });
+    });
+    if (D.me && D.me.lat) new naver.maps.Marker({ map, position: LL(D.me.lat, D.me.lng), icon: { content: '<div style="transform:translate(-50%,-50%);width:14px;height:14px;border-radius:50%;background:#2563EB;border:3px solid #fff;box-shadow:0 0 0 2px rgba(37,99,235,.35)"></div>', anchor: new naver.maps.Point(0, 0) } });
+  }, why => mapFail(box, why));
+}
 function renderMap() {
-  const v = st.mapView || 'explore';
-  let h = '<div class="seg">' + [['explore', '탐험'], ['money', '수익'], ['route', '하루 동선']].map(m => '<button class="' + (v === m[0] ? 'on' : '') + '" onclick="st.mapView=\'' + m[0] + '\';render()">' + m[1] + '</button>').join('') + '</div>';
+  const v = st.mapView || 'honey';
+  let h = '<div class="seg">' + [['honey', '🍯 꿀존'], ['explore', '탐험'], ['money', '수익'], ['route', '하루 동선']].map(m => '<button class="' + (v === m[0] ? 'on' : '') + '" onclick="st.mapView=\'' + m[0] + '\';render()">' + m[1] + '</button>').join('') + '</div>';
   if (v === 'route') return h + renderRoute();
+  if (v === 'honey') return h + renderHoney();
   const R = JSON.parse(A.getRegions()); st.regions = R;
   if (v === 'money') {
     const band = st.mapBand || 'all', metric = st.mapMetric || 'hourly';

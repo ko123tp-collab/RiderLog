@@ -362,7 +362,30 @@ function reportView() {
   return '<div class="rview"><div class="rvbar" style="display:flex;flex-direction:row;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line)"><button class="btn" onclick="st.repOpen=null;render()">← 닫기</button><b style="flex:1;font-size:15px">' + (r.alias ? esc(r.alias) + ' · ' : '') + repMD(r.date) + ' 운행 리포트</b>' + (fr ? '' : '<button class="btn" onclick="' + (r.url.indexOf('/__report/') > 0 ? 'A.openReportLink&&A.openReportLink(\'' + esc(r.date) + '\')' : 'A.openExternal&&A.openExternal(\'' + esc(r.url) + '\')') + '">브라우저</button>') + '</div><iframe src="' + esc(r.url) + '" title="운행 리포트"></iframe></div>';
 }
 /* ----- 지인 리포트 사본 (개인용): 지인에게 보낸 리포트가 잘 갔는지 확인 ----- */
-function frInfo() { if (!A.freportInfo) return null; try { return JSON.parse(A.freportInfo()); } catch (e) { return null; } }
+function frAll() { if (!A.freportInfo) return null; try { return JSON.parse(A.freportInfo()); } catch (e) { return null; } }
+/* 지인 리포트 목록에서 마스터 브리핑(rider 'master', 2026-12-18)은 뺌 — 홈 '내 브리핑' 카드가 따로 보여 줌 */
+function frInfo() { const R = frAll(); if (!R) return null; return Object.assign({}, R, { list: (R.list || []).filter(r => r.rider !== 'master') }); }
+function mbInfo() { const R = frAll(); if (!R) return null; return { available: R.available, list: (R.list || []).filter(r => r.rider === 'master') }; }
+function mbSeen() { try { return localStorage.getItem('myBriefSeen') || ''; } catch (e) { return ''; } }
+/* ----- 내 브리핑 (개인용, 2026-12-18): 07:27 브리핑의 웹 페이지 — 홈 맨 위 ----- */
+function myBriefCard() {
+  const R = mbInfo(); if (!R || !R.list.length) return '';
+  const r = R.list[0], fresh = r.date > mbSeen();
+  return '<div class="card' + (fresh ? ' update' : '') + '" onclick="openMyBrief(0)" style="cursor:pointer"><div class="row between"><div><b>📊 ' + (fresh ? '오늘 브리핑이 왔어요!' : '내 브리핑') + '</b><div class="muted" style="font-size:13px;margin-top:2px">' + repMD(r.date) + (r.title ? ' · ' + esc(r.title) : '') + '</div></div><button class="btn' + (fresh ? ' pri' : '') + '" onclick="event.stopPropagation();openMyBrief(0)">보기</button></div>' +
+    (R.list.length > 1 ? '<div class="muted" style="font-size:12px;margin-top:8px" onclick="event.stopPropagation();st.mbList=1;render()">📁 지난 브리핑 ' + R.list.length + '개 ›</div>' : '') + '</div>';
+}
+function openMyBrief(i) {
+  const R = mbInfo(); if (!R || !R.list[i]) return;
+  const r = R.list[i];
+  try { if (r.date > mbSeen()) localStorage.setItem('myBriefSeen', r.date); } catch (e) {}
+  st.mbList = 0; st.repOpen = Object.assign({}, r, { alias: '내 브리핑' }); render();
+}
+function myBriefListSheet() {
+  const R = mbInfo(); if (!R) return '';
+  let h = '<div class="msheet" onclick="if(event.target===this){st.mbList=0;render()}"><div class="in"><div class="row between"><b style="font-size:18px">📁 지난 브리핑</b><button class="btn" onclick="A.freportFetch&&A.freportFetch()">새로고침</button></div><div class="list" style="margin-top:8px">';
+  R.list.forEach((r, i) => { h += item('📊 ' + repMD(r.date) + ' 브리핑', esc(r.title || ''), '<button class="btn" onclick="openMyBrief(' + i + ')">열기</button>'); });
+  return h + '</div><button class="btn" style="width:100%;margin-top:12px" onclick="st.mbList=0;render()">닫기</button></div></div>';
+}
 function freportTopCard() {
   const R = frInfo(); if (!R || !R.available || !R.list.length) return '';
   const d = R.list[0].date; if (d <= (R.seen || '')) return '';

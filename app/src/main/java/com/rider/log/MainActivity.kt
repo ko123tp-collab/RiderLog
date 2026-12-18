@@ -619,6 +619,9 @@ class MainActivity : Activity() {
         fun playbookRefresh() = Experiment.refreshAsync(this@MainActivity, true)
 
         @JavascriptInterface
+        fun honeyJson(): String = try { Experiment.honeyRaw(this@MainActivity) } catch (e: Exception) { "{}" }
+
+        @JavascriptInterface
         fun getProfile(): String = Atlas.profileJson(this@MainActivity)
 
         @JavascriptInterface
