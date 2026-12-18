@@ -2166,6 +2166,13 @@ def pooled_values(src, d, atlas, now, hint, zcfg, share_dir, days=LEG_HIST_DAYS)
                 x = load_day(s2, dd)
                 if x is not None:
                     rows += [dict(r, who='friend') for r in trip_values(x, atlas, now, rid, platform_of(x, None), dd)]
+    if src['kind'] == 'share' and src.get('master_dir'):
+        ms = {'kind': 'master', 'dir': src['master_dir'], 'stores': read_json(os.path.join(src['master_dir'], 'stores.json')) or []}
+        for i in range(0, days + 1):
+            dd = d - timedelta(days=i)
+            x = load_day(ms, dd)
+            if x is not None:
+                rows += [dict(r, who='friend') for r in trip_values(x, atlas, now, 'owner', platform_of(x, 'baemin'), dd)]
     if src['kind'] == 'share':
         for r in rows:
             if r['who'] == src['rider']:
@@ -2334,7 +2341,7 @@ def deadend_table(rows, kind):
             'dongs': out}
 
 
-def _offer_class(o, dead):
+def _offer_class(o, dead, known):
     if o['decision'] == 'ACCEPT':
         return 'accepted'
     if o['exempt']:
@@ -2344,21 +2351,24 @@ def _offer_class(o, dead):
         return 'out_grid'
     if dr and dr.get('dong') in dead:
         return 'deadend'
+    if dr and dr.get('dong') and dr['dong'] not in known:
+        return 'rare'      # 모두 합쳐 60일에 4번도 안 간 곳(사당·남현 등) — 아무도 안 가서 도는 콜
     if o['decision'] in (None, 'NO_DECISION') and o.get('inferred') is None:
         return 'no_decision'
     return 'rejected_other'
 
 
 def flow_others(src, zcfg, share_dir, platform):
-    """대기 지도에 합칠 같은 플랫폼 지인 (마스터 리포트면 지인들, 지인 리포트면 다른 지인)"""
+    """대기 지도에 합칠 다른 사람 기록 — 동네·시간대 시장은 누가 타든 같으니 승인된 사람 전부(2026-12-18 마스터: 플랫폼·사람 안 나눔).
+    지인 리포트면 마스터 기록도. 콜 간격 기준(p75)은 실력 차이가 있어 본인 것만 씀(flow_history)."""
     out = []
-    zones = (zcfg or {}).get('zones') or {}
-    for rid, zn in ((zcfg or {}).get('riders') or {}).items():
+    for rid in ((zcfg or {}).get('riders') or {}):
         if rid == 'master' or not share_dir or (src['kind'] == 'share' and rid == src.get('rider')):
             continue
-        if (zones.get(zn) or {}).get('platform', platform) != platform:
-            continue
         out.append({'kind': 'share', 'dir': share_dir, 'rider': rid})
+    if src['kind'] == 'share' and src.get('master_dir'):
+        out.append({'kind': 'master', 'dir': src['master_dir'],
+                    'stores': read_json(os.path.join(src['master_dir'], 'stores.json')) or []})
     return out
 
 
@@ -2387,9 +2397,10 @@ def flow_report(src, d, data, atlas, now, value_rows, others=()):
     hist = flow_history(src, d, atlas, now, others)
     de = deadend_table(value_rows or [], kind)
     dead = {r['dong'] for r in de['dongs'] if r['status'] in ('dead', 'lean')}
+    known = {r['dong'] for r in de['dongs']}
     offers = offer_places(data, atlas)
     for o in offers:
-        o['cls'] = _offer_class(o, dead)
+        o['cls'] = _offer_class(o, dead, known)
     pts = data.get('points') or []
     es = _empty_spans(data, now)
     trips = [t for t in build_trips(data) if t.deliver]
@@ -2457,9 +2468,9 @@ def flow_report(src, d, data, atlas, now, value_rows, others=()):
             'offers_by_hour': sorted(byh.values(), key=lambda x: x['hour']),
             'deadend': de, 'wait_map': hist['wait_map'], 'drop_wait': drop_wait_by_block(value_rows or []),
             'note': '콜사 = 수락→다음 수락(출근 직후 start·마지막 수락 뒤 end 포함). over = 그 2시간대 본인 최근 28일 간격 p75 초과(end 제외). '
-                    'offers cls: accepted 받음, rejected_other 갈 만했는데 거름, deadend 데드엔드행, mart 마트·B마트, out_grid 격자 밖, no_decision 결정 없음. '
-                    'good = accepted + rejected_other. wait_map = 그 시간대 그 동(행정동)에서 손이 비어 있을 때 갈 만한 콜(=받은 콜)까지 평균 분 = 빈손 분 ÷ 수락 수(최근 60일, 본인+같은 플랫폼 지인). '
-                    'drop_wait = 그 시간대 그 법정동에 내린 뒤 다음 일까지(본인+지인 60일).'}
+                    'offers cls: accepted 받음, rejected_other 갈 만했는데 거름, deadend 데드엔드행, rare 모두 합쳐 거의 안 가는 곳(사당·남현 등), mart 마트·B마트, out_grid 격자 밖, no_decision 결정 없음. '
+                    'good = accepted + rejected_other. wait_map = 그 시간대 그 동(행정동)에서 손이 비어 있을 때 갈 만한 콜(=받은 콜)까지 평균 분 = 빈손 분 ÷ 수락 수(최근 60일, 승인된 모든 사람 합산 — 배민·쿠팡 포함). '
+                    'deadend·drop_wait도 모든 사람 합산(60일). thr(콜 간격 기준)만 본인 28일.'}
 
 
 # ---------- 어제 제안 확인 (2026-12-07) ----------
@@ -2932,6 +2943,10 @@ def main():
     else:
         ms = a.master_stores or (os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(a.zones))), 'stores.json') if a.zones else None)
         src['pool_master'] = (read_json(ms) or []) if ms and os.path.exists(ms) else []
+        # 시장 정보(데드엔드·대기 지도·실질 시급 표)는 누구 기록이든 합침 (2026-12-18 마스터): 지인 리포트에도 마스터 기록
+        md = os.path.dirname(ms) if ms else None
+        if md and os.path.isdir(os.path.join(md, 'days')):
+            src['master_dir'] = md
     # 저장소를 못 받았을 때 "기록 없음"으로 오해하지 않게 폴더가 없으면 실패로 끝낸다
     base = os.path.join(a.data, 'days') if a.data else os.path.join(a.share, 'riders', a.rider)
     if not os.path.isdir(base):
