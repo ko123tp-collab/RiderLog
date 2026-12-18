@@ -48,7 +48,8 @@ object FriendReports {
                 .filter { PATH.matches(it.optString("path")) }
                 .sortedWith(compareByDescending<JSONObject> { it.optString("date") }.thenBy { it.optString("alias") })
                 .forEach {
-                    out.put(JSONObject().put("date", it.optString("date")).put("alias", it.optString("alias"))
+                    // rider: 홈 '내 브리핑' 카드가 rider 'master'로 마스터 브리핑을 고름 (v140에서 빠져 카드가 안 떴음, 2026-12-19)
+                    out.put(JSONObject().put("date", it.optString("date")).put("alias", it.optString("alias")).put("rider", it.optString("rider"))
                         .put("title", it.optString("title")).put("url", LOCAL + it.optString("path")))
                 }
             prefs(ctx).edit().putString("list", out.toString()).putLong("fetched", System.currentTimeMillis()).apply()
