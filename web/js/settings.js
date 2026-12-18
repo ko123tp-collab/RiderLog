@@ -364,8 +364,10 @@ function reportView() {
 /* ----- 지인 리포트 사본 (개인용): 지인에게 보낸 리포트가 잘 갔는지 확인 ----- */
 function frAll() { if (!A.freportInfo) return null; try { return JSON.parse(A.freportInfo()); } catch (e) { return null; } }
 /* 지인 리포트 목록에서 마스터 브리핑(rider 'master', 2026-12-18)은 뺌 — 홈 '내 브리핑' 카드가 따로 보여 줌 */
-function frInfo() { const R = frAll(); if (!R) return null; return Object.assign({}, R, { list: (R.list || []).filter(r => r.rider !== 'master') }); }
-function mbInfo() { const R = frAll(); if (!R) return null; return { available: R.available, list: (R.list || []).filter(r => r.rider === 'master') }; }
+/* 옛 목록(rider 없이 저장된 것)도 주소 끝 /master.html로 알아봄 */
+function isMB(r) { return r.rider === 'master' || /\/master\.html$/.test(r.url || ''); }
+function frInfo() { const R = frAll(); if (!R) return null; return Object.assign({}, R, { list: (R.list || []).filter(r => !isMB(r)) }); }
+function mbInfo() { const R = frAll(); if (!R) return null; return { available: R.available, list: (R.list || []).filter(isMB) }; }
 function mbSeen() { try { return localStorage.getItem('myBriefSeen') || ''; } catch (e) { return ''; } }
 /* ----- 내 브리핑 (개인용, 2026-12-18): 07:27 브리핑의 웹 페이지 — 홈 맨 위 ----- */
 function myBriefCard() {
