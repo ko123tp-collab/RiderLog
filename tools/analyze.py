@@ -2223,16 +2223,20 @@ DWELL_GAP_MS = 5 * 60_000     # Atlas.kt DWELL_GAP
 DWELL_MIN_MS = 10 * 60_000    # Atlas.kt DWELL_MIN
 
 
-def exp_sources(data_dir, share_dir, zcfg, zone_name=EXP_ZONE):
-    """실험 참여자: zones.json riders에서 그 권역인 사람 (마스터 + 지인). [(who, src, 첫 근무일 또는 None)]"""
+def exp_sources(data_dir, share_dir, zcfg, zone_name=EXP_ZONE, riders=None):
+    """실험 참여자: zones.json riders에서 그 권역인 사람 (마스터 + 지인). [(who, src, 첫 근무일 또는 None)]
+    riders(실험 파일의 'riders')가 있으면 그 사람만 — 권역 첫 근무일 제한 없이(시간대 hours로 거름, 2026-12-18 야간 실험)"""
     out = []
     for who, zn in (zcfg.get('riders') or {}).items():
-        if zn != zone_name:
+        if riders is not None:
+            if who not in riders:
+                continue
+        elif zn != zone_name:
             continue
         if who == 'master':
             if data_dir:
                 out.append(('master', {'kind': 'master', 'dir': data_dir, 'stores': read_json(os.path.join(data_dir, 'stores.json')) or [],
-                                       'pool_share': [share_dir] if share_dir else []}, MASTER_ZONE_FROM.get(zone_name)))
+                                       'pool_share': [share_dir] if share_dir else []}, None if riders is not None else MASTER_ZONE_FROM.get(zone_name)))
         elif share_dir and os.path.isdir(os.path.join(share_dir, 'riders', who)):
             ms = read_json(os.path.join(data_dir, 'stores.json')) if data_dir else None
             out.append((who, {'kind': 'share', 'dir': share_dir, 'rider': who, 'pool_master': ms or []}, None))
@@ -2272,6 +2276,12 @@ def _near_dongs(atlas, rc, cache):
 
 def _hour_kst(ts):
     return kst(ts).hour
+
+
+def _in_hours(h, hours):
+    """시(h)가 [시작, 끝) 안인가. 끝이 시작보다 작으면 자정을 넘는 구간(야간 20~4 = 20시~새벽 4시)"""
+    a, b = hours
+    return a <= h < b if a < b else (h >= a or h < b)
 
 
 def dwell_intervals(data, trips, atlas, hours=EXP_HOURS, cache=None):
@@ -2335,7 +2345,7 @@ def dwell_intervals(data, trips, atlas, hours=EXP_HOURS, cache=None):
                     continue
                 if cover(out_hold, x, y) and not cover(in_hold, x, y):
                     continue
-                if not (hours[0] <= _hour_kst(x) < hours[1]):
+                if not _in_hours(_hour_kst(x), hours):
                     continue
                 lst = out.setdefault(k, [])
                 if lst and lst[-1][1] == x:
@@ -2349,12 +2359,13 @@ def _in_iv(ivs, ts):
     return any(a <= ts < b for a, b in ivs)
 
 
-def exp_init(exp_id, name, start, data_dir, share_dir, zcfg, atlas, now=None):
+def exp_init(exp_id, name, start, data_dir, share_dir, zcfg, atlas, now=None, hours=EXP_HOURS, area=None, riders=None):
     """실험 시작 때 한 번: 외곽/안쪽 분류 + 목적지 후보(안쪽 동 격자 중 픽업 시작이 있었던 곳).
     결과는 그 실험이 끝날 때까지 고정 (riderlog-data exp/current.json)."""
     now = now or int(time.time() * 1000)
-    zone = (zcfg.get('zones') or {})[EXP_ZONE]
-    srcs = exp_sources(data_dir, share_dir, zcfg)
+    # area = 외곽/안쪽을 나눌 동네 범위로 쓸 권역(기본 = 수락률 권역 EXP_ZONE). 야간은 소속(서초A)과 실제로 타는 곳(강남)이 달라 따로 줌
+    zone = (zcfg.get('zones') or {})[area or EXP_ZONE]
+    srcs = exp_sources(data_dir, share_dir, zcfg, riders=riders)
     days = [start - timedelta(days=i) for i in range(EXP_DAYS, 0, -1)]
     dwell, bdwell, banners, seen, cache = {}, {}, {}, set(), {}
     picks, labels, used_days = {}, {}, {}
@@ -2368,7 +2379,7 @@ def exp_init(exp_id, name, start, data_dir, share_dir, zcfg, atlas, now=None):
                 continue
             n += 1
             trips = build_trips(data)
-            ivs = dwell_intervals(data, trips, atlas, cache=cache)
+            ivs = dwell_intervals(data, trips, atlas, hours=hours, cache=cache)
             has_banner = any(e['type'] == 'NOTIFY' for e in data['events'])
             arr = call_arrivals(data['events']) if has_banner else []
             for k, lst in ivs.items():
@@ -2378,7 +2389,7 @@ def exp_init(exp_id, name, start, data_dir, share_dir, zcfg, atlas, now=None):
                     bdwell[k] = bdwell.get(k, 0) + ms
                     banners[k] = banners.get(k, 0) + sum(1 for t in arr if _in_iv(lst, t))
             for p in data['points']:
-                if EXP_HOURS[0] <= _hour_kst(p[0]) < EXP_HOURS[1]:
+                if _in_hours(_hour_kst(p[0]), hours):
                     dg = atlas.dong(p[1], p[2])
                     if dg:
                         seen.add(dg)
@@ -2387,7 +2398,7 @@ def exp_init(exp_id, name, start, data_dir, share_dir, zcfg, atlas, now=None):
                 if ev is None:
                     continue
                 h = _hour_kst(ev['ts'])
-                if not (EXP_HOURS[0] <= h < EXP_HOURS[1]):
+                if not _in_hours(h, hours):
                     continue
                 rc = _grid_rc(atlas, *loc(data, ev))
                 if rc is None:
@@ -2428,15 +2439,20 @@ def exp_init(exp_id, name, start, data_dir, share_dir, zcfg, atlas, now=None):
         lb = labels.get((r, c)) or {}
         cand.append({'lat': round(atlas.lat0 + (r + 0.5) * atlas.dlat, 6), 'lng': round(atlas.lng0 + (c + 0.5) * atlas.dlng, 6),
                      'dong': k, 'label': max(lb, key=lb.get) if lb else None, 'wd': cnt['wd'], 'we': cnt['we']})
-    return {'id': exp_id, 'name': name, 'started': start.isoformat(), 'target': EXP_TARGET, 'zone': EXP_ZONE,
+    out = {'id': exp_id, 'name': name, 'started': start.isoformat(), 'target': EXP_TARGET, 'zone': EXP_ZONE,
             'arms': {'A': '가장 가까운 안쪽', 'B': '콜이 가장 많았던 안쪽'},
-            'rule': {'days': EXP_DAYS, 'hours': list(EXP_HOURS), 'dwell_pct': EXP_DWELL_PCT, 'density_pct': EXP_DENSITY_PCT,
+            'rule': {'days': EXP_DAYS, 'hours': list(hours), 'dwell_pct': EXP_DWELL_PCT, 'density_pct': EXP_DENSITY_PCT,
                      'move_max_min': 10, 'start_after_min': 5},
             'basis': {'from': days[0].isoformat(), 'to': days[-1].isoformat(), 'days_used': used_days,
                       'total_dwell_h': round(total / H, 1), 'density_median': round(med, 1) if med else None},
             'dongs': dongs, 'outer': sorted(k for k, v in dongs.items() if v['outer']),
             'inner': sorted(k for k, v in dongs.items() if not v['outer']), 'cand': cand,
             'generated': datetime.now(KST).isoformat(timespec='seconds')}
+    if area:
+        out['area'] = area
+    if riders is not None:
+        out['riders'] = list(riders)
+    return out
 
 
 def exp_notes(evs, exp_id):
@@ -2516,7 +2532,7 @@ def exp_report(exp, data_dir, share_dir, zcfg, atlas, until):
     zone = (zcfg.get('zones') or {}).get(exp.get('zone') or EXP_ZONE)
     start = Date.fromisoformat(exp['started'])
     eps = []
-    for who, src, frm in exp_sources(data_dir, share_dir, zcfg, exp.get('zone') or EXP_ZONE):
+    for who, src, frm in exp_sources(data_dir, share_dir, zcfg, exp.get('zone') or EXP_ZONE, exp.get('riders')):
         d = start
         while d <= until:
             data = load_day(src, d)
@@ -2560,7 +2576,10 @@ def exp_main(a):
         sys.exit('analyze.py: --zones(zones.json)가 필요해요')
     if a.exp_init:
         start = Date.fromisoformat(a.date) if a.date else datetime.now(KST).date()
-        out = exp_init(a.exp_init, a.exp_name or a.exp_init, start, a.data, a.share, zcfg, atlas)
+        hrs = tuple(int(x) for x in a.exp_hours.split('-')) if a.exp_hours else EXP_HOURS
+        rid = [x for x in a.exp_riders.split(',') if x] if a.exp_riders else None
+        out = exp_init(a.exp_init, a.exp_name or a.exp_init, start, a.data, a.share, zcfg, atlas,
+                       hours=hrs, area=a.exp_area, riders=rid)
     else:
         exp = read_json(a.exp_report)
         if not exp:
@@ -2592,6 +2611,9 @@ def main():
     ap.add_argument('--suggest', help='어제 브리핑이 남긴 제안 JSON (suggest/<전 근무일>.json) — 이 날 기록으로 판정')
     ap.add_argument('--exp-init', help='실험 퀘스트: 외곽 분류·목적지 후보를 만들 실험 id (--data·--share·--zones, --date = 시작일)')
     ap.add_argument('--exp-name', help='--exp-init 실험 이름')
+    ap.add_argument('--exp-hours', help='--exp-init 시간대 "시작-끝" (기본 6-22, 자정 넘김 가능: 20-4)')
+    ap.add_argument('--exp-area', help='--exp-init 외곽/안쪽을 나눌 동네 범위 권역 이름 (기본 = 배민 서초A)')
+    ap.add_argument('--exp-riders', help='--exp-init 참여자 id를 쉼표로 (master 포함). 주면 zones.json 권역 대신 이 사람만')
     ap.add_argument('--exp-report', help='실험 퀘스트: exp/current.json 경로 → 시작일부터 --date까지 에피소드 집계')
     a = ap.parse_args()
     if a.exp_init or a.exp_report:
