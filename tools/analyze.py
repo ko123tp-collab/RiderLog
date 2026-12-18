@@ -2941,6 +2941,7 @@ HONEY_DAYS = 90
 HONEY_HALF = 14
 HONEY_GRID = (0.00135, 0.0017)    # 약 150m
 HONEY_SPOTS = 5
+HONEY_PRIOR_MIN = 10   # 실측 10분어치 = 추정 (20 → 10: 가 봤는데 안 꽂힌 자리가 더 빨리 밀려나게)
 STATIONS = {'강남역': (37.4979, 127.0276), '역삼역': (37.5007, 127.0365), '선릉역': (37.5045, 127.0490), '삼성역': (37.5089, 127.0631),
             '교대역': (37.4934, 127.0140), '서초역': (37.4918, 127.0076), '양재역': (37.4846, 127.0342), '한티역': (37.4962, 127.0529),
             '도곡역': (37.4909, 127.0554), '매봉역': (37.4870, 127.0468), '신논현역': (37.5046, 127.0253), '논현역': (37.5110, 127.0216),
@@ -3096,7 +3097,7 @@ def _kst_hd(ts):
     return k.hour, k.weekday()
 
 
-def honey_model(P, atlas, half=HONEY_HALF, rscale=1.0, now=None, cutoff_days=0.0, prior_min=20.0, evaluate=False):
+def honey_model(P, atlas, half=HONEY_HALF, rscale=1.0, now=None, cutoff_days=0.0, prior_min=HONEY_PRIOR_MIN, evaluate=False):
     """꿀존 모델.
     점수 = Σ 콜 근거(받은 콜 1 · 거절·결정 없음 0.7) × 시각·요일·최근·콜의 질 가중 × 반경 커널(시간대별 실측 반경 × rscale).
     점수 → 예상 콜 빈도로 바꾸고(시간대마다 실제 빈손 분·수락으로 보정), 그 자리 500m 안 실측(빈손 분·수락)과 섞음(감마-푸아송: 실측 prior_min분어치 = 추정).
@@ -3259,8 +3260,9 @@ def honey_model(P, atlas, half=HONEY_HALF, rscale=1.0, now=None, cutoff_days=0.0
             'deadend': {'night': sorted(dead['night']), 'day': sorted(dead['day'])}, 'spots': out, 'eval': ev if evaluate else None}
 
 
-# 반경 배율은 2.0까지(그 이상이면 동네 구분이 사라짐). 12/18 첫 채점: 넓을수록 잘 맞음 → 자리보다 시각 영향이 큼
-HONEY_GRIDSEARCH = [(hl, rs) for hl in (7, 14, 28, 56) for rs in (1.0, 1.5, 2.0)]
+# 반경은 실측 콜 반경 그대로 고정(2026-12-18 마스터: 넓히면 다 맞는 게 당연, 꿀존은 점점 좁아져야 의미).
+# 자동 조정은 반감기만. 안 맞는 자리는 실측 섞기로 순위가 내려가며 도태됨.
+HONEY_GRIDSEARCH = [(hl, 1.0) for hl in (7, 14, 28, 56)]
 
 
 def honey_main(a):
@@ -3298,7 +3300,7 @@ def honey_main(a):
         if not m:
             continue
         m.pop('eval', None)
-        m['params'] = {'half_life_days': hl, 'radius_scale': rs, 'offer_weight': OFFER_W['other'], 'prior_min': 20}
+        m['params'] = {'half_life_days': hl, 'radius_scale': rs, 'offer_weight': OFFER_W['other'], 'prior_min': HONEY_PRIOR_MIN}
         m['tuning'] = {'holdout_days': 7, 'best': best, 'tried': tune}
         # 앱 지도 아래 '최근 30일 꿀존 안/밖' 문구는 같은 데이터로 매긴 점수라 부풀려짐 → 숨김(채점은 tuning, 06시 note로 정직하게)
         m['hit'] = None
