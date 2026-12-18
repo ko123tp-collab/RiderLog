@@ -3383,6 +3383,113 @@ def honey_main(a):
         print(s2)
 
 
+# 꿀존 성적표 (2026-12-18 마스터): 그날 앱에 실제로 떴던 꿀존(그날 아침 06시 honey.json)으로 그날 운행을 채점해 하루씩 쌓음.
+# 7일 holdout(tuning)은 매일 같은 날을 겹쳐 세고 다시 계산한 꿀존으로 매겨서, 2주 판정은 이 성적표로 한다.
+GRADE_IN_M = 400          # 꿀존 1~3번 반경 안 = 꿀존 안 (holdout 채점과 같음)
+GRADE_TOP = 3
+GRADE_WINDOW = 14         # 누적 요약 기간(근무일 기준 최근 14일)
+
+
+def honey_grade_day(srcs, d, honey, now, gen=None):
+    """근무일 d의 빈손 1분·빈손 수락을 플랫폼별로 꿀존 안/밖 × 멈춤/이동으로 셈. 반환 {pf: {in_move: [분, 수락], ...}}"""
+    out = {}
+    for sx, hint in srcs:
+        x = load_day(sx, d)
+        if x is None or not x['shifts']:
+            continue
+        if gen and min(s3['start'] for s3 in x['shifts']) < gen:
+            continue
+        pf = platform_of(x, hint)
+        spots = (((honey or {}).get('platforms') or {}).get(pf) or {}).get('spots') or {}
+        if not spots:
+            continue
+        G = out.setdefault(pf, {k: [0, 0] for k in ('in_move', 'in_stop', 'out_move', 'out_stop')})
+        G.setdefault('riders', 0)
+        G['riders'] += 1
+        pts = x.get('points') or []
+        if not pts:
+            continue
+        pts_ts = [p[0] for p in pts]
+        es = _empty_spans(x, now)
+
+        def zone(la, ln, ts):
+            h, dw = _kst_hd(ts)
+            sp = (spots.get('%d-%02d' % (dw, h)) or [])[:GRADE_TOP]
+            return 'in' if any(hav(la, ln, s['lat'], s['lng']) <= GRADE_IN_M for s in sp) else 'out'
+
+        for a, b in es:
+            last = None
+            for p in pts:
+                if p[0] < a or p[0] > b:
+                    continue
+                if last is None or p[0] - last >= 60000:
+                    last = p[0]
+                    st = _stopped(pts, pts_ts, p[0])
+                    if st is None:
+                        continue
+                    G[zone(p[1], p[2], p[0]) + ('_stop' if st else '_move')][0] += 1
+        for t in _accepts(x):
+            if not any(a - 1000 <= t <= b + 60000 for a, b in es):
+                continue
+            la, ln = _pos_at(pts, t)
+            st = _stopped(pts, pts_ts, t - 5000)
+            if la is None or st is None:
+                continue
+            G[zone(la, ln, t) + ('_stop' if st else '_move')][1] += 1
+    return out
+
+
+def honey_grade_main(a):
+    d = Date.fromisoformat(a.date) if a.date else (datetime.now(KST) - timedelta(hours=6)).date() - timedelta(days=1)
+    now = a.now or int(time.time() * 1000)
+    srcs = []
+    if a.data:
+        srcs.append(({'kind': 'master', 'dir': a.data, 'stores': read_json(os.path.join(a.data, 'stores.json')) or []}, 'baemin'))
+    if a.share:
+        zc = read_json(a.zones) if a.zones else {}
+        for rid in ((zc or {}).get('riders') or {}):
+            if rid != 'master':
+                srcs.append(({'kind': 'share', 'dir': a.share, 'rider': rid}, None))
+    honey = read_json(a.honey_grade)
+    if not honey:
+        sys.exit('analyze.py: 채점할 꿀존 파일이 없어요: ' + a.honey_grade)
+    # 그날 운행이 시작된 뒤에 만든 꿀존이면 그 사람의 그날은 '떴던 꿀존'이 아니라서 채점 안 함(사람별)
+    try:
+        gen = int(datetime.fromisoformat(honey.get('generated')).timestamp() * 1000)
+    except Exception:
+        gen = None
+    day = honey_grade_day(srcs, d, honey, now, gen)
+    if not day:
+        print(json.dumps({'date': d.isoformat(), 'skipped': '채점할 운행 없음(또는 모두 꿀존이 운행 시작 뒤에 만들어짐)',
+                          'honey_generated': honey.get('generated')}, ensure_ascii=False))
+        return
+    led = (read_json(a.honey_ledger) if a.honey_ledger else None) or {'version': 1, 'days': []}
+    led['days'] = [r for r in led['days'] if r.get('date') != d.isoformat()]
+    led['days'].append({'date': d.isoformat(), 'honey_generated': honey.get('generated'), 'platforms': day})
+    led['days'].sort(key=lambda r: r['date'])
+    # 누적(최근 14근무일): 이동 중끼리 안/밖 대기(빈손 분 ÷ 수락)가 판정 기준
+    recent = led['days'][-GRADE_WINDOW:]
+    summ = {}
+    for r in recent:
+        for pf, g in (r.get('platforms') or {}).items():
+            S = summ.setdefault(pf, {k: [0, 0] for k in ('in_move', 'in_stop', 'out_move', 'out_stop')})
+            S.setdefault('days', 0)
+            S['days'] += 1
+            for k in ('in_move', 'in_stop', 'out_move', 'out_stop'):
+                S[k][0] += g[k][0]
+                S[k][1] += g[k][1]
+    for S in summ.values():
+        for k in ('in_move', 'in_stop', 'out_move', 'out_stop'):
+            m, c = S[k]
+            S[k] = {'min': m, 'acc': c, 'wait': round(m / c, 1) if c else None}
+    led['summary'] = {'window_days': GRADE_WINDOW, 'from': recent[0]['date'] if recent else None, 'platforms': summ,
+                      'rule': '판정은 in_move vs out_move (꿀존 1~3번 400m 안/밖, 이동 중 빈손 분 ÷ 빈손 수락)'}
+    s2 = json.dumps(led, ensure_ascii=False, indent=1)
+    if a.honey_ledger:
+        open(a.honey_ledger, 'w', encoding='utf-8').write(s2)
+    print(json.dumps({'date': d.isoformat(), 'day': day, 'summary': led['summary']}, ensure_ascii=False))
+
+
 def exp_main(a):
     atlas = Atlas(a.atlas)
     zp = a.zones or (os.path.join(a.data, 'config', 'zones.json') if a.data else None)
@@ -3432,8 +3539,12 @@ def main():
     ap.add_argument('--honey', action='store_true', help='꿀존 모델: --data(마스터)·--share·--zones로 요일×시각별 꿀존 JSON (honey/honey.json)')
     ap.add_argument('--honey-half', type=float, default=HONEY_HALF, help='꿀존 최근 가중 반감기(일) — --honey-half-fixed일 때만 씀')
     ap.add_argument('--honey-half-fixed', action='store_true', help='꿀존 스스로 맞추기(최근 7일 채점) 끄고 --honey-half 그대로')
+    ap.add_argument('--honey-grade', help='꿀존 성적표: 그날 떴던 honey.json 경로로 --date 근무일(기본 어제) 운행 채점 (--data·--share·--zones)')
+    ap.add_argument('--honey-ledger', help='--honey-grade 결과를 쌓을 성적표 파일 (honey/grade.json, 같은 날은 덮어씀)')
     ap.add_argument('--exp-report', help='실험 퀘스트: exp/current.json 경로 → 시작일부터 --date까지 에피소드 집계')
     a = ap.parse_args()
+    if a.honey_grade:
+        return honey_grade_main(a)
     if a.honey:
         return honey_main(a)
     if a.exp_init or a.exp_report:
