@@ -75,7 +75,7 @@ function renderHome() {
   const data = load(f, f + DAY);
   const s = stats(data, f, f + DAY);
   let h = dbBlockedCard();
-  h = cleanupCard() + setupCard() + reportTopCard() + freportTopCard() + h;
+  h = cleanupCard() + setupCard() + reportTopCard() + myBriefCard() + freportTopCard() + h;
   const u = st.update;
   if (u && u.available) {
     h += '<div class="card update"><div class="row between"><div><b>새 버전이 있어요</b><div class="muted">v' + u.current + ' → v' + u.latest + (running ? ' · 일시 정지 후 업데이트하세요' : '') + '</div></div>' +

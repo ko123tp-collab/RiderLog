@@ -23,7 +23,8 @@ text.json (모든 문장은 일반 글자. **굵게** 만 쓸 수 있고, 나머
    "map":    {"h2": "...", "items": ["..."], "blocks": ["20-22", ...], "note": "..."},  # 콜사 대응표(자동 표의 시간대)
    "hide":   ["trips", "idle", "zones", "dispatch"],           # 선택: 옛 자동 섹션 숨기기
    "title":  "...",                                            # 선택: 머리 제목(기본 '마스터의 M월 D일 운행 리포트가 도착했어요')
-   "tips":   ["시간 + 장소 + 행동", ...],
+   "verdict": [{"h2": "...", "items": ["..."], "note": "..."}],   # 선 결론: KPI 바로 아래(그날 분석, 형식 자유)
+   "map" 에 "honey_h2"·"honey_note" — 꿀존 지도(자동, flow.honey) 제목·덧붙일 말
    "record": {"items": ["..." 또는 {"text": "...", "sub": ["..."]}], "question": "..."},
    "footer": "..."}
 없는 섹션은 빠진다. 배달 기록이 없는 날(인식 안 됨)은 시간대 주행 그래프와 기록 참고만 나온다.
@@ -335,6 +336,92 @@ def flow_map(f, blocks):
             + f'<div class="note"><b>데드엔드</b> (내려 준 뒤 5분 넘게 빈 비율 20% 이상): {chips or "없음"}</div>')
 
 
+# 꿀존 지도 (2026-12-18): 시간대별 픽업 가게 점 + 가장 몰린 곳(꿀존) 최대 3곳. 지도 타일 없이 동 경계(Atlas 격자)와 역 이름만.
+STATIONS = {'강남역': (37.4979, 127.0276), '역삼역': (37.5007, 127.0365), '선릉역': (37.5045, 127.0490), '삼성역': (37.5089, 127.0631),
+            '교대역': (37.4934, 127.0140), '서초역': (37.4918, 127.0076), '양재역': (37.4846, 127.0342), '한티역': (37.4962, 127.0529),
+            '도곡역': (37.4909, 127.0554), '매봉역': (37.4870, 127.0468), '신논현역': (37.5046, 127.0253), '논현역': (37.5110, 127.0216),
+            '학동역': (37.5143, 127.0317), '강남구청역': (37.5171, 127.0412), '압구정로데오역': (37.5274, 127.0405), '신사역': (37.5164, 127.0203),
+            '고속터미널역': (37.5049, 127.0049), '남부터미널역': (37.4850, 127.0162), '대치역': (37.4945, 127.0634), '청담역': (37.5193, 127.0537),
+            '방배역': (37.4815, 126.9975), '내방역': (37.4877, 126.9935), '양재시민의숲역': (37.4703, 127.0383)}
+ATLAS = HERE.parent.parent / 'app' / 'src' / 'main' / 'assets' / 'atlas' / 'atlas.json'
+
+
+def honey_map(f, blocks):
+    hn = f.get('honey') or {}
+    keys = [k for k in (blocks or sorted(hn, key=lambda k: (int(k[:2]) - 6) % 24)) if (hn.get(k) or {}).get('spots')]
+    if not keys:
+        return ''
+    pts = [p for k in keys for p in hn[k]['pts']]
+    la0, la1 = min(p[0] for p in pts), max(p[0] for p in pts)
+    lo0, lo1 = min(p[1] for p in pts), max(p[1] for p in pts)
+    # 너무 멀리 튄 점 때문에 지도가 작아지지 않게 5~95% 범위로
+    sl, so = sorted(p[0] for p in pts), sorted(p[1] for p in pts)
+    q = lambda v, r: v[min(len(v) - 1, max(0, int(len(v) * r)))]
+    la0, la1, lo0, lo1 = q(sl, .03) - .006, q(sl, .97) + .006, q(so, .03) - .007, q(so, .97) + .007
+    W = 1000
+    kx = math.cos(math.radians((la0 + la1) / 2))
+    H = int(W * (la1 - la0) / ((lo1 - lo0) * kx))
+    X = lambda v: (v - lo0) / (lo1 - lo0) * W
+    Y = lambda v: (la1 - v) / (la1 - la0) * H
+    g = []
+    try:
+        A = json.loads(ATLAS.read_text(encoding='utf-8'))
+        G, rows, cols = A['grid'], A['rows'], A['cols']
+        lat0, lng0, dla, dln = A['lat0'], A['lng0'], A['dlat'], A['dlng']
+        seg = []
+        for r in range(rows):
+            for c in range(cols):
+                ch = G[r][c]
+                la, ln = lat0 + r * dla, lng0 + c * dln
+                if not (la0 - dla <= la <= la1 and lo0 - dln <= ln <= lo1):
+                    continue
+                if c + 1 < cols and G[r][c + 1] != ch:
+                    seg.append(f'M{X(ln + dln):.0f} {Y(la):.0f}V{Y(la + dla):.0f}')
+                if r + 1 < rows and G[r + 1][c] != ch:
+                    seg.append(f'M{X(ln):.0f} {Y(la + dla):.0f}H{X(ln + dln):.0f}')
+        g.append(f'<path d="{"".join(seg)}" stroke="var(--grid)" stroke-width="2" fill="none"/>')
+        for d in A['dongs']:
+            la, ln = d['center']
+            if la0 < la < la1 and lo0 < ln < lo1:
+                g.append(f'<text x="{X(ln):.0f}" y="{Y(la):.0f}" text-anchor="middle" font-size="27" fill="var(--sub)" opacity=".7">{html.escape(d["name"])}</text>')
+    except Exception:
+        pass
+    for nm, (la, ln) in STATIONS.items():
+        if la0 < la < la1 and lo0 < ln < lo1:
+            g.append(f'<rect x="{X(ln) - 7:.0f}" y="{Y(la) - 7:.0f}" width="14" height="14" rx="3" fill="var(--ink)" opacity=".6"/>'
+                     f'<text x="{X(ln) + 12:.0f}" y="{Y(la) + 9:.0f}" font-size="27" font-weight="800" fill="var(--ink)" opacity=".7">{nm.replace("역", "") if len(nm) > 5 else nm}</text>')
+    r300 = 300 / 111000 / (la1 - la0) * H
+    layers, legends, tabs = [], [], []
+    for i, k in enumerate(keys):
+        h = hn[k]
+        el = [f'<circle cx="{X(p[1]):.0f}" cy="{Y(p[0]):.0f}" r="7" fill="var(--bar)" opacity=".4"/>' for p in h['pts']]
+        lg = []
+        for j, sp in enumerate(h['spots']):
+            x, y = X(sp['lng']), Y(sp['lat'])
+            el.append(f'<circle cx="{x:.0f}" cy="{y:.0f}" r="{r300:.0f}" fill="var(--or)" fill-opacity="{.32 - j * .08:.2f}" stroke="var(--or)" stroke-width="3"/>'
+                      f'<circle cx="{x:.0f}" cy="{y:.0f}" r="26" fill="var(--or)" stroke="#fff" stroke-width="3"/><text x="{x:.0f}" y="{y + 11:.0f}" text-anchor="middle" font-size="32" font-weight="900" fill="#fff">{j + 1}</text>')
+            st2 = sorted(STATIONS.items(), key=lambda kv: km(kv[1], (sp['lat'], sp['lng'])))[:2]
+            d = km(st2[0][1], (sp['lat'], sp['lng']))
+            where = f"{st2[0][0]} 근처" if d < 0.45 else f"{st2[0][0]}·{st2[1][0]} 사이"
+            lg.append(f'<div class="strat-i"><b>{j + 1}. {html.escape(where)}</b> <small>({html.escape(sp.get("dong") or "")})</small> · 그 시간 픽업의 <b>{sp["pct"]}%</b> ({sp["n"]}건)'
+                      f'<br><small style="color:var(--sub)">{html.escape(" · ".join(sp.get("stores") or []))}</small></div>')
+        layers.append(f'<g class="hz" data-k="{k}" style="display:{"inline" if i == 0 else "none"}">{"".join(el)}</g>')
+        legends.append(f'<div class="hzl" data-k="{k}" style="display:{"block" if i == 0 else "none"}">'
+                       f'<div style="color:var(--sub);font-size:13px;margin:4px 0">{k.replace("-", "~")}시 · 픽업 {h["n"]}건 기준</div>{"".join(lg)}</div>')
+        tabs.append(f'<button class="hzb" data-k="{k}" style="border:0;border-radius:99px;padding:7px 12px;font-weight:800;font-size:14px;'
+                    f'background:{"var(--or)" if i == 0 else "var(--card)"};color:{"#fff" if i == 0 else "var(--ink)"}">{k.replace("-", "~")}시</button>')
+    js = ("<script>(function(){var bs=document.querySelectorAll('.hzb');bs.forEach(function(b){b.addEventListener('click',function(){var k=b.dataset.k;"
+          "document.querySelectorAll('.hz').forEach(function(g){g.style.display=g.dataset.k===k?'inline':'none'});"
+          "document.querySelectorAll('.hzl').forEach(function(g){g.style.display=g.dataset.k===k?'block':'none'});"
+          "bs.forEach(function(x){var on=x===b;x.style.background=on?'var(--or)':'var(--card)';x.style.color=on?'#fff':'var(--ink)'})})})})();</script>")
+    return (f'<div style="display:flex;flex-wrap:wrap;gap:6px;margin:10px 0">{"".join(tabs)}</div>'
+            f'<div style="background:var(--card);border-radius:14px;overflow:hidden"><svg viewBox="0 0 {W} {H}" style="width:100%;height:auto;display:block" role="img" aria-label="꿀존 지도">'
+            f'{"".join(g)}{"".join(layers)}</svg></div>'
+            f'<div style="margin-top:10px;display:grid;gap:8px">{"".join(legends)}</div>'
+            '<p class="lead" style="font-size:13px;margin-top:8px">점 = 그 시간대에 받은 콜의 픽업 가게(Rider Log 사용자 60일 합산, 마트 제외). 주황 원 = 반경 300m에 가장 몰린 곳. 지도는 위치 관계만 보여 주는 약도예요(역 위치는 대략).</p>'
+            + js)
+
+
 def render(a, day, text):
     D = build_data(a, day)
     s = a.get('summary') or {}
@@ -397,6 +484,12 @@ def render(a, day, text):
     def sec(inner):
         b.append(f'<section class="band"><div class="wrap">{inner}</div></section>')
 
+    # 선 결론 (2026-12-18 마스터): KPI 바로 아래, 그날 분석으로 자유롭게 — 잘한 판단·아쉬운 판단·개선할 것·좋은 습관
+    for x in text.get('verdict') or []:
+        sec(f'<h2>{rich(x.get("h2", ""))}</h2>{ul(x.get("items"))}' + (f'<div class="note">{rich(x["note"])}</div>' if x.get('note') else ''))
+    if text.get('verdict'):
+        b.append('<section class="band"><div class="wrap"><h2 style="font-size:17px;color:var(--sub)">👇 여기부터는 위 판단의 근거예요</h2></div></section>')
+
     fl = a.get('flow') or {}
     if fl and not fl.get('error') and (text.get('flow') or text.get('gaps')):
         t = text.get('flow') or {}
@@ -414,6 +507,10 @@ def render(a, day, text):
             sec(f'<h2>{rich(x.get("h2", "✅ 잘 꽂힌 구간"))}</h2>{ul(x.get("items"))}')
         x = text.get('map')
         if x is not None:
+            hm_ = honey_map(fl, x.get("blocks"))
+            if hm_:
+                sec(f'<h2>{rich(x.get("honey_h2") or "🍯 시간대별 꿀존")}</h2><p class="lead">그 시간대에 콜(픽업 가게)이 가장 몰렸던 곳이에요. 시간대를 눌러 보세요.</p>{hm_}' +
+                    (f'<div class="note">{rich(x["honey_note"])}</div>' if x.get('honey_note') else ''))
             sec(f'''<h2>{rich(x.get("h2", "🧭 콜사 대응표"))}</h2>
   <p class="lead">그 시간대에 그 동네에서 손이 비어 있을 때, 갈 만한 콜이 꽂히기까지 평소 몇 분 걸렸나예요(Rider Log 사용자 기록 합산, 괄호는 표본).</p>
   {flow_map(fl, x.get("blocks"))}{ul(x.get("items"))}''' + (f'<div class="note">{rich(x["note"])}</div>' if x.get('note') else ''))
@@ -482,8 +579,7 @@ def render(a, day, text):
     for x in text.get('extra') or []:
         sec(f'<h2>{rich(x.get("h2", ""))}</h2>{ul(x.get("items"))}' + (f'<div class="note">{rich(x["note"])}</div>' if x.get('note') else ''))
 
-    if text.get('tips'):
-        sec('<h2>내일 바로 써 볼 것</h2><div class="strat">' + ''.join(f'<div>{rich(x)}</div>' for x in text['tips']) + '</div>')
+    # '내일 바로 써 볼 것'은 2026-12-18 마스터 결정으로 뺌(선 결론이 맨 위에 감)
 
     r = text.get('record') or {}
     if r.get('items') or r.get('question'):
