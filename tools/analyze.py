@@ -2982,6 +2982,58 @@ OFFER_W = {'accepted': 1.0, 'other': 0.7}   # 받은 콜 1, 거절·결정 없�
 DEDUP_MS = 10 * 60000                         # 같은 가게 10분 안 콜은 한 콜이 돈 것으로 봄(사람 상관없이)
 
 
+# 멈춤/이동 (2026-12-18 마스터: 꿀존에 세워 두고 기다리면 콜이 덜 꽂히는 손해가 꿀존 탓으로 잡히면 안 됨)
+# 직전 90초 동안 40m 미만으로 움직였으면 멈춤. GPS가 30초 넘게 비면 판정 안 함(None).
+STOP_WIN_MS = 90000
+STOP_M = 40
+STOP_PSEUDO = 5          # 멈춤 계수: 양쪽에 수락 5번어치를 더해 1(차이 없음) 쪽으로 당김
+
+
+def _stopped(pts, pts_ts, t):
+    i = bisect.bisect_right(pts_ts, t) - 1
+    j = bisect.bisect_right(pts_ts, t - STOP_WIN_MS) - 1
+    if i < 0 or j < 0 or t - pts_ts[i] > 30000 or (t - STOP_WIN_MS) - pts_ts[j] > 30000:
+        return None
+    return hav(pts[i][1], pts[i][2], pts[j][1], pts[j][2]) < STOP_M
+
+
+def _el_bucket(ms):
+    m = ms / 60000
+    return 0 if m < 3 else (1 if m < 10 else 2)
+
+
+def stop_factor(E, AC):
+    """멈춰 있을 때 갈 만한 콜(수락)이 이동 중보다 몇 배 꽂히나. 같은 시각·같은 500m 칸·같은 빈손 경과끼리만 비교(맨텔-헨젤).
+    E 빈손 1분 표본, AC 빈손 수락. 반환 {'factor': 꿀존 계산에 쓰는 값(0.4~1), 'raw': 당기기 전 값, 비교에 쓴 멈춤/이동 분·수락}"""
+    st = {}
+
+    def key(la, ln, ts, eb):
+        return (kst(ts).hour, round(la / 0.0045), round(ln / 0.0057), eb)
+    for e in E:
+        if len(e) < 5 or e[3] is None:
+            continue
+        v = st.setdefault(key(e[0], e[1], e[2], e[4]), [[0, 0], [0, 0]])
+        v[0 if e[3] else 1][0] += 1
+    for a in AC:
+        if len(a) < 5 or a[3] is None:
+            continue
+        v = st.get(key(a[0], a[1], a[2], a[4]))
+        if v:
+            v[0 if a[3] else 1][1] += 1
+    num = den = 0.0
+    tot = [0, 0, 0, 0]
+    for (sm, sa), (mm, ma) in st.values():
+        if sm and mm:
+            tt = sm + mm
+            num += sa * mm / tt
+            den += ma * sm / tt
+            tot = [tot[0] + sm, tot[1] + sa, tot[2] + mm, tot[3] + ma]
+    raw = num / den if den else None
+    f = (num + STOP_PSEUDO * 0.5) / (den + STOP_PSEUDO * 0.5)
+    return {'factor': round(min(1.0, max(0.4, f)), 2), 'raw': round(raw, 2) if raw is not None else None,
+            'stop_min': tot[0], 'stop_acc': tot[1], 'move_min': tot[2], 'move_acc': tot[3]}
+
+
 def honey_collect(srcs, d, atlas, now, days=HONEY_DAYS):
     """플랫폼별: 콜 근거(받은 콜 + 거절·결정 없음 콜 제안, 가게 위치) + 빈손 표본(1분 점) + 빈손 수락(위치·가게까지 거리)"""
     out = {}
@@ -3046,19 +3098,21 @@ def honey_collect(srcs, d, atlas, now, days=HONEY_DAYS):
                 P['picks'].append({'la': ll[0], 'ln': ll[1], 'ts': o['ts'], 'w': OFFER_W['other'], 'name': o['store'],
                                    'drop': None if dr.get('out') else dr.get('dong')})
                 seen.append((o['store'], o['ts']))
+            pts_ts = [pt[0] for pt in pts]
             for a, b in es:
                 last = None
                 for pt in pts:
                     if pt[0] < a or pt[0] > b:
                         continue
                     if last is None or pt[0] - last >= 60000:
-                        P['empty'].append((pt[1], pt[2], pt[0]))
+                        P['empty'].append((pt[1], pt[2], pt[0], _stopped(pts, pts_ts, pt[0]), _el_bucket(pt[0] - a)))
                         last = pt[0]
             for t in _accepts(x):
-                if any(a - 1000 <= t <= b + 60000 for a, b in es):
+                sp = next(((a, b) for a, b in es if a - 1000 <= t <= b + 60000), None)
+                if sp:
                     la, ln = _pos_at(pts, t)
                     if la is not None:
-                        P['acc'].append((la, ln, t))
+                        P['acc'].append((la, ln, t, _stopped(pts, pts_ts, t - 5000), _el_bucket(t - sp[0])))
     # 다른 사람 기록에서 같은 콜이 또 잡히면(같은 가게 10분 안) 한 번만
     for P in out.values():
         P['picks'].sort(key=lambda r: r['ts'])
@@ -3166,6 +3220,13 @@ def honey_model(P, atlas, half=HONEY_HALF, rscale=1.0, now=None, cutoff_days=0.0
     def tw(ts):
         return 0.5 ** (((cut - ts) / 86400000) / half)
 
+    # 멈춘 빈손 1분 = 이동 중 빈손 rho분어치 (꿀존 대기 시간은 '돌면서 기다릴 때' 기준)
+    sf = stop_factor(E, AC)
+    rho = sf['factor']
+
+    def ew(e):
+        return rho if len(e) > 3 and e[3] else 1.0
+
     slots = {}
     for dow in range(7):
         for h in range(24):
@@ -3185,7 +3246,7 @@ def honey_model(P, atlas, half=HONEY_HALF, rscale=1.0, now=None, cutoff_days=0.0
             for e, ci, hh, dw in Ec:
                 w = _w_hour(h - hh)
                 if w and ci is not None:
-                    se += w * _w_dow(dow, dw) * tw(e[2]) * sc[ci]
+                    se += w * _w_dow(dow, dw) * tw(e[2]) * ew(e) * sc[ci]
             for a, ci, hh, dw in Ac:
                 w = _w_hour(h - hh)
                 if w:
@@ -3195,7 +3256,8 @@ def honey_model(P, atlas, half=HONEY_HALF, rscale=1.0, now=None, cutoff_days=0.0
     tot_se = sum(v[1] for v in slots.values())
     tot_sa = sum(v[2] for v in slots.values())
     k_all = tot_sa / tot_se if tot_se > 0 else None
-    out, ev = {}, {'ll': 0.0, 'n': 0, 'in_min': 0.0, 'in_acc': 0, 'out_min': 0.0, 'out_acc': 0}
+    out, ev = {}, {'ll': 0.0, 'n': 0, 'in_min': 0.0, 'in_acc': 0, 'out_min': 0.0, 'out_acc': 0,
+                   'split': {z + '_' + m2: [0, 0] for z in ('in', 'out') for m2 in ('stop', 'move')}}
     for (dow, h), (sc, se, sa) in slots.items():
         if k_all is None:
             break
@@ -3210,7 +3272,7 @@ def honey_model(P, atlas, half=HONEY_HALF, rscale=1.0, now=None, cutoff_days=0.0
             for e, cj, hh, dw in Ec:
                 w = _w_hour(h - hh)
                 if w and abs(e[0] - cla) < 0.0055 and abs(e[1] - cln) < 0.007 and hav(e[0], e[1], cla, cln) <= 500:
-                    em += w * _w_dow(dow, dw) * tw(e[2])
+                    em += w * _w_dow(dow, dw) * tw(e[2]) * ew(e)
             for a, cj, hh, dw in Ac:
                 w = _w_hour(h - hh)
                 if w and abs(a[0] - cla) < 0.0055 and abs(a[1] - cln) < 0.007 and hav(a[0], a[1], cla, cln) <= 500:
@@ -3231,7 +3293,8 @@ def honey_model(P, atlas, half=HONEY_HALF, rscale=1.0, now=None, cutoff_days=0.0
                 if pk['name'] and _w_hour(h - pk['h']) and hav(cla, cln, pk['la'], pk['ln']) <= rad[h][0] + 50:
                     names[pk['name']] = names.get(pk['name'], 0) + _w_hour(h - pk['h']) * pk['wq']
             spots.append({'lat': round(cla, 5), 'lng': round(cln, 5), 'score': round(sc[ci], 2), 'label': place_label(cla, cln),
-                          'dong': atlas.dong(cla, cln), 'wait': round(min(1 / lam, 60), 1), 'wait_pred': round(min(1 / lam_pred, 60), 1),
+                          'dong': atlas.dong(cla, cln), 'wait': round(min(1 / lam, 60), 1), 'wait_stop': round(min(1 / (lam * rho), 60), 1),
+                          'wait_pred': round(min(1 / lam_pred, 60), 1),
                           'obs_min': round(em, 1), 'obs_acc': round(ac, 1),
                           'conf': 'high' if em >= 40 else ('mid' if em >= 12 or sc[ci] >= 8 else 'low'),
                           'stores': [k2 for k2, _ in sorted(names.items(), key=lambda kv: -kv[1])[:3]]})
@@ -3256,8 +3319,13 @@ def honey_model(P, atlas, half=HONEY_HALF, rscale=1.0, now=None, cutoff_days=0.0
                 ev['in_min' if inz else 'out_min'] += 1
                 if got:
                     ev['in_acc' if inz else 'out_acc'] += 1
+                if len(e) > 3 and e[3] is not None:
+                    sv = ev['split'][('in' if inz else 'out') + ('_stop' if e[3] else '_move')]
+                    sv[0] += 1
+                    sv[1] += 1 if got else 0
     return {'picks': len(picks), 'empty_min': len(E), 'accepts': len(AC), 'radius': {h: [round(a), round(b)] for h, (a, b) in rad.items()},
-            'deadend': {'night': sorted(dead['night']), 'day': sorted(dead['day'])}, 'spots': out, 'eval': ev if evaluate else None}
+            'deadend': {'night': sorted(dead['night']), 'day': sorted(dead['day'])}, 'stopmove': sf, 'spots': out,
+            'eval': ev if evaluate else None}
 
 
 # 반경은 실측 콜 반경 그대로 고정(2026-12-18 마스터: 넓히면 다 맞는 게 당연, 꿀존은 점점 좁아져야 의미).
@@ -3278,7 +3346,7 @@ def honey_main(a):
             if rid != 'master':
                 srcs.append(({'kind': 'share', 'dir': a.share, 'rider': rid}, None))
     P = honey_collect(srcs, d, atlas, now)
-    res = {'version': 2, 'generated': datetime.now(KST).isoformat(timespec='seconds'), 'base_date': d.isoformat(),
+    res = {'version': 3, 'generated': datetime.now(KST).isoformat(timespec='seconds'), 'base_date': d.isoformat(),
            'note': '', 'platforms': {}}
     for pf, X in P.items():
         # 스스로 맞추기(2026-12-18): 최근 7일을 빼고 만든 꿀존으로 그 7일을 채점 → 성적이 가장 좋은 반감기·반경 배율로 전체 계산
@@ -3290,7 +3358,9 @@ def honey_main(a):
                     e = m['eval']
                     tune.append({'half': hl, 'rscale': rs, 'll_per_min': round(e['ll'] / e['n'], 4), 'n': e['n'],
                                  'in_wait': round(e['in_min'] / e['in_acc'], 1) if e['in_acc'] else None,
-                                 'out_wait': round(e['out_min'] / e['out_acc'], 1) if e['out_acc'] else None})
+                                 'out_wait': round(e['out_min'] / e['out_acc'], 1) if e['out_acc'] else None,
+                                 'split': {k2: {'min': v[0], 'acc': v[1], 'wait': round(v[0] / v[1], 1) if v[1] else None}
+                                           for k2, v in e['split'].items()}})
         if tune:
             best = max(tune, key=lambda t: t['ll_per_min'])
             hl, rs = best['half'], best['rscale']
@@ -3300,7 +3370,8 @@ def honey_main(a):
         if not m:
             continue
         m.pop('eval', None)
-        m['params'] = {'half_life_days': hl, 'radius_scale': rs, 'offer_weight': OFFER_W['other'], 'prior_min': HONEY_PRIOR_MIN}
+        m['params'] = {'half_life_days': hl, 'radius_scale': rs, 'offer_weight': OFFER_W['other'], 'prior_min': HONEY_PRIOR_MIN,
+                       'stop_factor': m['stopmove']['factor']}
         m['tuning'] = {'holdout_days': 7, 'best': best, 'tried': tune}
         # 앱 지도 아래 '최근 30일 꿀존 안/밖' 문구는 같은 데이터로 매긴 점수라 부풀려짐 → 숨김(채점은 tuning, 06시 note로 정직하게)
         m['hit'] = None
