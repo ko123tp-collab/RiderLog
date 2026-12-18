@@ -2931,6 +2931,227 @@ def exp_report(exp, data_dir, share_dir, zcfg, atlas, until):
             'episodes': eps, 'generated': datetime.now(KST).isoformat(timespec='seconds')}
 
 
+# ---------- 꿀존 모델 (2026-12-18 마스터 회의) ----------
+# 꿀존 점수 = 그 자리에서 반경 ~1km 안 가게들이 '지금 요일·시각'에 콜을 낼 기대값.
+# 빈손일 때 꽂힌 콜의 가게 거리: 중앙 0.4km · 90% 약 1km(12/18 실측) → 커널 0.4km까지 1, 1km에서 0.1, 그 밖 0.
+# 가중치: 시각(같은 시 1, ±1 0.5, ±2 0.15) × 요일(같은 요일 1, 같은 평일/주말 0.6, 나머지 0.3)
+#        × 최근(반감기 HONEY_HALF일) × 콜의 질(도착지가 데드엔드면 0.5). 마트 제외. 배민·쿠팡 따로.
+# 기대 대기 = 그 자리 500m 안에서 빈손이던 분 ÷ 그때 꽂힌 콜(같은 가중치, 시간대 평균으로 당겨 줌).
+HONEY_DAYS = 90
+HONEY_HALF = 14
+HONEY_GRID = (0.00135, 0.0017)    # 약 150m
+HONEY_SPOTS = 5
+STATIONS = {'강남역': (37.4979, 127.0276), '역삼역': (37.5007, 127.0365), '선릉역': (37.5045, 127.0490), '삼성역': (37.5089, 127.0631),
+            '교대역': (37.4934, 127.0140), '서초역': (37.4918, 127.0076), '양재역': (37.4846, 127.0342), '한티역': (37.4962, 127.0529),
+            '도곡역': (37.4909, 127.0554), '매봉역': (37.4870, 127.0468), '신논현역': (37.5046, 127.0253), '논현역': (37.5110, 127.0216),
+            '학동역': (37.5143, 127.0317), '강남구청역': (37.5171, 127.0412), '압구정로데오역': (37.5274, 127.0405), '신사역': (37.5164, 127.0203),
+            '고속터미널역': (37.5049, 127.0049), '남부터미널역': (37.4850, 127.0162), '대치역': (37.4945, 127.0634), '청담역': (37.5193, 127.0537),
+            '방배역': (37.4815, 126.9975), '내방역': (37.4877, 126.9935), '양재시민의숲역': (37.4703, 127.0383), '압구정역': (37.5270, 127.0284),
+            '잠원역': (37.5128, 127.0112), '신반포역': (37.5034, 126.9957), '사평역': (37.5044, 127.0151), '언주역': (37.5073, 127.0340),
+            '선정릉역': (37.5103, 127.0435), '삼성중앙역': (37.5129, 127.0530), '봉은사역': (37.5143, 127.0602), '개포동역': (37.4893, 127.0662)}
+
+
+def place_label(la, ln):
+    st2 = sorted(STATIONS.items(), key=lambda kv: hav(la, ln, kv[1][0], kv[1][1]))[:2]
+    d = hav(la, ln, st2[0][1][0], st2[0][1][1])
+    return f"{st2[0][0]} 근처" if d < 450 else f"{st2[0][0]}·{st2[1][0]} 사이"
+
+
+def _kern(m):
+    return 1.0 if m <= 400 else (0.1 + 0.9 * (1000 - m) / 600 if m <= 1000 else 0.0)
+
+
+def _w_hour(dh):
+    dh = min(dh % 24, 24 - dh % 24)
+    return (1.0, 0.5, 0.15)[dh] if dh <= 2 else 0.0
+
+
+def _w_dow(a, b):
+    if a == b:
+        return 1.0
+    return 0.6 if (a >= 5) == (b >= 5) else 0.3
+
+
+def honey_collect(srcs, d, atlas, now, days=HONEY_DAYS):
+    """플랫폼별: 픽업(가게 위치·시각·도착지 동·내린 뒤 대기) + 빈손 표본(1분 점) + 빈손 수락 위치"""
+    out = {}
+    for sx, hint in srcs:
+        for i in range(0, days):
+            dd = d - timedelta(days=i)
+            x = load_day(sx, dd)
+            if x is None or not x['shifts']:
+                continue
+            pf = platform_of(x, hint)
+            P = out.setdefault(pf, {'picks': [], 'empty': [], 'acc': [], 'rows': []})
+            P['rows'] += trip_values(x, atlas, now, 'any', pf, dd)
+            byname = {v['name']: (v['lat'], v['lng']) for v in x['store_map'].values() if v.get('name') and v.get('lat') is not None}
+            sn = x.get('store_names') or {}
+            for tr in build_trips(x):
+                if not tr.deliver:
+                    continue
+                nm = tr.store if isinstance(tr.store, str) else store_name(x, tr.store)
+                if nm and (EXEMPT_RE.search(nm) or nm in ('배달료', '미확인')):
+                    continue
+                ll = byname.get(nm) or sn.get(nm)
+                if not ll:
+                    pe = tr.arrive or tr.pickup
+                    ll = loc(x, pe) if pe else None
+                if not ll or ll[0] is None:
+                    continue
+                a0 = work_span(tr, x['events'])[0]
+                k = kst(a0)
+                dl = loc(x, tr.deliver)
+                P['picks'].append({'la': ll[0], 'ln': ll[1], 'h': k.hour, 'dow': k.weekday(), 'age': (now - a0) / 86400000,
+                                   'name': nm, 'drop': legal_dong(atlas.dong(*dl)) if dl and dl[0] is not None else None})
+            pts = x.get('points') or []
+            closed = all(s2.get('end') for s2 in x['shifts'])
+            es = _empty_spans(x, now) if closed else []
+            for a, b in es:
+                last = None
+                for pt in pts:
+                    if pt[0] < a or pt[0] > b:
+                        continue
+                    if last is None or pt[0] - last >= 60000:
+                        k = kst(pt[0])
+                        P['empty'].append((pt[1], pt[2], k.hour, k.weekday(), (now - pt[0]) / 86400000))
+                        last = pt[0]
+            for t in _accepts(x):
+                if any(a - 1000 <= t <= b + 60000 for a, b in es):
+                    la, ln = _pos_at(pts, t)
+                    if la is not None:
+                        k = kst(t)
+                        P['acc'].append((la, ln, k.hour, k.weekday(), (now - t) / 86400000))
+    return out
+
+
+def honey_model(P, atlas, half=HONEY_HALF):
+    picks = P['picks']
+    if len(picks) < 20:
+        return None
+    dn = deadend_table(P['rows'], 'night')
+    dd_ = deadend_table(P['rows'], 'day')
+    dead = {'night': {r['dong'] for r in dn['dongs'] if r['status'] != 'ok'}, 'day': {r['dong'] for r in dd_['dongs'] if r['status'] != 'ok'}}
+    for pk in picks:
+        pk['q'] = 0.5 if pk['drop'] in dead['night' if night_h(pk['h']) else 'day'] else 1.0
+        pk['rec'] = 0.5 ** (pk['age'] / half)
+    la_s = sorted(p['la'] for p in picks)
+    ln_s = sorted(p['ln'] for p in picks)
+    q = lambda v, r: v[min(len(v) - 1, int(len(v) * r))]
+    la0, la1, ln0, ln1 = q(la_s, .02) - .004, q(la_s, .98) + .004, q(ln_s, .02) - .005, q(ln_s, .98) + .005
+    cells = []
+    la = la0
+    while la <= la1:
+        ln = ln0
+        while ln <= ln1:
+            if atlas.dong(la, ln):
+                cells.append((la, ln))
+            ln += HONEY_GRID[1]
+        la += HONEY_GRID[0]
+    # 픽업마다 1km 안 칸들에 커널 값 (희소)
+    contrib = []
+    for pk in picks:
+        lst = []
+        for ci, (cla, cln) in enumerate(cells):
+            if abs(cla - pk['la']) > 0.0095 or abs(cln - pk['ln']) > 0.012:
+                continue
+            kv = _kern(hav(cla, cln, pk['la'], pk['ln']))
+            if kv > 0:
+                lst.append((ci, kv))
+        contrib.append(lst)
+    E, AC = P['empty'], P['acc']
+    out = {}
+    for dow in range(7):
+        for h in range(24):
+            sc = [0.0] * len(cells)
+            ws = []
+            for i2, pk in enumerate(picks):
+                w = _w_hour(h - pk['h'])
+                if not w:
+                    continue
+                w *= _w_dow(dow, pk['dow']) * pk['rec'] * pk['q']
+                ws.append((i2, w))
+                for ci, kv in contrib[i2]:
+                    sc[ci] += w * kv
+            if not ws:
+                continue
+            # 시간대 평균 대기(사전값)
+            def wsum(rows, la_, ln_, r_m):
+                t = 0.0
+                for (a1, b1, hh, dw, age) in rows:
+                    w = _w_hour(h - hh)
+                    if not w:
+                        continue
+                    if la_ is not None and (abs(a1 - la_) > 0.0055 or abs(b1 - ln_) > 0.007 or hav(a1, b1, la_, ln_) > r_m):
+                        continue
+                    t += w * _w_dow(dow, dw) * 0.5 ** (age / half)
+                return t
+            em_all, ac_all = wsum(E, None, None, 0), wsum(AC, None, None, 0)
+            prior = em_all / ac_all if ac_all > 0.3 else 6.0
+            order = sorted(range(len(cells)), key=lambda c: -sc[c])
+            spots = []
+            for ci in order:
+                if len(spots) >= HONEY_SPOTS or sc[ci] <= 0:
+                    break
+                cla, cln = cells[ci]
+                if any(hav(cla, cln, s2['lat'], s2['lng']) < 600 for s2 in spots):
+                    continue
+                em, ac = wsum(E, cla, cln, 500), wsum(AC, cla, cln, 500)
+                wait = (em + prior * 2) / (ac + 2)
+                near = [(picks[i2], w) for i2, w in ws if hav(cla, cln, picks[i2]['la'], picks[i2]['ln']) <= 1000]
+                neff = sum(w for _, w in near)
+                names = {}
+                for pk, w in near:
+                    if hav(cla, cln, pk['la'], pk['ln']) <= 450 and pk['name']:
+                        names[pk['name']] = names.get(pk['name'], 0) + w
+                spots.append({'lat': round(cla, 5), 'lng': round(cln, 5), 'score': round(sc[ci], 2), 'label': place_label(cla, cln),
+                              'dong': atlas.dong(cla, cln), 'wait': round(wait, 1), 'conf': 'high' if neff >= 15 else ('mid' if neff >= 5 else 'low'),
+                              'n': len(near), 'stores': [k2 for k2, _ in sorted(names.items(), key=lambda kv: -kv[1])[:3]]})
+            top = spots[0]['score'] if spots else 1
+            for s2 in spots:
+                s2['rel'] = round(s2['score'] / top * 100)
+            out['%d-%02d' % (dow, h)] = spots
+    # 적중률: 빈손 1분이 그 시각 꿀존 1~3번 400m 안이었나 → 안/밖 갈 만한 콜까지 평균 분(최근 30일)
+    ins, outs = [0.0, 0.0], [0.0, 0.0]
+    def zone_hit(a1, b1, hh, dw):
+        return any(hav(a1, b1, s2['lat'], s2['lng']) <= 400 for s2 in (out.get('%d-%02d' % (dw, hh)) or [])[:3])
+    for (a1, b1, hh, dw, age) in E:
+        if age <= 30:
+            (ins if zone_hit(a1, b1, hh, dw) else outs)[0] += 1
+    for (a1, b1, hh, dw, age) in AC:
+        if age <= 30:
+            (ins if zone_hit(a1, b1, hh, dw) else outs)[1] += 1
+    hit = {'in_wait': round(ins[0] / ins[1], 1) if ins[1] else None, 'out_wait': round(outs[0] / outs[1], 1) if outs[1] else None,
+           'in_min': int(ins[0]), 'out_min': int(outs[0]), 'in_acc': int(ins[1]), 'out_acc': int(outs[1])}
+    return {'picks': len(picks), 'empty_min': len(E), 'accepts': len(AC), 'hit': hit,
+            'deadend': {'night': sorted(dead['night']), 'day': sorted(dead['day'])}, 'spots': out}
+
+
+def honey_main(a):
+    d = Date.fromisoformat(a.date) if a.date else (datetime.now(KST) - timedelta(hours=6)).date()
+    now = a.now or int(time.time() * 1000)
+    atlas = Atlas(a.atlas)
+    srcs = []
+    if a.data:
+        srcs.append(({'kind': 'master', 'dir': a.data, 'stores': read_json(os.path.join(a.data, 'stores.json')) or []}, 'baemin'))
+    if a.share:
+        zc = read_json(a.zones) if a.zones else {}
+        for rid in ((zc or {}).get('riders') or {}):
+            if rid != 'master':
+                srcs.append(({'kind': 'share', 'dir': a.share, 'rider': rid}, None))
+    P = honey_collect(srcs, d, atlas, now)
+    res = {'version': 1, 'generated': datetime.now(KST).isoformat(timespec='seconds'), 'base_date': d.isoformat(),
+           'half_life_days': a.honey_half, 'note': '', 'platforms': {}}
+    for pf, X in P.items():
+        m = honey_model(X, atlas, a.honey_half)
+        if m:
+            res['platforms'][pf] = m
+    s2 = json.dumps(res, ensure_ascii=False, separators=(',', ':'))
+    if a.out:
+        open(a.out, 'w', encoding='utf-8').write(s2)
+    else:
+        print(s2)
+
+
 def exp_main(a):
     atlas = Atlas(a.atlas)
     zp = a.zones or (os.path.join(a.data, 'config', 'zones.json') if a.data else None)
@@ -2977,8 +3198,12 @@ def main():
     ap.add_argument('--exp-hours', help='--exp-init 시간대 "시작-끝" (기본 6-22, 자정 넘김 가능: 20-4)')
     ap.add_argument('--exp-area', help='--exp-init 외곽/안쪽을 나눌 동네 범위 권역 이름 (기본 = 배민 서초A)')
     ap.add_argument('--exp-riders', help='--exp-init 참여자 id를 쉼표로 (master 포함). 주면 zones.json 권역 대신 이 사람만')
+    ap.add_argument('--honey', action='store_true', help='꿀존 모델: --data(마스터)·--share·--zones로 요일×시각별 꿀존 JSON (honey/honey.json)')
+    ap.add_argument('--honey-half', type=float, default=HONEY_HALF, help='꿀존 최근 가중 반감기(일)')
     ap.add_argument('--exp-report', help='실험 퀘스트: exp/current.json 경로 → 시작일부터 --date까지 에피소드 집계')
     a = ap.parse_args()
+    if a.honey:
+        return honey_main(a)
     if a.exp_init or a.exp_report:
         return exp_main(a)
     if not a.date:

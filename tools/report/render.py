@@ -507,7 +507,7 @@ def render(a, day, text):
             sec(f'<h2>{rich(x.get("h2", "✅ 잘 꽂힌 구간"))}</h2>{ul(x.get("items"))}')
         x = text.get('map')
         if x is not None:
-            hm_ = honey_map(fl, x.get("blocks"))
+            hm_ = honey_map(fl, x.get("blocks")) if x.get("honey_map") else ''   # 꿀존은 앱 지도 탭으로 옮김(2026-12-18), 필요할 때만
             if hm_:
                 sec(f'<h2>{rich(x.get("honey_h2") or "🍯 시간대별 꿀존")}</h2><p class="lead">그 시간대에 콜(픽업 가게)이 가장 몰렸던 곳이에요. 시간대를 눌러 보세요.</p>{hm_}' +
                     (f'<div class="note">{rich(x["honey_note"])}</div>' if x.get('honey_note') else ''))

@@ -38,6 +38,9 @@ object Experiment {
     // ---------------- 파일 받기 ----------------
 
     fun expJson(ctx: Context): JSONObject? = prefs(ctx).getString("exp", null)?.let { try { JSONObject(it) } catch (e: Exception) { null } }
+    /** 꿀존 (2026-12-18): 매일 06시 예약 작업이 만든 honey.json — 개인용은 riderlog-data, 지인용은 /report/list의 honey */
+    fun honeyRaw(ctx: Context): String = prefs(ctx).getString("honey", null) ?: "{}"
+
     fun playbookJson(ctx: Context): JSONObject? = prefs(ctx).getString("playbook", null)?.let { try { JSONObject(it) } catch (e: Exception) { null } }
 
     /** 30분에 한 번 (백그라운드 스레드에서 부를 것) */
@@ -48,6 +51,7 @@ object Experiment {
         try {
             var exp: String? = null
             var pb: String? = null
+            var honey: String? = null
             if (BuildConfig.SHARE) {
                 if (!Auth.approved(ctx)) return
                 val r = Auth.signed(ctx, "GET", "/report/list")
@@ -55,14 +59,17 @@ object Experiment {
                 val o = JSONObject(String(r.bytes))
                 exp = o.optJSONObject("exp")?.toString()
                 pb = o.optJSONObject("playbook")?.toString()
+                honey = o.optJSONObject("honey")?.toString()
             } else {
                 if (!Sync.configured(ctx)) return
                 FriendReports.get(ctx, "exp/current.json").second?.let { exp = String(it) }
                 FriendReports.get(ctx, "insights/playbook.json").second?.let { pb = String(it) }
+                FriendReports.get(ctx, "honey/honey.json").second?.let { honey = String(it) }
             }
             val e = p.edit()
             exp?.let { if (JSONObject(it).has("id")) e.putString("exp", it) }
             pb?.let { if (JSONObject(it).has("items")) e.putString("playbook", it) }
+            honey?.let { if (JSONObject(it).has("platforms")) e.putString("honey", it) }
             e.apply()
         } catch (e: Exception) {}
     }
@@ -179,6 +186,14 @@ object Experiment {
         if (p.getLong("seenDel", -1L) == del.id) return
         p.edit().putLong("seenDel", del.id).apply()
         if (now - st > 2 * 60_000L) return // 앱이 늦게 켜져 이미 지난 콜사는 안 셈
+        // 꿀존 안내 (2026-12-18, 끝난 외곽 실험 자리): 손 빈 지 5분, 거리까지 따져 가장 빨리 콜 받을 꿀존을 한 번
+        if (pos != null) try {
+            Honey.pick(honeyRaw(ctx), pos[0], pos[1], now, speedMps(ctx, now))?.let { h ->
+                p.edit().putLong("outerDel", del.id).apply()   // 13~18분 동네 안내와 겹치지 않게
+                announce(h.voice, h.line)
+                return
+            }
+        } catch (e: Exception) {}
         val exp = expJson(ctx) ?: return
         if (pos == null) return
         val g = try { Atlas.grid(ctx) } catch (e: Exception) { return }

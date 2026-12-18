@@ -8,6 +8,7 @@ function setTab(t, back) {
     window.navGen++; st.dayBack = null;
     if (!back && navStack[navStack.length - 1] !== st.tab) { navStack.push(st.tab); if (navStack.length > 20) navStack.shift(); }
   }
+  if (t === 'map' && t !== st.tab) { st.honeyH = null; st.mapView = 'honey'; } // 지도 탭을 열면 지금 시각 꿀존부터 (2026-12-18)
   if (t !== 'rec') st.trip = null; if (t === 'home') st.game = null; st.tab = t; render(); window.scrollTo(0, 0);
 }
 window.goBack = function () {
