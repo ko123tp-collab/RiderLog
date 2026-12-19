@@ -2955,6 +2955,53 @@ STATIONS = {'강남역': (37.4979, 127.0276), '역삼역': (37.5007, 127.0365), 
             '선정릉역': (37.5103, 127.0435), '삼성중앙역': (37.5129, 127.0530), '봉은사역': (37.5143, 127.0602), '개포동역': (37.4893, 127.0662)}
 
 
+def near_station(la, ln, max_m=600):
+    """가장 가까운 역이 max_m 안이면 '○○역 근처', 아니면 None (꿀존 길찾기 후보 이름, 2026-12-19 마스터: 역 → 동·가게)"""
+    nm, (a, b) = min(STATIONS.items(), key=lambda kv: hav(la, ln, kv[1][0], kv[1][1]))
+    return f"{nm} 근처" if hav(la, ln, a, b) <= max_m else None
+
+
+HONEY_BLOB_LINK = 2.2        # 같은 단계 칸끼리 2칸(약 300m) 안이면 한 덩어리
+HONEY_CONF_MIN = (10, 30)    # 덩어리 실측 빈손 분(가장 많은 칸) 10분 이상 보통 · 30분 이상 높음. 2단계는 최대 보통
+
+
+def honey_blobs(hl, cells_info, picks_h, atlas, la0, ln0):
+    """꿀존 길찾기 후보(2026-12-19): 시각마다 3단계·2단계 칸을 덩어리로 묶고 이름·대표 가게·확신도.
+    hl = [[행, 열, 단계]], cells_info[(행, 열)] = (위도, 경도, 실측 빈손 분). 반환 (덩어리 목록, 칸별 덩어리 번호)"""
+    blobs, bid = [], {}
+    for lv in (3, 2):
+        idx = [(r_, c_) for r_, c_, l2 in hl if l2 == lv]
+        left = set(idx)
+        while left:
+            seed = left.pop()
+            comp, stack = [seed], [seed]
+            while stack:
+                a = stack.pop()
+                for b in list(left):
+                    if ((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** 0.5 <= HONEY_BLOB_LINK:
+                        left.discard(b)
+                        comp.append(b)
+                        stack.append(b)
+            la = sum(cells_info[k][0] for k in comp) / len(comp)
+            ln = sum(cells_info[k][1] for k in comp) / len(comp)
+            em = max(cells_info[k][2] for k in comp)
+            conf = 2 if em >= HONEY_CONF_MIN[1] else (1 if em >= HONEY_CONF_MIN[0] else 0)
+            if lv < 3:
+                conf = min(conf, 1)
+            store, best = None, 0.0
+            for pk_name, pla, pln, w in picks_h:
+                if pk_name and any(hav(pla, pln, cells_info[k][0], cells_info[k][1]) <= 200 for k in comp):
+                    if w > best:
+                        best, store = w, pk_name
+            dg = atlas.dong(la, ln)
+            st_ = near_station(la, ln)
+            name = st_ or dg or (store + ' 근처' if store else '꿀존')
+            for k in comp:
+                bid[k] = len(blobs)
+            blobs.append({'lv': lv, 'name': name, 'dong': dg, 'store': store, 'conf': conf, 'n': len(comp)})
+    return blobs, bid
+
+
 def place_label(la, ln):
     st2 = sorted(STATIONS.items(), key=lambda kv: hav(la, ln, kv[1][0], kv[1][1]))[:2]
     d = hav(la, ln, st2[0][1][0], st2[0][1][1])
@@ -3401,7 +3448,7 @@ def honey_model(P, atlas, half=HONEY_HALF, rscale=1.0, now=None, cutoff_days=0.0
     tot_se = sum(v[1] for v in slots.values())
     tot_sa = sum(v[2] for v in slots.values())
     k_all = tot_sa / tot_se if tot_se > 0 else None
-    heat = {}
+    heat, heat_blobs = {}, {}
     out, ev = {}, {'ll': 0.0, 'n': 0, 'in_min': 0.0, 'in_acc': 0, 'out_min': 0.0, 'out_acc': 0,
                    'split': {z + '_' + m2: [0, 0] for z in ('in', 'out') for m2 in ('stop', 'move')}}
     for (dow, h), (sc, se, sa) in slots.items():
@@ -3438,12 +3485,22 @@ def honey_model(P, atlas, half=HONEY_HALF, rscale=1.0, now=None, cutoff_days=0.0
         cand.sort(key=lambda r: -r[0])
         # 색칠 지도(2026-12-19 마스터: 동그라미 대신 범위를 색칠): 그 시각 가장 빠른 칸 대비 단계
         if cand:
-            hl = []
+            hl, info = [], {}
             for rk, (lam, ci, em, ac, lam_pred) in enumerate(cand):
                 lv = 3 if rk < HONEY_HEAT_LV[0] else 2 if rk < HONEY_HEAT_LV[1] else 1
                 cla, cln = cells[ci]
-                hl.append([round((cla - la0) / HONEY_GRID[0]), round((cln - ln0) / HONEY_GRID[1]), lv])
-            heat['%d-%02d' % (dow, h)] = hl
+                rc = (round((cla - la0) / HONEY_GRID[0]), round((cln - ln0) / HONEY_GRID[1]))
+                hl.append([rc[0], rc[1], lv])
+                info[rc] = (cla, cln, em)
+            # 길찾기 후보 덩어리 (칸 4번째 값 = 덩어리 번호, 1단계는 -1; 옛 앱은 앞 3개만 읽음)
+            ph = [(pk['name'], pk['la'], pk['ln'], _w_hour(h - pk['h']) * _w_dow(dow, pk['dow']) * pk['wq'])
+                  for pk in picks if _w_hour(h - pk['h'])]
+            bl, bid = honey_blobs(hl, info, ph, atlas, la0, ln0)
+            for c3 in hl:
+                c3.append(bid.get((c3[0], c3[1]), -1))
+            key_ = '%d-%02d' % (dow, h)
+            heat[key_] = hl
+            heat_blobs[key_] = bl
         spots = []
         for lam, ci, em, ac, lam_pred in cand:
             if len(spots) >= HONEY_SPOTS:
@@ -3488,7 +3545,7 @@ def honey_model(P, atlas, half=HONEY_HALF, rscale=1.0, now=None, cutoff_days=0.0
                     sv[1] += 1 if got else 0
     return {'picks': len(picks), 'empty_min': len(E), 'accepts': len(AC), 'radius': {h: [round(a), round(b)] for h, (a, b) in rad.items()},
             'deadend': {'night': sorted(dead['night']), 'day': sorted(dead['day'])}, 'stopmove': sf, 'carry': cf, 'spots': out,
-            'heat': {'grid': [round(la0, 6), round(ln0, 6), HONEY_GRID[0], HONEY_GRID[1]], 'slots': heat},
+            'heat': {'grid': [round(la0, 6), round(ln0, 6), HONEY_GRID[0], HONEY_GRID[1]], 'slots': heat, 'blobs': heat_blobs},
             'eval': ev if evaluate else None}
 
 
@@ -3610,7 +3667,7 @@ def honey_grade_day(srcs, d, honey, now, gen=None, atlas=None):
             h, dw = _kst_hd(ts)
             k = '%d-%02d' % (dw, h)
             if k not in hmap:
-                hmap[k] = {(r_, c_): lv for r_, c_, lv in hslots.get(k) or []}
+                hmap[k] = {(c4[0], c4[1]): c4[2] for c4 in hslots.get(k) or []}
             return hmap[k].get((round((la - hgrid[0]) / hgrid[2]), round((ln - hgrid[1]) / hgrid[3])), 0)
 
         def lv_add(la, ln, ts, m, c):

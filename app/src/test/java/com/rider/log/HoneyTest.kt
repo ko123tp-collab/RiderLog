@@ -55,4 +55,26 @@ class HoneyTest {
         assertNotNull(d)
         assertTrue(Math.abs(d!!.lng - (127.03 + 0.0017)) < 1e-6)
     }
+
+    private val blobRaw = """{"platforms":{"baemin":{"spots":{"$key":[{"lat":37.5,"lng":127.03,"label":"강남역 근처","wait":5}]},
+      "heat":{"grid":[37.5,127.03,0.00135,0.0017],"slots":{"$key":[[0,0,3,0],[0,1,3,0],[0,10,3,1],[0,20,2,2]]},
+      "blobs":{"$key":[{"lv":3,"name":"강남역 근처","dong":"역삼1동","store":"교촌치킨 역삼점","conf":2},
+                     {"lv":3,"name":"역삼역 근처","dong":"역삼1동","store":null,"conf":0},
+                     {"lv":2,"name":"선릉역 근처","dong":"역삼2동","store":"가게","conf":1}]}}}}}"""
+
+    @Test fun candidatesCoreBlobsOnly() {
+        val c = Honey.candidates(blobRaw, 37.5, 127.0285, now, 5.0)
+        assertEquals(2, c.size)                      // 진한 칸 덩어리 2개, 연한 칸은 진한 칸이 3km 안에 있어 빠짐
+        assertEquals("강남역 근처", c[0].label)
+        assertTrue(Honey.describe(c[0]), Honey.describe(c[0]).contains("교촌치킨 역삼점 쪽") && Honey.describe(c[0]).contains("확신 높음"))
+        assertTrue(Honey.describe(c[1]).contains("확신 낮음"))
+    }
+
+    @Test fun candidatesFallbackFaint() {
+        val far = blobRaw.replace("[0,10,3,1]", "[0,10,2,1]").replace("[[0,0,3,0],[0,1,3,0],", "[")
+            .replace("\"lv\":3,\"name\":\"역삼역", "\"lv\":2,\"name\":\"역삼역")
+        val c = Honey.candidates(far, 37.5, 127.0285, now, 5.0)
+        assertTrue(c.isNotEmpty() && c.all { it.lv == 2 })
+        assertTrue(Honey.describe(c[0]).contains("연한 칸"))
+    }
 }
