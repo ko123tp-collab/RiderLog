@@ -285,6 +285,12 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             )
             b.addAction(Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(this, R.drawable.ic_stat_r), "🔊 지금 상황", st).build())
+            // 🍯 꿀존 길찾기 (2026-12-19 마스터): 가장 가까운 꿀존 핵심으로 카카오맵 길찾기
+            val hn = PendingIntent.getActivity(
+                this, 4, Intent(this, HoneyNavActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            b.addAction(Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(this, R.drawable.ic_stat_r), "🍯 꿀존 길찾기", hn).build())
         } catch (e: Exception) {
         }
         if (r != null) {

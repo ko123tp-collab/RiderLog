@@ -226,7 +226,7 @@ object Experiment {
         Db.get(ctx).addAutoEvent(shift, ts, "EXP", pos?.get(0), pos?.get(1), null, null, note.toString())
     }
 
-    private fun lastPos(ctx: Context, now: Long): DoubleArray? {
+    fun lastPos(ctx: Context, now: Long): DoubleArray? {
         Db.get(ctx).readableDatabase.rawQuery("SELECT lat, lng FROM points WHERE ts<=? AND ts>=? ORDER BY ts DESC LIMIT 1",
             arrayOf(now.toString(), (now - 2 * 60_000L).toString())).use { c ->
             return if (c.moveToFirst()) doubleArrayOf(c.getDouble(0), c.getDouble(1)) else null

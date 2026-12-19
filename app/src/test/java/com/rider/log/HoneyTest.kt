@@ -35,6 +35,24 @@ class HoneyTest {
     @Test fun oldFileUsesOldRule() {
         val p = Honey.pick(raw(false), 37.49, 127.035, now, 5.0)
         assertNotNull(p)
-        assertEquals(true, p!!.line.startsWith("🍯 꿀존:"))
+        assertEquals(true, p!!.line.contains("강남역 근처") || p.line.contains("역삼역 근처"))
+    }
+
+    @Test fun targetAndNavUri() {
+        val d = Honey.target(raw(true), 37.5, 127.0300, now, 5.0)
+        assertNotNull(d)
+        assertEquals(false, d!!.inside)
+        assertTrue(Honey.navUri(d), Honey.navUri(d).startsWith("kakaomap://route?ep=37.500000,127.040"))
+        assertTrue(Honey.navUri(d).endsWith("&by=CAR"))
+    }
+
+    @Test fun arrivalHourSwitch() {
+        // 21:58 출발, 0.9km(시속 18km, 약 4분) → 22시 도착: 22시엔 진한 칸이 (0,0) 강남역 쪽이라 그쪽으로
+        val late = Calendar.getInstance().apply { set(2026, Calendar.DECEMBER, 19, 21, 58) }.timeInMillis
+        val r = raw(true).replace("\"heat\":{\"grid\":[37.5,127.03,0.00135,0.0017],\"slots\":{\"$key\":[[0,0,2],[0,6,3]]}}",
+            "\"heat\":{\"grid\":[37.5,127.03,0.00135,0.0017],\"slots\":{\"$key\":[[0,0,2],[0,6,3]],\"5-22\":[[0,1,3],[0,6,1]]}}")
+        val d = Honey.target(r, 37.4995, 127.0300, late, 5.0)
+        assertNotNull(d)
+        assertTrue(Math.abs(d!!.lng - (127.03 + 0.0017)) < 1e-6)
     }
 }
