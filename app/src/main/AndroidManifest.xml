@@ -36,6 +36,15 @@
             </intent-filter>
         </activity>
 
+        <!-- 🍯 꿀존 길찾기 (2026-12-19): 운행 알림 버튼 → 카카오맵 길찾기, 화면 없이 열렸다 닫힘 -->
+        <activity
+            android:name=".HoneyNavActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <service
             android:name=".TrackingService"
             android:exported="false"
