@@ -3002,6 +3002,129 @@ def _el_bucket(ms):
     return 0 if m < 3 else (1 if m < 10 else 2)
 
 
+# 배달 가는 중 = 목적지에서 기다리는 것 (2026-12-19 마스터): 배민은 갈 데가 1건만 남았을 때 다음 콜을 그 배달지 근처에서 붙임
+# (12/19 검증: 남은 거리 1km 넘을 때 뜬 콜의 가게 80%가 지금 위치보다 목적지에 가까움, 목적지→가게 중앙 540m ≈ 빈손 570m).
+# 2건 이상 남았거나 들를 가게가 남았으면 콜이 안 붙음(691분에 1건) → 그 구간은 안 셈. 가게 가는 중·가게 대기도 안 셈.
+# 완료까지 많이 남았을수록 덜 붙어서(10분 넘게 남으면 36분에 1건) 남은 시간 칸마다 '빈손 이동 1분'과 맞춘 배수만큼만 셈.
+CARRY_MAX_TRIP_MS = 60 * 60000      # 픽업→완료 1시간 넘는 건은 기록 오류로 보고 그 구간 안 셈
+CARRY_DEFAULT = {0: 0.8, 1: 0.8, 2: 0.25}   # 배수를 못 잴 때(옛 honey.json 채점) 쓰는 값 — 12/19 마스터 16일 실측 근처
+CARRY_PSEUDO = 5                    # 칸마다 수락 5번어치만큼 전체 배수 쪽으로 당김
+
+# 권 밖 도착 콜 (2026-12-19 마스터): 강남·서초 밖(사당·남현·잠실·과천 등)으로 가는 콜은 우리가 안 타니 '콜이 있다'는 근거에서 뺌.
+# 수락했어도 뺌. 강남·서초 안 외곽(개포·반포·방배·내곡·우면)은 그대로(데드엔드 0.5·드문 곳 0.3 가중은 데이터가 정함).
+GANGSEO_GU = ('강남구', '서초구')
+GANGSEO_LEGAL = {'역삼동', '개포동', '청담동', '삼성동', '대치동', '신사동', '논현동', '압구정동', '세곡동', '자곡동', '율현동',
+                 '일원동', '수서동', '도곡동', '방배동', '양재동', '우면동', '원지동', '잠원동', '반포동', '서초동', '내곡동',
+                 '염곡동', '신원동'}
+
+
+def _carry_bucket(left_ms):
+    m = left_ms / 60000
+    return 0 if m < 5 else (1 if m < 10 else 2)
+
+
+def drop_out_area(dr):
+    """offer_places의 drop → 강남·서초 밖이면 True, 모르면 False"""
+    if not dr:
+        return False
+    if dr.get('out'):
+        return True
+    if dr.get('gu'):
+        return dr['gu'] not in GANGSEO_GU
+    dg = legal_dong(dr.get('dong'))
+    return bool(dg) and dg not in GANGSEO_LEGAL
+
+
+def honey_day_parts(x, atlas, now):
+    """꿀존용 하루 조각: 빈손 구간, 마지막 1건 배달 구간(목적지·끝 시각), 권 밖 콜의 수락 시각(빼기)"""
+    trips = [t for t in build_trips(x) if t.deliver]
+    shifts = _shift_spans(x, now)
+    off = dispatch_off_spans(x['events'], shifts)
+    es = _empty_spans(x, now)
+    out_acc = set()
+    drop_ll = {}
+    for t in trips:
+        dl = loc(x, t.deliver)
+        drop_ll[id(t)] = dl
+        if dl and dl[0] is not None and atlas.dong(*dl) is None and t.accept is not None:
+            out_acc.add(t.accept['ts'])
+    cuts = set()
+    for t in trips:
+        for e in (t.accept, t.arrive, t.pickup, t.deliver):
+            if e is not None:
+                cuts.add(e['ts'])
+    cuts = sorted(cuts)
+    legs = []
+    for s0, s1 in zip(cuts, cuts[1:]):
+        mid = (s0 + s1) / 2
+        if not any(a <= mid < b for a, b in shifts):
+            continue
+        car = [c for c in trips if c.pickup and c.pickup['ts'] <= mid < c.deliver['ts']]
+        pre = [c for c in trips if (c.accept or c.arrive or c.pickup or c.deliver)['ts'] <= mid
+               and (c.pickup is None or c.pickup['ts'] > mid) and c.deliver['ts'] > mid]
+        if len(car) != 1 or pre:
+            continue
+        c = car[0]
+        if c.deliver['ts'] - c.pickup['ts'] > CARRY_MAX_TRIP_MS:
+            continue
+        dl = drop_ll[id(c)]
+        if not dl or dl[0] is None or atlas.dong(*dl) is None:
+            continue          # 목적지 모름 / 강남·서초 밖
+        for a, b in minus_spans(s0, s1, off):
+            legs.append((a, b, dl[0], dl[1], c.deliver['ts']))
+    return es, legs, out_acc
+
+
+def carry_samples(legs, accs, out_acc):
+    """마지막 1건 배달 구간 → 1분 점 (목적지 위도, 경도, 시각, 남은 시간 칸) + 그 사이 수락 (같은 꼴)"""
+    E, AC, used = [], [], set()
+    for a, b, la, ln, end in legs:
+        t = a
+        while t < b:
+            E.append((la, ln, t, _carry_bucket(end - t)))
+            t += 60000
+        for t2 in accs:
+            if a < t2 <= b + 1000 and t2 not in out_acc and t2 not in used:
+                AC.append((la, ln, t2, _carry_bucket(end - t2)))
+                used.add(t2)
+    return E, AC, used
+
+
+def carry_factor(E, AC, CE, CA):
+    """배달 가는 중 1분 = 빈손 이동 몇 분어치인가: 남은 시간 칸마다 같은 시각끼리 수락 빈도 비교(맨텔-헨젤), 전체값으로 당김, 0.05~1"""
+    def tally(rows, idx):
+        d = {}
+        for r in rows:
+            k = (kst(r[2]).hour,) + ((r[3],) if idx else ())
+            d[k] = d.get(k, 0) + 1
+        return d
+    em = tally([e for e in E if not (len(e) > 3 and e[3])], False)
+    ea = tally([a for a in AC if not (len(a) > 3 and a[3])], False)
+    cm, ca = tally(CE, True), tally(CA, True)
+
+    def mh(bucket):
+        num = den = 0.0
+        for (h, b), m1 in cm.items():
+            if bucket is not None and b != bucket:
+                continue
+            m0 = em.get((h,), 0)
+            if not m0:
+                continue
+            tt = m0 + m1
+            num += ca.get((h, b), 0) * m0 / tt
+            den += ea.get((h,), 0) * m1 / tt
+        return num, den
+    n, dn = mh(None)
+    pool = (n + 1) / (dn + 2) if dn else 0.5
+    out = {}
+    for b in (0, 1, 2):
+        n2, d2 = mh(b)
+        f = (n2 + CARRY_PSEUDO * pool) / (d2 + CARRY_PSEUDO) if d2 + CARRY_PSEUDO else pool
+        out[b] = round(min(1.0, max(0.05, f)), 2)
+    return {'factor': out, 'pool': round(pool, 2), 'min': len(CE), 'acc': len(CA),
+            'by_left': {str(b): {'min': sum(1 for e in CE if e[3] == b), 'acc': sum(1 for a in CA if a[3] == b)} for b in (0, 1, 2)}}
+
+
 def stop_factor(E, AC):
     """멈춰 있을 때 갈 만한 콜(수락)이 이동 중보다 몇 배 꽂히나. 같은 시각·같은 500m 칸·같은 빈손 경과끼리만 비교(맨텔-헨젤).
     E 빈손 1분 표본, AC 빈손 수락. 반환 {'factor': 꿀존 계산에 쓰는 값(0.4~1), 'raw': 당기기 전 값, 비교에 쓴 멈춤/이동 분·수락}"""
@@ -3050,14 +3173,16 @@ def honey_collect(srcs, d, atlas, now, days=HONEY_DAYS):
             if x is None or not x['shifts']:
                 continue
             pf = platform_of(x, hint)
-            P = out.setdefault(pf, {'picks': [], 'empty': [], 'acc': [], 'rows': [], 'dist': []})
+            P = out.setdefault(pf, {'picks': [], 'empty': [], 'acc': [], 'rows': [], 'dist': [], 'carry': [], 'carry_acc': []})
             P['rows'] += trip_values(x, atlas, now, 'any', pf, dd)
             names = dict(master_names)
             names.update(x.get('store_names') or {})
             names.update({v['name']: (v['lat'], v['lng']) for v in x['store_map'].values() if v.get('name') and v.get('lat') is not None})
             pts = x.get('points') or []
             closed = all(s2.get('end') for s2 in x['shifts'])
-            es = _empty_spans(x, now) if closed else []
+            es, legs, out_acc = honey_day_parts(x, atlas, now)
+            if not closed:
+                es, legs = [], []
             seen = []
             for tr in build_trips(x):
                 if not tr.deliver:
@@ -3073,6 +3198,9 @@ def honey_collect(srcs, d, atlas, now, days=HONEY_DAYS):
                     continue
                 a0 = work_span(tr, x['events'])[0]
                 dl = loc(x, tr.deliver)
+                if tr.accept is not None and tr.accept['ts'] in out_acc:
+                    seen.append((nm, a0))      # 권 밖 도착 콜: 수락했어도 근거에서 뺌 (같은 콜의 제안도 다시 안 셈)
+                    continue
                 P['picks'].append({'la': ll[0], 'ln': ll[1], 'ts': a0, 'w': OFFER_W['accepted'], 'name': nm,
                                    'drop': legal_dong(atlas.dong(*dl)) if dl and dl[0] is not None else None})
                 seen.append((nm, a0))
@@ -3095,6 +3223,8 @@ def honey_collect(srcs, d, atlas, now, days=HONEY_DAYS):
                 if any(nm == o['store'] and abs(t - o['ts']) <= DEDUP_MS for nm, t in seen):
                     continue
                 dr = o.get('drop') or {}
+                if drop_out_area(dr):
+                    continue                    # 권 밖 도착 콜 = 없는 콜 (2026-12-19 마스터)
                 P['picks'].append({'la': ll[0], 'ln': ll[1], 'ts': o['ts'], 'w': OFFER_W['other'], 'name': o['store'],
                                    'drop': None if dr.get('out') else dr.get('dong')})
                 seen.append((o['store'], o['ts']))
@@ -3107,7 +3237,13 @@ def honey_collect(srcs, d, atlas, now, days=HONEY_DAYS):
                     if last is None or pt[0] - last >= 60000:
                         P['empty'].append((pt[1], pt[2], pt[0], _stopped(pts, pts_ts, pt[0]), _el_bucket(pt[0] - a)))
                         last = pt[0]
-            for t in _accepts(x):
+            accs = _accepts(x)
+            ce, ca, used = carry_samples(legs, accs, out_acc)
+            P['carry'] += ce
+            P['carry_acc'] += ca
+            for t in accs:
+                if t in used or t in out_acc:
+                    continue
                 sp = next(((a, b) for a, b in es if a - 1000 <= t <= b + 60000), None)
                 if sp:
                     la, ln = _pos_at(pts, t)
@@ -3163,6 +3299,8 @@ def honey_model(P, atlas, half=HONEY_HALF, rscale=1.0, now=None, cutoff_days=0.0
         return None
     E = [e for e in P['empty'] if e[2] < cut]
     AC = [a for a in P['acc'] if a[2] < cut]
+    CE = [e for e in P.get('carry', []) if e[2] < cut]
+    CA = [a for a in P.get('carry_acc', []) if a[2] < cut]
     rows = [r for r in P['rows'] if r['date'] < datetime.fromtimestamp(cut / 1000, KST).date().isoformat()]
     dn, dd_ = deadend_table(rows, 'night'), deadend_table(rows, 'day')
     dead = {'night': {r['dong'] for r in dn['dongs'] if r['status'] != 'ok'}, 'day': {r['dong'] for r in dd_['dongs'] if r['status'] != 'ok'}}
@@ -3223,6 +3361,10 @@ def honey_model(P, atlas, half=HONEY_HALF, rscale=1.0, now=None, cutoff_days=0.0
     # 멈춘 빈손 1분 = 이동 중 빈손 rho분어치 (꿀존 대기 시간은 '돌면서 기다릴 때' 기준)
     sf = stop_factor(E, AC)
     rho = sf['factor']
+    cf = carry_factor(E, AC, CE, CA)
+    cfac = cf['factor']
+    CEc = [(e,) + _kst_hd(e[2]) for e in CE]
+    CAc = [(a,) + _kst_hd(a[2]) for a in CA]
 
     def ew(e):
         return rho if len(e) > 3 and e[3] else 1.0
@@ -3277,6 +3419,15 @@ def honey_model(P, atlas, half=HONEY_HALF, rscale=1.0, now=None, cutoff_days=0.0
                 w = _w_hour(h - hh)
                 if w and abs(a[0] - cla) < 0.0055 and abs(a[1] - cln) < 0.007 and hav(a[0], a[1], cla, cln) <= 500:
                     ac += w * _w_dow(dow, dw) * tw(a[2])
+            # 배달 가는 중(마지막 1건) = 목적지에서 기다린 것: 남은 시간 칸 배수만큼의 분 + 그 사이 꽂힌 콜 (2026-12-19)
+            for e, hh, dw in CEc:
+                w = _w_hour(h - hh)
+                if w and abs(e[0] - cla) < 0.0055 and abs(e[1] - cln) < 0.007 and hav(e[0], e[1], cla, cln) <= 500:
+                    em += w * _w_dow(dow, dw) * tw(e[2]) * cfac[e[3]]
+            for a, hh, dw in CAc:
+                w = _w_hour(h - hh)
+                if w and abs(a[0] - cla) < 0.0055 and abs(a[1] - cln) < 0.007 and hav(a[0], a[1], cla, cln) <= 500:
+                    ac += w * _w_dow(dow, dw) * tw(a[2])
             lam_pred = max(k * sc[ci], 1e-4)               # 분당
             lam = (ac + lam_pred * prior_min) / (em + prior_min)
             cand.append((lam, ci, em, ac, lam_pred))
@@ -3324,7 +3475,7 @@ def honey_model(P, atlas, half=HONEY_HALF, rscale=1.0, now=None, cutoff_days=0.0
                     sv[0] += 1
                     sv[1] += 1 if got else 0
     return {'picks': len(picks), 'empty_min': len(E), 'accepts': len(AC), 'radius': {h: [round(a), round(b)] for h, (a, b) in rad.items()},
-            'deadend': {'night': sorted(dead['night']), 'day': sorted(dead['day'])}, 'stopmove': sf, 'spots': out,
+            'deadend': {'night': sorted(dead['night']), 'day': sorted(dead['day'])}, 'stopmove': sf, 'carry': cf, 'spots': out,
             'eval': ev if evaluate else None}
 
 
@@ -3333,10 +3484,7 @@ def honey_model(P, atlas, half=HONEY_HALF, rscale=1.0, now=None, cutoff_days=0.0
 HONEY_GRIDSEARCH = [(hl, 1.0) for hl in (7, 14, 28, 56)]
 
 
-def honey_main(a):
-    d = Date.fromisoformat(a.date) if a.date else (datetime.now(KST) - timedelta(hours=6)).date()
-    now = a.now or int(time.time() * 1000)
-    atlas = Atlas(a.atlas)
+def honey_srcs(a):
     srcs = []
     if a.data:
         srcs.append(({'kind': 'master', 'dir': a.data, 'stores': read_json(os.path.join(a.data, 'stores.json')) or []}, 'baemin'))
@@ -3345,8 +3493,23 @@ def honey_main(a):
         for rid in ((zc or {}).get('riders') or {}):
             if rid != 'master':
                 srcs.append(({'kind': 'share', 'dir': a.share, 'rider': rid}, None))
+    return srcs
+
+
+def honey_main(a):
+    d = Date.fromisoformat(a.date) if a.date else (datetime.now(KST) - timedelta(hours=6)).date()
+    now = a.now or int(time.time() * 1000)
+    res = honey_compute(honey_srcs(a), d, Atlas(a.atlas), now, a, datetime.now(KST).isoformat(timespec='seconds'))
+    s2 = json.dumps(res, ensure_ascii=False, separators=(',', ':'))
+    if a.out:
+        open(a.out, 'w', encoding='utf-8').write(s2)
+    else:
+        print(s2)
+
+
+def honey_compute(srcs, d, atlas, now, a, generated):
     P = honey_collect(srcs, d, atlas, now)
-    res = {'version': 3, 'generated': datetime.now(KST).isoformat(timespec='seconds'), 'base_date': d.isoformat(),
+    res = {'version': 4, 'generated': generated, 'base_date': d.isoformat(),
            'note': '', 'platforms': {}}
     for pf, X in P.items():
         # 스스로 맞추기(2026-12-18): 최근 7일을 빼고 만든 꿀존으로 그 7일을 채점 → 성적이 가장 좋은 반감기·반경 배율로 전체 계산
@@ -3376,11 +3539,7 @@ def honey_main(a):
         # 앱 지도 아래 '최근 30일 꿀존 안/밖' 문구는 같은 데이터로 매긴 점수라 부풀려짐 → 숨김(채점은 tuning, 06시 note로 정직하게)
         m['hit'] = None
         res['platforms'][pf] = m
-    s2 = json.dumps(res, ensure_ascii=False, separators=(',', ':'))
-    if a.out:
-        open(a.out, 'w', encoding='utf-8').write(s2)
-    else:
-        print(s2)
+    return res
 
 
 # 꿀존 성적표 (2026-12-18 마스터): 그날 앱에 실제로 떴던 꿀존(그날 아침 06시 honey.json)으로 그날 운행을 채점해 하루씩 쌓음.
@@ -3390,8 +3549,10 @@ GRADE_TOP = 3
 GRADE_WINDOW = 14         # 누적 요약 기간(근무일 기준 최근 14일)
 
 
-def honey_grade_day(srcs, d, honey, now, gen=None):
-    """근무일 d의 빈손 1분·빈손 수락을 플랫폼별로 꿀존 안/밖 × 멈춤/이동으로 셈. 반환 {pf: {in_move: [분, 수락], ...}}"""
+def honey_grade_day(srcs, d, honey, now, gen=None, atlas=None):
+    """근무일 d의 빈손 1분·빈손 수락을 플랫폼별로 꿀존 안/밖 × 멈춤/이동으로 셈. 반환 {pf: {in_move: [분, 수락], ...}}
+    (v4, 2026-12-19) 배달 가는 중(마지막 1건)은 목적지 자리에서 '이동 중'으로 셈 — 분은 honey.json의 남은 시간 배수만큼, 그 사이 수락은 1건씩.
+    in_carry·out_carry = 그중 배달 가는 중 몫 [배수 곱한 분, 수락, 실제 분]. 권 밖 도착 콜의 수락은 안 셈."""
     out = {}
     for sx, hint in srcs:
         x = load_day(sx, d)
@@ -3400,17 +3561,24 @@ def honey_grade_day(srcs, d, honey, now, gen=None):
         if gen and min(s3['start'] for s3 in x['shifts']) < gen:
             continue
         pf = platform_of(x, hint)
-        spots = (((honey or {}).get('platforms') or {}).get(pf) or {}).get('spots') or {}
+        P = ((honey or {}).get('platforms') or {}).get(pf) or {}
+        spots = P.get('spots') or {}
         if not spots:
             continue
+        cfac = {int(k): v for k, v in ((P.get('carry') or {}).get('factor') or {}).items()} or CARRY_DEFAULT
         G = out.setdefault(pf, {k: [0, 0] for k in ('in_move', 'in_stop', 'out_move', 'out_stop')})
+        G.setdefault('in_carry', [0, 0, 0])
+        G.setdefault('out_carry', [0, 0, 0])
         G.setdefault('riders', 0)
         G['riders'] += 1
         pts = x.get('points') or []
         if not pts:
             continue
         pts_ts = [p[0] for p in pts]
-        es = _empty_spans(x, now)
+        if atlas is not None:
+            es, legs, out_acc = honey_day_parts(x, atlas, now)
+        else:
+            es, legs, out_acc = _empty_spans(x, now), [], set()
 
         def zone(la, ln, ts):
             h, dw = _kst_hd(ts)
@@ -3428,8 +3596,20 @@ def honey_grade_day(srcs, d, honey, now, gen=None):
                     if st is None:
                         continue
                     G[zone(p[1], p[2], p[0]) + ('_stop' if st else '_move')][0] += 1
-        for t in _accepts(x):
-            if not any(a - 1000 <= t <= b + 60000 for a, b in es):
+        accs = _accepts(x)
+        ce, ca, used = carry_samples(legs, accs, out_acc)
+        for e in ce:
+            z = zone(e[0], e[1], e[2])
+            f = cfac.get(e[3], CARRY_DEFAULT[e[3]])
+            G[z + '_move'][0] = round(G[z + '_move'][0] + f, 2)
+            G[z + '_carry'][0] = round(G[z + '_carry'][0] + f, 2)
+            G[z + '_carry'][2] += 1
+        for e in ca:
+            z = zone(e[0], e[1], e[2])
+            G[z + '_move'][1] += 1
+            G[z + '_carry'][1] += 1
+        for t in accs:
+            if t in used or t in out_acc or not any(a - 1000 <= t <= b + 60000 for a, b in es):
                 continue
             la, ln = _pos_at(pts, t)
             st = _stopped(pts, pts_ts, t - 5000)
@@ -3437,6 +3617,33 @@ def honey_grade_day(srcs, d, honey, now, gen=None):
                 continue
             G[zone(la, ln, t) + ('_stop' if st else '_move')][1] += 1
     return out
+
+
+def honey_ledger_summary(led):
+    """누적(최근 14근무일): 이동 중끼리 안/밖 대기(분 ÷ 수락)가 판정 기준"""
+    recent = led['days'][-GRADE_WINDOW:]
+    summ = {}
+    keys = ('in_move', 'in_stop', 'out_move', 'out_stop', 'in_carry', 'out_carry')
+    for r in recent:
+        for pf, g in (r.get('platforms') or {}).items():
+            S = summ.setdefault(pf, {k: [0, 0] for k in keys})
+            S.setdefault('days', 0)
+            S.setdefault('sim_days', 0)
+            S['days'] += 1
+            S['sim_days'] += 1 if r.get('sim') else 0
+            for k in keys:
+                if k in g:
+                    S[k][0] += g[k][0]
+                    S[k][1] += g[k][1]
+    for S in summ.values():
+        for k in keys:
+            m, c = S[k]
+            S[k] = {'min': round(m, 1), 'acc': c, 'wait': round(m / c, 1) if c else None}
+    led['summary'] = {'window_days': GRADE_WINDOW, 'from': recent[0]['date'] if recent else None, 'platforms': summ,
+                      'rule': '판정은 in_move vs out_move (꿀존 1~3번 400m 안/밖, 이동 중 빈손 분 + 배달 가는 중(마지막 1건, 목적지 자리, '
+                              '남은 시간 배수) 분 ÷ 그 사이 수락). in_carry·out_carry = 그중 배달 가는 중 몫. sim_days = 지난 기록을 '
+                              '그날 06시로 되돌려 만든 꿀존으로 채점한 날(2026-12-19 다시 채점)'}
+    return led
 
 
 def honey_grade_main(a):
@@ -3458,7 +3665,7 @@ def honey_grade_main(a):
         gen = int(datetime.fromisoformat(honey.get('generated')).timestamp() * 1000)
     except Exception:
         gen = None
-    day = honey_grade_day(srcs, d, honey, now, gen)
+    day = honey_grade_day(srcs, d, honey, now, gen, Atlas(a.atlas))
     if not day:
         print(json.dumps({'date': d.isoformat(), 'skipped': '채점할 운행 없음(또는 모두 꿀존이 운행 시작 뒤에 만들어짐)',
                           'honey_generated': honey.get('generated')}, ensure_ascii=False))
@@ -3467,27 +3674,47 @@ def honey_grade_main(a):
     led['days'] = [r for r in led['days'] if r.get('date') != d.isoformat()]
     led['days'].append({'date': d.isoformat(), 'honey_generated': honey.get('generated'), 'platforms': day})
     led['days'].sort(key=lambda r: r['date'])
-    # 누적(최근 14근무일): 이동 중끼리 안/밖 대기(빈손 분 ÷ 수락)가 판정 기준
-    recent = led['days'][-GRADE_WINDOW:]
-    summ = {}
-    for r in recent:
-        for pf, g in (r.get('platforms') or {}).items():
-            S = summ.setdefault(pf, {k: [0, 0] for k in ('in_move', 'in_stop', 'out_move', 'out_stop')})
-            S.setdefault('days', 0)
-            S['days'] += 1
-            for k in ('in_move', 'in_stop', 'out_move', 'out_stop'):
-                S[k][0] += g[k][0]
-                S[k][1] += g[k][1]
-    for S in summ.values():
-        for k in ('in_move', 'in_stop', 'out_move', 'out_stop'):
-            m, c = S[k]
-            S[k] = {'min': m, 'acc': c, 'wait': round(m / c, 1) if c else None}
-    led['summary'] = {'window_days': GRADE_WINDOW, 'from': recent[0]['date'] if recent else None, 'platforms': summ,
-                      'rule': '판정은 in_move vs out_move (꿀존 1~3번 400m 안/밖, 이동 중 빈손 분 ÷ 빈손 수락)'}
+    honey_ledger_summary(led)
     s2 = json.dumps(led, ensure_ascii=False, indent=1)
     if a.honey_ledger:
         open(a.honey_ledger, 'w', encoding='utf-8').write(s2)
     print(json.dumps({'date': d.isoformat(), 'day': day, 'summary': led['summary']}, ensure_ascii=False))
+
+
+def honey_backfill_main(a):
+    """지난 근무일 다시 채점 (2026-12-19 마스터): 근무일 D마다 D 06:00으로 되돌려 그 전날까지 기록만으로 꿀존을 만들고,
+    그 꿀존으로 D를 채점해 성적표에 sim 표시로 넣음. 실제로 앱에 떴던 꿀존으로 매긴 날(sim 아님)은 덮지 않음."""
+    d0 = Date.fromisoformat(a.honey_backfill)
+    d1 = Date.fromisoformat(a.date) if a.date else (datetime.now(KST) - timedelta(hours=6)).date() - timedelta(days=1)
+    atlas = Atlas(a.atlas)
+    srcs = honey_srcs(a)
+    now_real = a.now or int(time.time() * 1000)
+    led = (read_json(a.honey_ledger) if a.honey_ledger else None) or {'version': 1, 'days': []}
+    real = {r['date'] for r in led['days'] if not r.get('sim')}
+    dd = d0
+    while dd <= d1:
+        if dd.isoformat() in real or not any(load_day(sx, dd) for sx, _ in srcs):
+            dd += timedelta(days=1)
+            continue
+        at = datetime(dd.year, dd.month, dd.day, 6, 0, tzinfo=KST)
+        now0 = int(at.timestamp() * 1000)
+        honey = honey_compute(srcs, dd - timedelta(days=1), atlas, now0, a, at.isoformat(timespec='seconds'))
+        day = honey_grade_day(srcs, dd, honey, now_real, now0, atlas) if honey['platforms'] else {}
+        led['days'] = [r for r in led['days'] if r.get('date') != dd.isoformat()]
+        if day:
+            led['days'].append({'date': dd.isoformat(), 'honey_generated': honey['generated'], 'sim': True, 'platforms': day,
+                                'sim_params': {pf: {'half': (m.get('params') or {}).get('half_life_days'),
+                                                    'carry': (m.get('carry') or {}).get('factor'), 'picks': m.get('picks')}
+                                               for pf, m in honey['platforms'].items()}})
+        print(dd.isoformat(), 'ok' if day else 'skip(꿀존 없음/운행 없음)', file=sys.stderr)
+        dd += timedelta(days=1)
+    led['days'].sort(key=lambda r: r['date'])
+    led['version'] = 2
+    honey_ledger_summary(led)
+    s2 = json.dumps(led, ensure_ascii=False, indent=1)
+    if a.honey_ledger:
+        open(a.honey_ledger, 'w', encoding='utf-8').write(s2)
+    print(json.dumps(led['summary'], ensure_ascii=False))
 
 
 def exp_main(a):
@@ -3540,9 +3767,12 @@ def main():
     ap.add_argument('--honey-half', type=float, default=HONEY_HALF, help='꿀존 최근 가중 반감기(일) — --honey-half-fixed일 때만 씀')
     ap.add_argument('--honey-half-fixed', action='store_true', help='꿀존 스스로 맞추기(최근 7일 채점) 끄고 --honey-half 그대로')
     ap.add_argument('--honey-grade', help='꿀존 성적표: 그날 떴던 honey.json 경로로 --date 근무일(기본 어제) 운행 채점 (--data·--share·--zones)')
+    ap.add_argument('--honey-backfill', help='꿀존 성적표 다시 채점: 이 날짜부터 --date(기본 어제)까지, 날마다 그날 06시로 되돌린 꿀존으로 (--honey-ledger)')
     ap.add_argument('--honey-ledger', help='--honey-grade 결과를 쌓을 성적표 파일 (honey/grade.json, 같은 날은 덮어씀)')
     ap.add_argument('--exp-report', help='실험 퀘스트: exp/current.json 경로 → 시작일부터 --date까지 에피소드 집계')
     a = ap.parse_args()
+    if a.honey_backfill:
+        return honey_backfill_main(a)
     if a.honey_grade:
         return honey_grade_main(a)
     if a.honey:
