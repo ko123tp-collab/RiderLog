@@ -1,0 +1,40 @@
+package com.rider.log
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import java.util.Calendar
+
+/** 꿀존 음성 안내: 색칠(heat)이 있으면 가장 가까운 진한 칸, 없으면 옛 규칙 (2026-12-19) */
+@RunWith(RobolectricTestRunner::class)
+class HoneyTest {
+    private val now: Long = Calendar.getInstance().apply { set(2026, Calendar.DECEMBER, 19, 21, 30) }.timeInMillis
+    private val key = "5-21"   // 토요일 21시
+
+    private fun raw(heat: Boolean) = """{"platforms":{"baemin":{"spots":{"$key":[
+      {"lat":37.5000,"lng":127.0300,"label":"강남역 근처","wait":5},
+      {"lat":37.5000,"lng":127.0400,"label":"역삼역 근처","wait":4}]}""" +
+        (if (heat) ""","heat":{"grid":[37.5,127.03,0.00135,0.0017],"slots":{"$key":[[0,0,2],[0,6,3]]}}""" else "") + "}}}"
+
+    @Test fun nearestCoreCell() {
+        // 진한 칸 = (0,6) → 37.5, 127.0402 (역삼역 근처 꿀존 바로 옆). 2단계 칸(강남역)은 무시
+        val p = Honey.pick(raw(true), 37.5, 127.0300, now, 5.0)
+        assertNotNull(p)
+        assertTrue(p!!.voice, p.voice.contains("역삼역 근처"))
+        assertTrue(p.line.startsWith("🍯 꿀존 핵심"))
+    }
+
+    @Test fun insideCoreIsSilent() {
+        assertNull(Honey.pick(raw(true), 37.5005, 127.0402, now, 5.0))
+    }
+
+    @Test fun oldFileUsesOldRule() {
+        val p = Honey.pick(raw(false), 37.49, 127.035, now, 5.0)
+        assertNotNull(p)
+        assertEquals(true, p!!.line.startsWith("🍯 꿀존:"))
+    }
+}
