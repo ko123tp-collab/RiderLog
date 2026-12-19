@@ -309,6 +309,13 @@ class Db private constructor(ctx: Context, private val ver: Int) : SQLiteOpenHel
         }
     }
 
+    /** 가장 최근 운행(열려 있든 닫혔든). 일시정지·운행 밖 배민 기록을 붙일 곳 (2026-12-19) */
+    fun lastShiftId(): Long? {
+        readableDatabase.rawQuery("SELECT id FROM shifts ORDER BY id DESC LIMIT 1", null).use { c ->
+            return if (c.moveToFirst()) c.getLong(0) else null
+        }
+    }
+
     fun firstShiftStart(): Long? {
         readableDatabase.rawQuery("SELECT MIN(start_ts) FROM shifts", null).use { c ->
             return if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else null

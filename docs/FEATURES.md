@@ -17,6 +17,11 @@ P = 개인용, S = 배포용.
 | 테스트 운행 자동 제외 | ✓ | ✓ | `TrackingService.kt`, `Db.kt`, `Sync.kt` |
 | 배민·쿠팡 운행 중인데 Rider Log 운행 꺼짐 알림 (배민은 운행 화면을 본 지 5분 뒤, v115) | ✓ | ✓ | `CoupangRecognizer.kt`, `ScreenReaderService.kt` |
 
+## 기록 보관
+| 기능 | P | S | 파일 |
+| --- | --- | --- | --- |
+| 일시정지·운행 밖에도 배민·쿠팡 수락·가게 도착·조리 완료·픽업·완료·미션 진행은 가장 최근 운행에 원래 시각으로 기록(위치 없음, 화면 기록 파일·콜 배너·거절·흘림은 안 남김, 운행은 다시 켜지 않음), v148 | ✓ | ✓ | `ScreenReaderService.pausedRead`, `PausedSink.kt`, `Db.lastShiftId` |
+
 ## 기록 탭 · 지도 · 도감
 | 기능 | P | S | 어디 |
 | --- | --- | --- | --- |
