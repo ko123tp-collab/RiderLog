@@ -77,4 +77,12 @@ class HoneyTest {
         assertTrue(c.isNotEmpty() && c.all { it.lv == 2 })
         assertTrue(Honey.describe(c[0]).contains("연한 칸"))
     }
+
+    @Test fun partsSplit() {
+        val c = Honey.candidates(blobRaw, 37.5, 127.0285, now, 5.0)
+        val (name, sub, info) = Honey.parts(c[1])
+        assertEquals("역삼역 근처", name)
+        assertEquals("역삼1동", sub)
+        assertTrue(info, info.contains("km") && info.contains("확신 낮음"))
+    }
 }
