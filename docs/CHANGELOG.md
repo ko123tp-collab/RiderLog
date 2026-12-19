@@ -4,6 +4,7 @@
 
 | 날짜 | 버전 | 내용 |
 | --- | --- | --- |
+| 2026-12-20 | 148 | **개인용·배포용 같이 배포**(PR #134). 일시정지·운행 밖에도 배민·쿠팡 수락·도착·조리 완료·픽업·완료·미션 진행 기록: `ScreenReaderService.pausedRead`(화면 기록 파일 없이 인식만, 1초 간격) → `PausedSink`(가장 최근 운행 `Db.lastShiftId`, 원래 시각, 위치 없음, 콜 배너·거절·흘림 제외, 중복 검사 `autoEvent`와 같음). 운행 자동 재개 없음. `PausedSinkTest`. 참고: 상단바 금액 = 실수령(약 4.1%+77원) + 미션 보상(3.3%), 앱 화면 '배민 앱 기준' = 배달료 합 — 기준이 달라 다름(정상) |
 | 2026-12-19 | 147 | **개인용·배포용 같이 배포**(PR #131). 꿀존 길찾기 창: AlertDialog 목록 → 직접 그린 `Dialog`(둥근 카드 버튼 A·B·C, 진한 칸 주황·연한 칸 회색 글자표, 이름·동/가게·거리/확신도 세 줄, 닫기), 앱 테마 prefs `app.theme`(system/light/dark) 따라 어두운 창. `Honey.parts`. `HoneyTest` 8개 |
 | 2026-12-19 | 146 | **개인용·배포용 같이 배포**(PR #129). 꿀존 길찾기 → 후보 팝업(`HoneyNavActivity` AlertDialog, 진한 칸 덩어리 가까운 순 최대 3·하나여도, 3km 안 없으면 연한 칸, 15초 닫힘). analyze heat `blobs`(이름 역 600m → 동 → 가게, 대표 가게, 확신도 10·30분, 2단계 최대 보통) + 칸 4번째 값 덩어리 번호, 성적표 4칸 대응. `Honey.candidates`·`describe`, 음성 이름도 덩어리 이름. riderlog-data #60: honey.json 23:24 새로 계산·지침. `HoneyTest` 7개 |
 | 2026-12-19 | 145 | **개인용·배포용 같이 배포**(PR #127). 운행 알림 '🍯 꿀존 길찾기' → `HoneyNavActivity`(화면 없음) → `Honey.target`(가장 가까운 3단계 칸, 도착 시각이 바뀌면 그 시각 꿀존) → 카카오맵 `kakaomap://route?ep=…&by=CAR`(없으면 스토어, 진한 칸 150m 안이면 토스트). `Honey.kt` 정리: `MODE`·`NAV_APP` 설정, 음성 안내와 버튼이 같은 `target`, 알림줄 문구 '알림 ▸ 꿀존 길찾기'. `Experiment.lastPos` 공개. `HoneyTest` 5개 |
