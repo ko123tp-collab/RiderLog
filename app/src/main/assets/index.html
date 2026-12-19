@@ -1833,6 +1833,7 @@ function renderHoney() {
   h += '<div class="legend" style="margin:4px 4px 12px">' + (best ? '★ = 가는 시간까지 따져 가장 빨리 콜 받을 것 같은 곳. ' : '') + (hg && hg.grid ? '색 = 그 시각 콜이 빨리 꽂히는 범위(진할수록 빠름, 한 칸 약 150m). ' : '원 = 반경 약 400m. ') + '1~5번은 그 시각 반경 1km 안 가게들이 콜을 낼 기대값 순서예요(요일·시각·최근일수록·뒷콜 붙는 콜일수록 크게, 마트 제외, Rider Log 사용자 기록 합산).' +
     (hit.in_wait && hit.out_wait ? ' 최근 30일 꿀존 안에서 빈손이면 평균 ' + hit.in_wait + '분, 밖이면 ' + hit.out_wait + '분 만에 콜을 받았어요.' : '') +
     (H.raw.generated ? ' · ' + esc(H.raw.generated.slice(5, 16).replace('T', ' ')) + ' 계산' : '') + (H.raw.note ? '<br>' + esc(H.raw.note) : '') + '</div>';
+  h += '<button class="btn" style="margin:0 4px 14px" onclick="A.playbookRefresh&&A.playbookRefresh();setTimeout(render,3000)">🔄 꿀존 새로 받기</button>';
   setTimeout(drawHoney, 0);
   return h;
 }
