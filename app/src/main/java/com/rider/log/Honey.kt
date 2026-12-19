@@ -25,8 +25,11 @@ object Honey {
 
     class Pick(val voice: String, val line: String)
 
-    /** 목적지. inside = 이미 진한 칸(또는 1번 꿀존) 안 */
-    class Dest(val lat: Double, val lng: Double, val label: String, val distM: Double, val inside: Boolean)
+    /** 목적지. inside = 이미 진한 칸(또는 1번 꿀존) 안. lv = 칸 단계(3 진함, 2 연함, 0 = 번호 꿀존), conf = 확신도 0 낮음·1 보통·2 높음(-1 모름) */
+    class Dest(val lat: Double, val lng: Double, val label: String, val distM: Double, val inside: Boolean,
+               val lv: Int = 0, val conf: Int = -1, val dong: String = "", val store: String = "", val min: Int = 0)
+
+    const val PICK_MAX = 3          // 길찾기 팝업 후보 최대 수
 
     fun platform(raw: JSONObject): JSONObject? {
         val ps = raw.optJSONObject("platforms") ?: return null
@@ -56,7 +59,65 @@ object Honey {
             if (d < bd) { bd = d; bla = cla; bln = cln }
         }
         if (bd == Double.MAX_VALUE) return null
-        return Dest(bla, bln, labelNear(m.optJSONObject("spots")?.optJSONArray(key), bla, bln), bd, bd <= CORE_IN_M)
+        val name = blobAt(heat, key, bla, bln, g)?.optString("name")?.takeIf { it.isNotEmpty() }
+        return Dest(bla, bln, name ?: labelNear(m.optJSONObject("spots")?.optJSONArray(key), bla, bln), bd, bd <= CORE_IN_M, CORE_LV)
+    }
+
+    private fun blobAt(heat: JSONObject, key: String, la: Double, ln: Double, g: JSONArray): JSONObject? {
+        val blobs = heat.optJSONObject("blobs")?.optJSONArray(key) ?: return null
+        val cells = heat.optJSONObject("slots")?.optJSONArray(key) ?: return null
+        val r = Math.round((la - g.getDouble(0)) / g.getDouble(2)).toInt(); val c = Math.round((ln - g.getDouble(1)) / g.getDouble(3)).toInt()
+        for (i in 0 until cells.length()) {
+            val x = cells.getJSONArray(i)
+            if (x.getInt(0) == r && x.getInt(1) == c && x.length() > 3 && x.getInt(3) >= 0) return blobs.optJSONObject(x.getInt(3))
+        }
+        return null
+    }
+
+    /**
+     * 꿀존 길찾기 팝업 후보 (2026-12-19 마스터): 진한 칸 덩어리마다 지금 위치에서 가장 가까운 칸 하나, 가까운 순 최대 [PICK_MAX]개.
+     * 3km 안에 진한 칸이 없으면 연한 칸(2단계) 덩어리로(확신도 최대 '보통' — 단계 채점에서 연한 칸은 평소와 비슷했음).
+     * 가는 동안 시각이 바뀌면(가장 가까운 후보 기준) 도착 시각의 후보. 덩어리 정보(v4 blobs)가 없으면 [target] 하나.
+     */
+    fun candidates(raw: String, lat: Double, lng: Double, now: Long, mps: Double): List<Dest> {
+        val m = platform(JSONObject(raw)) ?: return emptyList()
+        fun at(key: String): List<Dest> {
+            val heat = m.optJSONObject("heat") ?: return emptyList()
+            val g = heat.optJSONArray("grid") ?: return emptyList()
+            val cells = heat.optJSONObject("slots")?.optJSONArray(key) ?: return emptyList()
+            val blobs = heat.optJSONObject("blobs")?.optJSONArray(key) ?: return emptyList()
+            val best = HashMap<Int, Dest>()
+            for (i in 0 until cells.length()) {
+                val x = cells.getJSONArray(i)
+                if (x.length() < 4 || x.getInt(3) < 0) continue
+                val b = blobs.optJSONObject(x.getInt(3)) ?: continue
+                val cla = g.getDouble(0) + x.getInt(0) * g.getDouble(2); val cln = g.getDouble(1) + x.getInt(1) * g.getDouble(3)
+                val d = Db.dist(lat, lng, cla, cln)
+                val cur = best[x.getInt(3)]
+                if (cur == null || d < cur.distM) best[x.getInt(3)] = Dest(cla, cln, b.optString("name"), d, d <= CORE_IN_M,
+                    b.optInt("lv"), b.optInt("conf", -1), b.optString("dong"), if (b.isNull("store")) "" else b.optString("store"),
+                    Math.max(1, Math.round(travelMin(d, mps)).toInt()))
+            }
+            val all = best.values.sortedBy { it.distM }
+            val core = all.filter { it.lv >= CORE_LV }
+            return (if (core.any { it.distM <= FAR_M }) core else all.filter { it.lv < CORE_LV }).take(PICK_MAX)
+        }
+        val k0 = slotKey(now)
+        var list = at(k0)
+        if (list.isEmpty()) return listOfNotNull(target(raw, lat, lng, now, mps))
+        val k1 = slotKey(now + (travelMin(list[0].distM, mps) * 60_000).toLong())
+        if (k1 != k0) at(k1).takeIf { it.isNotEmpty() }?.let { list = it }
+        return list
+    }
+
+    /** 팝업 한 줄: "역삼역 근처 (역삼1동 · 교촌치킨 역삼점 쪽)\n1.2km · 약 5분 · 확신 높음" */
+    fun describe(d: Dest): String {
+        val sub = listOf(d.dong, if (d.store.isNotEmpty()) d.store + " 쪽" else "").filter { it.isNotEmpty() && it != d.label }
+        val conf = when (d.conf) { 2 -> "확신 높음"; 1 -> "확신 보통"; 0 -> "확신 낮음"; else -> "" }
+        val faint = if (d.lv in 1 until CORE_LV) " · 연한 칸(평소와 비슷했던 곳)" else ""
+        val dist = if (d.inside) "지금 여기" else "%.1fkm · 약 %d분".format(d.distM / 1000.0, if (d.min > 0) d.min else 1)
+        return d.label + (if (sub.isNotEmpty()) " (" + sub.joinToString(" · ") + ")" else "") + "\n" +
+            listOf(dist, conf).filter { it.isNotEmpty() }.joinToString(" · ") + faint
     }
 
     private fun labelNear(spots: JSONArray?, la: Double, ln: Double): String {
