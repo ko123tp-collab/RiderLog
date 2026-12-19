@@ -247,8 +247,11 @@ class ScreenReaderService : AccessibilityService() {
         if (!prefs.getBoolean("on", false)) return
         val selected = prefs.getStringSet("apps", emptySet()) ?: emptySet()
         if (pkg !in selected) return
-        if (!TrackingService.running) { // 운행 중에만 기록. 대신 배민이 운행 중이면 알려 줌
-            if (isAuto(pkg) && ev.eventType != AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED) remindIfWorking(pkg)
+        if (!TrackingService.running) { // 화면 기록은 운행 중에만. 대신 배민이 운행 중이면 알려 줌
+            if (isAuto(pkg) && ev.eventType != AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED) {
+                remindIfWorking(pkg)
+                pausedRead(pkg) // 일시정지·운행 밖에도 수락·도착·픽업·완료·미션은 기록 (2026-12-19)
+            }
             return
         }
         workSince = 0L
@@ -295,6 +298,26 @@ class ScreenReaderService : AccessibilityService() {
                 snapshot(pkg, "window")
             }
             else -> scheduleOrSnapshot(pkg, now) // 내용 변경, 스크롤
+        }
+    }
+
+    /**
+     * 일시정지·운행 밖 (2026-12-19 마스터): "운행 기록은 모든 기록을 보관하려는 것" — 앱 패치하느라 일시정지한 동안
+     * 배민에서 누른 수락·완료가 빠져 건수·금액이 안 맞던 문제. 운행을 다시 켜지는 않고(패치 중 켜지면 곤란),
+     * 화면 기록 파일도 안 남기고, 인식만 해서 [PausedSink]로 가장 최근 운행에 원래 시각 그대로 넣음.
+     */
+    private var lastPausedRead = 0L
+    private fun pausedRead(pkg: String) {
+        val now = System.currentTimeMillis()
+        if (now - lastPausedRead < READ_GAP_MS) return
+        lastPausedRead = now
+        try {
+            val root = findRoot(pkg) ?: return
+            val raw = ArrayList<Recognizer.N>()
+            walk(root, 0, JSONArray(), StringBuilder(), raw, false)
+            if (pkg == BAEMIN) recognizer.onScreen(raw, now, PausedSink(this, "baemin"))
+            else if (pkg == COUPANG) coupang.onScreen(raw, now, PausedSink(this, "coupang"))
+        } catch (e: Exception) {
         }
     }
 
