@@ -110,6 +110,15 @@ object Honey {
         return list
     }
 
+    /** 팝업 칸 글: (이름, "동 · 대표 가게 쪽", "거리 · 분 · 확신도 [· 연한 칸]") */
+    fun parts(d: Dest): Triple<String, String, String> {
+        val sub = listOf(d.dong, if (d.store.isNotEmpty()) d.store + " 쪽" else "").filter { it.isNotEmpty() && it != d.label }
+        val conf = when (d.conf) { 2 -> "확신 높음"; 1 -> "확신 보통"; 0 -> "확신 낮음"; else -> "" }
+        val faint = if (d.lv in 1 until CORE_LV) "연한 칸(평소와 비슷했던 곳)" else ""
+        val dist = if (d.inside) "지금 여기" else "%.1fkm · 약 %d분".format(d.distM / 1000.0, if (d.min > 0) d.min else 1)
+        return Triple(d.label, sub.joinToString(" · "), listOf(dist, conf, faint).filter { it.isNotEmpty() }.joinToString(" · "))
+    }
+
     /** 팝업 한 줄: "역삼역 근처 (역삼1동 · 교촌치킨 역삼점 쪽)\n1.2km · 약 5분 · 확신 높음" */
     fun describe(d: Dest): String {
         val sub = listOf(d.dong, if (d.store.isNotEmpty()) d.store + " 쪽" else "").filter { it.isNotEmpty() && it != d.label }
