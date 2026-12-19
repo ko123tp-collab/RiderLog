@@ -48,7 +48,8 @@ function renderHoney() {
   const spots = (H.m.spots || {})[honeyKey(dow, h0)] || [];
   const me = myLoc(), R = honeyRank(spots, me);
   const best = R.length ? R.reduce((a, b) => (b.cost < a.cost ? b : a)) : null;
-  st.honeyDraw = { spots: R, best: best && best.i, me };
+  const hg = H.m.heat || null;
+  st.honeyDraw = { spots: R, best: best && best.i, me, heat: hg && hg.grid ? { grid: hg.grid, cells: (hg.slots || {})[honeyKey(dow, h0)] || [] } : null };
   h += '<div class="card" style="padding:10px"><div id="honeymap" style="height:52vh;border-radius:12px;display:grid;place-items:center;color:var(--sub);font-size:13px">지도 불러오는 중…</div></div>';
   if (!spots.length) h += '<div class="card muted">이 시각은 기록이 거의 없어 꿀존을 못 만들었어요.</div>';
   R.forEach(s => {
@@ -58,7 +59,7 @@ function renderHoney() {
       (s.stores && s.stores.length ? '<div class="muted" style="font-size:12px;margin-top:3px">' + s.stores.map(esc).join(' · ') + '</div>' : '') + '</div>';
   });
   const hit = H.m.hit || {};
-  h += '<div class="legend" style="margin:4px 4px 12px">' + (best ? '★ = 가는 시간까지 따져 가장 빨리 콜 받을 것 같은 곳. ' : '') + '원 = 반경 약 400m. 1~5번은 그 시각 반경 1km 안 가게들이 콜을 낼 기대값 순서예요(요일·시각·최근일수록·뒷콜 붙는 콜일수록 크게, 마트 제외, Rider Log 사용자 기록 합산).' +
+  h += '<div class="legend" style="margin:4px 4px 12px">' + (best ? '★ = 가는 시간까지 따져 가장 빨리 콜 받을 것 같은 곳. ' : '') + (hg && hg.grid ? '색 = 그 시각 콜이 빨리 꽂히는 범위(진할수록 빠름, 한 칸 약 150m). ' : '원 = 반경 약 400m. ') + '1~5번은 그 시각 반경 1km 안 가게들이 콜을 낼 기대값 순서예요(요일·시각·최근일수록·뒷콜 붙는 콜일수록 크게, 마트 제외, Rider Log 사용자 기록 합산).' +
     (hit.in_wait && hit.out_wait ? ' 최근 30일 꿀존 안에서 빈손이면 평균 ' + hit.in_wait + '분, 밖이면 ' + hit.out_wait + '분 만에 콜을 받았어요.' : '') +
     (H.raw.generated ? ' · ' + esc(H.raw.generated.slice(5, 16).replace('T', ' ')) + ' 계산' : '') + (H.raw.note ? '<br>' + esc(H.raw.note) : '') + '</div>';
   setTimeout(drawHoney, 0);
@@ -72,9 +73,17 @@ function drawHoney() {
     box.innerHTML = '';
     const c = D.spots.length ? D.spots[D.best != null ? D.best : 0] : { lat: 37.497, lng: 127.03 };
     const map = honeyMapObj = new naver.maps.Map(box, { center: LL(c.lat, c.lng), zoom: 14, scaleControl: false, mapDataControl: false });
+    // 색칠 지도(2026-12-19): 칸(약 150m)마다 단계 3·2·1을 진하게→연하게. 옛 honey.json(heat 없음)은 원
+    if (D.heat) {
+      const g = D.heat.grid, OP = [0, 0.14, 0.26, 0.42];
+      D.heat.cells.forEach(([r, c, lv]) => {
+        const la = g[0] + r * g[2], ln = g[1] + c * g[3];
+        new naver.maps.Rectangle({ map, bounds: new naver.maps.LatLngBounds(LL(la - g[2] / 2, ln - g[3] / 2), LL(la + g[2] / 2, ln + g[3] / 2)), strokeWeight: 0, fillColor: '#FF7A2A', fillOpacity: OP[lv] || 0 });
+      });
+    }
     D.spots.forEach(s => {
       const star = s.i === D.best, a = Math.max(0.12, s.rel / 100 * 0.35);
-      new naver.maps.Circle({ map, center: LL(s.lat, s.lng), radius: 400, strokeColor: '#FF7A2A', strokeWeight: star ? 3 : 1.5, strokeOpacity: 0.9, fillColor: '#FF7A2A', fillOpacity: a });
+      if (!D.heat) new naver.maps.Circle({ map, center: LL(s.lat, s.lng), radius: 400, strokeColor: '#FF7A2A', strokeWeight: star ? 3 : 1.5, strokeOpacity: 0.9, fillColor: '#FF7A2A', fillOpacity: a });
       new naver.maps.Marker({ map, position: LL(s.lat, s.lng), icon: { content: '<div style="transform:translate(-50%,-50%);width:28px;height:28px;border-radius:50%;background:' + (star ? '#E8590C' : '#FF7A2A') + ';color:#fff;font:900 14px sans-serif;display:grid;place-items:center;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.3)">' + (star ? '★' : s.i + 1) + '</div>', anchor: new naver.maps.Point(0, 0) } });
     });
     if (D.me && D.me.lat) new naver.maps.Marker({ map, position: LL(D.me.lat, D.me.lng), icon: { content: '<div style="transform:translate(-50%,-50%);width:14px;height:14px;border-radius:50%;background:#2563EB;border:3px solid #fff;box-shadow:0 0 0 2px rgba(37,99,235,.35)"></div>', anchor: new naver.maps.Point(0, 0) } });

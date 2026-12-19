@@ -2941,6 +2941,9 @@ HONEY_DAYS = 90
 HONEY_HALF = 14
 HONEY_GRID = (0.00135, 0.0017)    # 약 150m
 HONEY_SPOTS = 5
+HONEY_HEAT_N = 80       # 색칠 지도: 시각마다 점수 상위 80칸까지 실측 섞어 계산 (2026-12-19)
+HONEY_HEAT_LV = (12, 36)    # 그 시각 실측 섞은 콜 빈도 순위 1~12칸 = 3단계, 13~36 = 2단계, 37~80 = 1단계, 나머지 0
+# (빈도 비율로 자르면 상위 80칸이 전부 가장 빠른 칸의 40% 넘게 나와서(12/19 시험) 색이 다 진해짐 → 순위로 자름. 12칸 ≈ 0.25km²)
 HONEY_PRIOR_MIN = 10   # 실측 10분어치 = 추정 (20 → 10: 가 봤는데 안 꽂힌 자리가 더 빨리 밀려나게)
 STATIONS = {'강남역': (37.4979, 127.0276), '역삼역': (37.5007, 127.0365), '선릉역': (37.5045, 127.0490), '삼성역': (37.5089, 127.0631),
             '교대역': (37.4934, 127.0140), '서초역': (37.4918, 127.0076), '양재역': (37.4846, 127.0342), '한티역': (37.4962, 127.0529),
@@ -3398,13 +3401,14 @@ def honey_model(P, atlas, half=HONEY_HALF, rscale=1.0, now=None, cutoff_days=0.0
     tot_se = sum(v[1] for v in slots.values())
     tot_sa = sum(v[2] for v in slots.values())
     k_all = tot_sa / tot_se if tot_se > 0 else None
+    heat = {}
     out, ev = {}, {'ll': 0.0, 'n': 0, 'in_min': 0.0, 'in_acc': 0, 'out_min': 0.0, 'out_acc': 0,
                    'split': {z + '_' + m2: [0, 0] for z in ('in', 'out') for m2 in ('stop', 'move')}}
     for (dow, h), (sc, se, sa) in slots.items():
         if k_all is None:
             break
         k = (sa + 3) / (se + 3 / k_all) if se > 0 else k_all   # 그 시각 보정 계수, 수락 3번어치만큼 전체값으로 당김
-        order = sorted(range(len(cells)), key=lambda c: -sc[c])[:40]
+        order = sorted(range(len(cells)), key=lambda c: -sc[c])[:HONEY_HEAT_N]
         cand = []
         for ci in order:
             if sc[ci] <= 0:
@@ -3432,6 +3436,14 @@ def honey_model(P, atlas, half=HONEY_HALF, rscale=1.0, now=None, cutoff_days=0.0
             lam = (ac + lam_pred * prior_min) / (em + prior_min)
             cand.append((lam, ci, em, ac, lam_pred))
         cand.sort(key=lambda r: -r[0])
+        # 색칠 지도(2026-12-19 마스터: 동그라미 대신 범위를 색칠): 그 시각 가장 빠른 칸 대비 단계
+        if cand:
+            hl = []
+            for rk, (lam, ci, em, ac, lam_pred) in enumerate(cand):
+                lv = 3 if rk < HONEY_HEAT_LV[0] else 2 if rk < HONEY_HEAT_LV[1] else 1
+                cla, cln = cells[ci]
+                hl.append([round((cla - la0) / HONEY_GRID[0]), round((cln - ln0) / HONEY_GRID[1]), lv])
+            heat['%d-%02d' % (dow, h)] = hl
         spots = []
         for lam, ci, em, ac, lam_pred in cand:
             if len(spots) >= HONEY_SPOTS:
@@ -3476,6 +3488,7 @@ def honey_model(P, atlas, half=HONEY_HALF, rscale=1.0, now=None, cutoff_days=0.0
                     sv[1] += 1 if got else 0
     return {'picks': len(picks), 'empty_min': len(E), 'accepts': len(AC), 'radius': {h: [round(a), round(b)] for h, (a, b) in rad.items()},
             'deadend': {'night': sorted(dead['night']), 'day': sorted(dead['day'])}, 'stopmove': sf, 'carry': cf, 'spots': out,
+            'heat': {'grid': [round(la0, 6), round(ln0, 6), HONEY_GRID[0], HONEY_GRID[1]], 'slots': heat},
             'eval': ev if evaluate else None}
 
 
@@ -3585,6 +3598,28 @@ def honey_grade_day(srcs, d, honey, now, gen=None, atlas=None):
             sp = (spots.get('%d-%02d' % (dw, h)) or [])[:GRADE_TOP]
             return 'in' if any(hav(la, ln, s['lat'], s['lng']) <= GRADE_IN_M for s in sp) else 'out'
 
+        # 색칠 단계 채점(2026-12-19): 그때 서 있던 칸의 단계(0~3)별 이동 중 분·수락. 단계가 높을수록 빨리 꽂혀야 꿀존이 맞는 것
+        hg = (P.get('heat') or {})
+        hgrid, hslots = hg.get('grid'), hg.get('slots') or {}
+        hmap = {}
+        G.setdefault('lv', {str(k): [0, 0] for k in range(4)})
+
+        def level(la, ln, ts):
+            if not hgrid:
+                return None
+            h, dw = _kst_hd(ts)
+            k = '%d-%02d' % (dw, h)
+            if k not in hmap:
+                hmap[k] = {(r_, c_): lv for r_, c_, lv in hslots.get(k) or []}
+            return hmap[k].get((round((la - hgrid[0]) / hgrid[2]), round((ln - hgrid[1]) / hgrid[3])), 0)
+
+        def lv_add(la, ln, ts, m, c):
+            lv = level(la, ln, ts)
+            if lv is not None:
+                v = G['lv'][str(lv)]
+                v[0] = round(v[0] + m, 2)
+                v[1] += c
+
         for a, b in es:
             last = None
             for p in pts:
@@ -3596,6 +3631,8 @@ def honey_grade_day(srcs, d, honey, now, gen=None, atlas=None):
                     if st is None:
                         continue
                     G[zone(p[1], p[2], p[0]) + ('_stop' if st else '_move')][0] += 1
+                    if not st:
+                        lv_add(p[1], p[2], p[0], 1, 0)
         accs = _accepts(x)
         ce, ca, used = carry_samples(legs, accs, out_acc)
         for e in ce:
@@ -3604,10 +3641,12 @@ def honey_grade_day(srcs, d, honey, now, gen=None, atlas=None):
             G[z + '_move'][0] = round(G[z + '_move'][0] + f, 2)
             G[z + '_carry'][0] = round(G[z + '_carry'][0] + f, 2)
             G[z + '_carry'][2] += 1
+            lv_add(e[0], e[1], e[2], f, 0)
         for e in ca:
             z = zone(e[0], e[1], e[2])
             G[z + '_move'][1] += 1
             G[z + '_carry'][1] += 1
+            lv_add(e[0], e[1], e[2], 0, 1)
         for t in accs:
             if t in used or t in out_acc or not any(a - 1000 <= t <= b + 60000 for a, b in es):
                 continue
@@ -3616,6 +3655,8 @@ def honey_grade_day(srcs, d, honey, now, gen=None, atlas=None):
             if la is None or st is None:
                 continue
             G[zone(la, ln, t) + ('_stop' if st else '_move')][1] += 1
+            if not st:
+                lv_add(la, ln, t, 0, 1)
     return out
 
 
@@ -3635,12 +3676,18 @@ def honey_ledger_summary(led):
                 if k in g:
                     S[k][0] += g[k][0]
                     S[k][1] += g[k][1]
+            for lk, v in (g.get('lv') or {}).items():
+                L = S.setdefault('lv', {}).setdefault(lk, [0, 0])
+                L[0] += v[0]
+                L[1] += v[1]
     for S in summ.values():
         for k in keys:
             m, c = S[k]
             S[k] = {'min': round(m, 1), 'acc': c, 'wait': round(m / c, 1) if c else None}
+        S['lv'] = {lk: {'min': round(m, 1), 'acc': c, 'wait': round(m / c, 1) if c else None}
+                   for lk, (m, c) in sorted((S.get('lv') or {}).items())}
     led['summary'] = {'window_days': GRADE_WINDOW, 'from': recent[0]['date'] if recent else None, 'platforms': summ,
-                      'rule': '판정은 in_move vs out_move (꿀존 1~3번 400m 안/밖, 이동 중 빈손 분 + 배달 가는 중(마지막 1건, 목적지 자리, '
+                      'rule': '판정은 색칠 단계(lv 3 = 그 시각 콜 빈도 순위 1~12칸, 2 = 13~36, 1 = 37~80, 0 = 나머지, 칸 150m)별 이동 중 대기 — 단계가 높을수록 짧아야 꿀존이 맞음(2026-12-19~). 참고: in_move vs out_move (꿀존 1~3번 400m 안/밖, 이동 중 빈손 분 + 배달 가는 중(마지막 1건, 목적지 자리, '
                               '남은 시간 배수) 분 ÷ 그 사이 수락). in_carry·out_carry = 그중 배달 가는 중 몫. sim_days = 지난 기록을 '
                               '그날 06시로 되돌려 만든 꿀존으로 채점한 날(2026-12-19 다시 채점)'}
     return led
