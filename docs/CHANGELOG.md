@@ -4,6 +4,7 @@
 
 | 날짜 | 버전 | 내용 |
 | --- | --- | --- |
+| 2026-12-19 | 147 | **개인용·배포용 같이 배포**(PR #131). 꿀존 길찾기 창: AlertDialog 목록 → 직접 그린 `Dialog`(둥근 카드 버튼 A·B·C, 진한 칸 주황·연한 칸 회색 글자표, 이름·동/가게·거리/확신도 세 줄, 닫기), 앱 테마 prefs `app.theme`(system/light/dark) 따라 어두운 창. `Honey.parts`. `HoneyTest` 8개 |
 | 2026-12-19 | 146 | **개인용·배포용 같이 배포**(PR #129). 꿀존 길찾기 → 후보 팝업(`HoneyNavActivity` AlertDialog, 진한 칸 덩어리 가까운 순 최대 3·하나여도, 3km 안 없으면 연한 칸, 15초 닫힘). analyze heat `blobs`(이름 역 600m → 동 → 가게, 대표 가게, 확신도 10·30분, 2단계 최대 보통) + 칸 4번째 값 덩어리 번호, 성적표 4칸 대응. `Honey.candidates`·`describe`, 음성 이름도 덩어리 이름. riderlog-data #60: honey.json 23:24 새로 계산·지침. `HoneyTest` 7개 |
 | 2026-12-19 | 145 | **개인용·배포용 같이 배포**(PR #127). 운행 알림 '🍯 꿀존 길찾기' → `HoneyNavActivity`(화면 없음) → `Honey.target`(가장 가까운 3단계 칸, 도착 시각이 바뀌면 그 시각 꿀존) → 카카오맵 `kakaomap://route?ep=…&by=CAR`(없으면 스토어, 진한 칸 150m 안이면 토스트). `Honey.kt` 정리: `MODE`·`NAV_APP` 설정, 음성 안내와 버튼이 같은 `target`, 알림줄 문구 '알림 ▸ 꿀존 길찾기'. `Experiment.lastPos` 공개. `HoneyTest` 5개 |
 | 2026-12-19 | 144 | **개인용·배포용 같이 배포**(PR #125). `Honey.kt` 음성 안내: heat가 있으면 그 시각 3단계 칸 중 가장 가까운 곳(이름 = 가장 가까운 번호 꿀존), 진한 칸 150m 안이면 안 함, heat 없음·3km 밖이면 옛 규칙. 지도 '🔄 꿀존 새로 받기'(30분 대기 없이). `HoneyTest` 3개 |
