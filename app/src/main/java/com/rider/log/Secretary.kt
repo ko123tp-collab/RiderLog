@@ -309,7 +309,7 @@ object Secretary {
         return false
     }
 
-    private class Ev(val id: Long, val ts: Long, val type: String, val store: Long?, val amount: Int?)
+    private class Ev(val id: Long, val ts: Long, val type: String, val store: Long?, val amount: Int?, val name: String? = null, val note: String? = null)
 
     fun poll(ctx: Context) {
         val lv = level(ctx)
@@ -318,8 +318,8 @@ object Secretary {
         val from = Game.dayStart(now)
         val db = Db.get(ctx).readableDatabase
         val evs = ArrayList<Ev>()
-        db.rawQuery("SELECT id, ts, type, store_id, amount FROM events WHERE ts>=? AND ts<=? ORDER BY ts", arrayOf(from.toString(), now.toString())).use { c ->
-            while (c.moveToNext()) evs.add(Ev(c.getLong(0), c.getLong(1), c.getString(2), if (c.isNull(3)) null else c.getLong(3), if (c.isNull(4)) null else c.getInt(4)))
+        db.rawQuery("SELECT e.id, e.ts, e.type, e.store_id, e.amount, s.name, e.note FROM events e LEFT JOIN stores s ON s.id=e.store_id WHERE e.ts>=? AND e.ts<=? ORDER BY e.ts", arrayOf(from.toString(), now.toString())).use { c ->
+            while (c.moveToNext()) evs.add(Ev(c.getLong(0), c.getLong(1), c.getString(2), if (c.isNull(3)) null else c.getLong(3), if (c.isNull(4)) null else c.getInt(4), c.getString(5), c.getString(6)))
         }
         val day = Money.dayKey(now)
         val gross = Money.dayGross(ctx, day)
@@ -357,7 +357,7 @@ object Secretary {
 
         // 빈 시간: 마지막 배달 완료 뒤 아무 일도 없으면
         val lastDeliver = evs.lastOrNull { it.type == "DELIVER" }
-        if (lastDeliver != null && evs.none { it.ts > lastDeliver.ts && it.type in setOf("OFFER", "ACCEPT", "ARRIVE", "PICKUP", "READY") }) {
+        if (lastDeliver != null && evs.none { it.ts > lastDeliver.ts && it.type in setOf("OFFER", "ACCEPT", "ARRIVE", "PICKUP", "READY") } && !holding(evs, lastDeliver.ts, now)) {
             val idle = (now - lastDeliver.ts) / 60_000L
             val step = if (idle >= 30) 30 else if (idle >= 15) 15 else 0
             if (step > 0 && !said(ctx, "i${lastDeliver.id}_$step") && (lv >= 2 || step == 30)) enqueue("idle$step", 1, mapOf("wait" to "$idle"))
@@ -388,6 +388,10 @@ object Secretary {
         val boss = (if (bj.optBoolean("weak")) bj.optInt("essG") else bj.optInt("bossG")).toLong()
         return if (boss > 0) boss - gross else -1
     }
+
+    /** 완료 뒤에도 배달이나 미리 수락한 콜을 들고 있는지 (2026-12-23) */
+    private fun holding(evs: List<Ev>, ts: Long, now: Long): Boolean =
+        Hand.holding(evs.map { Hand.E(it.ts, it.type, it.name, it.note) }, ts, now)
 
     private fun storeName(ctx: Context, id: Long): String? {
         Db.get(ctx).readableDatabase.rawQuery("SELECT name FROM stores WHERE id=?", arrayOf(id.toString())).use { c ->
