@@ -127,7 +127,7 @@ object Experiment {
     /** 따름: 지금 거리가 처음의 절반 이하이거나 500m 안 */
     fun followed(d0: Double, dNow: Double): Boolean = dNow <= FOLLOW_NEAR_M || dNow <= d0 / 2
 
-    class Ev(val id: Long, val ts: Long, val type: String)
+    class Ev(val id: Long, val ts: Long, val type: String, val store: String? = null, val note: String? = null)
 
     /**
      * 외곽 콜사 후보 시작: 마지막 완료(손이 빈 완료)와 콜사 시작 시각(완료와 지금 운행 시작 중 늦은 쪽 + 5분).
@@ -136,8 +136,8 @@ object Experiment {
     fun startOf(evs: List<Ev>, shiftStart: Long, now: Long): Pair<Ev, Long>? {
         val del = evs.lastOrNull { it.type == "DELIVER" } ?: return null
         if (evs.any { it.ts > del.ts && it.type in ACTIVE }) return null
-        // 묶음: 픽업한 주문이 아직 남아 있으면 손이 빈 게 아님
-        if (evs.count { it.type == "PICKUP" && it.ts <= del.ts } > evs.count { it.type == "DELIVER" && it.ts <= del.ts }) return null
+        // 픽업한 묶음이 남았거나, 가는 길에 미리 수락해 둔 콜이 있으면 손이 빈 게 아님 (2026-12-23)
+        if (Hand.holding(evs.map { Hand.E(it.ts, it.type, it.store, it.note) }, del.ts, now)) return null
         val st = maxOf(del.ts, shiftStart) + START_MS
         return if (now >= st) del to st else null
     }
@@ -157,9 +157,9 @@ object Experiment {
         val shiftStart = db.openShiftStart()
         val evs = ArrayList<Ev>()
         db.readableDatabase.rawQuery(
-            "SELECT id, ts, type FROM events WHERE ts>=? AND ts<=? AND type IN ('ACCEPT','ARRIVE','PICKUP','DELIVER') ORDER BY ts, id",
+            "SELECT e.id, e.ts, e.type, s.name, e.note FROM events e LEFT JOIN stores s ON s.id=e.store_id WHERE e.ts>=? AND e.ts<=? AND e.type IN ('ACCEPT','ARRIVE','PICKUP','DELIVER') ORDER BY e.ts, e.id",
             arrayOf((now - 12 * 3600_000L).toString(), now.toString())
-        ).use { c -> while (c.moveToNext()) evs.add(Ev(c.getLong(0), c.getLong(1), c.getString(2))) }
+        ).use { c -> while (c.moveToNext()) evs.add(Ev(c.getLong(0), c.getLong(1), c.getString(2), c.getString(3), c.getString(4))) }
         val pos = lastPos(ctx, now)
 
         // 진행 중인 에피소드: 따름 판정

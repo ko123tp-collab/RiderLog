@@ -180,7 +180,7 @@ object Adventure {
 
     // ---------------- 20초마다 ----------------
 
-    internal class Ev(val id: Long, val ts: Long, val type: String, val amount: Int?)
+    internal class Ev(val id: Long, val ts: Long, val type: String, val amount: Int?, val store: String? = null, val note: String? = null)
 
     private val ACTIVE = setOf("ACCEPT", "ARRIVE", "PICKUP")
 
@@ -211,7 +211,7 @@ object Adventure {
         val delivers = evs.filter { it.type == "DELIVER" }
         for (del in delivers) {
             val next = evs.firstOrNull { it.type in ACTIVE && it.ts > del.ts } ?: continue
-            if (pickedOpen(evs, del.ts)) continue
+            if (holding(evs, del.ts, next.ts)) continue
             val st = droughtStart(del.ts, next.ts, shifts) ?: continue
             val gap = (next.ts - st) / 60_000L
             if (gap >= DROUGHT_MIN) out.add(Brk(del.id, gap, next.ts))
@@ -229,9 +229,9 @@ object Adventure {
         val shifts = shiftsBetween(ctx, from - 24 * 3600_000L, now + 1)
         val evs = ArrayList<Ev>()
         Db.get(ctx).readableDatabase.rawQuery(
-            "SELECT id, ts, type, amount FROM events WHERE ts>=? AND ts<=? AND type IN ('ACCEPT','ARRIVE','PICKUP','DELIVER') ORDER BY ts, id",
+            "SELECT e.id, e.ts, e.type, e.amount, s.name, e.note FROM events e LEFT JOIN stores s ON s.id=e.store_id WHERE e.ts>=? AND e.ts<=? AND e.type IN ('ACCEPT','ARRIVE','PICKUP','DELIVER') ORDER BY e.ts, e.id",
             arrayOf(from.toString(), now.toString())
-        ).use { c -> while (c.moveToNext()) evs.add(Ev(c.getLong(0), c.getLong(1), c.getString(2), if (c.isNull(3)) null else c.getInt(3))) }
+        ).use { c -> while (c.moveToNext()) evs.add(Ev(c.getLong(0), c.getLong(1), c.getString(2), if (c.isNull(3)) null else c.getInt(3), c.getString(4), c.getString(5))) }
         val d = dayObj(ctx, day)
         val l = life(ctx)
         val t = tower(ctx)
@@ -328,7 +328,8 @@ object Adventure {
         // ---- 콜사: 게이지, 위로, 돌파 ----
         val lastDel = delivers.lastOrNull()
         // 운행 밖(일시 정지·퇴근)이면 콜사 아님, 다시 켜면 켠 시각부터
-        val idleMin = if (lastDel != null && evs.none { it.ts > lastDel.ts && it.type in ACTIVE })
+        // 가는 길에 미리 수락해 둔 콜이 있으면 빈손이 아님 (2026-12-23)
+        val idleMin = if (lastDel != null && evs.none { it.ts > lastDel.ts && it.type in ACTIVE } && !holding(evs, lastDel.ts, now))
             droughtStart(lastDel.ts, now, shifts)?.let { (now - it) / 60_000L } ?: -1L else -1L
         d.put("idle", idleMin)
         if (idleMin >= 12 && lastDel != null && !d.optBoolean("data_${lastDel.id}")) {
@@ -382,6 +383,9 @@ object Adventure {
         val dl = evs.count { it.type == "DELIVER" && it.ts <= ts }
         return p > dl
     }
+
+    /** 완료(ts) 뒤에도 배달이나 미리 수락한 콜을 들고 있는지 */
+    private fun holding(evs: List<Ev>, ts: Long, now: Long) = Hand.holding(evs.map { Hand.E(it.ts, it.type, it.store, it.note) }, ts, now)
 
     private fun contract(ctx: Context, d: JSONObject, l: JSONObject, t: Tower, evs: List<Ev>, idleMin: Long, now: Long) {
         val start = d.optLong("ctStart")
@@ -530,9 +534,9 @@ object Adventure {
         val shifts = shiftsBetween(ctx, since - 24 * 3600_000L, now + 1)
         val byDay = LinkedHashMap<String, ArrayList<Ev>>()
         Db.get(ctx).readableDatabase.rawQuery(
-            "SELECT id, ts, type, amount FROM events WHERE ts>=? AND ts<=? AND type IN ('ACCEPT','ARRIVE','PICKUP','DELIVER') ORDER BY ts, id",
+            "SELECT e.id, e.ts, e.type, e.amount, s.name, e.note FROM events e LEFT JOIN stores s ON s.id=e.store_id WHERE e.ts>=? AND e.ts<=? AND e.type IN ('ACCEPT','ARRIVE','PICKUP','DELIVER') ORDER BY e.ts, e.id",
             arrayOf(since.toString(), now.toString())
-        ).use { c -> while (c.moveToNext()) byDay.getOrPut(Money.dayKey(c.getLong(1))) { ArrayList() }.add(Ev(c.getLong(0), c.getLong(1), c.getString(2), if (c.isNull(3)) null else c.getInt(3))) }
+        ).use { c -> while (c.moveToNext()) byDay.getOrPut(Money.dayKey(c.getLong(1))) { ArrayList() }.add(Ev(c.getLong(0), c.getLong(1), c.getString(2), if (c.isNull(3)) null else c.getInt(3), c.getString(4), c.getString(5))) }
         val perDay = HashMap<String, Int>()
         var total = 0
         var mx = 0L
