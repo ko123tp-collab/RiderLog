@@ -4,6 +4,8 @@
 
 | 날짜 | 버전 | 내용 |
 | --- | --- | --- |
+| 2026-12-23 | 149 | **개인용·배포용 같이 배포**(PR #136). 콜사 안내 오작동: 배달 가는 길에 미리 수락한 콜은 ACCEPT가 DELIVER보다 앞이라 완료 5분 뒤 '콜이 뜸하네요'(`Honey.pick`)가 나옴(12/22 조건 충족 11번 중 7번) → `Hand.kt` `holding`: 수락↔픽업↔완료를 가게 이름으로 짝지어 남은 게 있으면 빈손 아님. `Experiment.startOf`·`Adventure`(idle·`breaksOf`·20분 계약)·`Secretary` 빈 시간이 같이 씀. 픽업 없는 수락 60분·완료 없는 픽업 90분은 취소로 봄. `HandTest` 7개 |
+| 2026-12-23 | — | (riderlog-data #62, 앱 변경 없음) 07:27 브리핑에 가설 추적 하나: `prompts/tools/hypothesis.py`(밤에 손이 빈 뒤 첫 수락 콜을 역삼1동·논현에 붙었는지로 나눠 멀티 비율·기다림·시급) |
 | 2026-12-20 | 148 | **개인용·배포용 같이 배포**(PR #134). 일시정지·운행 밖에도 배민·쿠팡 수락·도착·조리 완료·픽업·완료·미션 진행 기록: `ScreenReaderService.pausedRead`(화면 기록 파일 없이 인식만, 1초 간격) → `PausedSink`(가장 최근 운행 `Db.lastShiftId`, 원래 시각, 위치 없음, 콜 배너·거절·흘림 제외, 중복 검사 `autoEvent`와 같음). 운행 자동 재개 없음. `PausedSinkTest`. 참고: 상단바 금액 = 실수령(약 4.1%+77원) + 미션 보상(3.3%), 앱 화면 '배민 앱 기준' = 배달료 합 — 기준이 달라 다름(정상) |
 | 2026-12-19 | 147 | **개인용·배포용 같이 배포**(PR #131). 꿀존 길찾기 창: AlertDialog 목록 → 직접 그린 `Dialog`(둥근 카드 버튼 A·B·C, 진한 칸 주황·연한 칸 회색 글자표, 이름·동/가게·거리/확신도 세 줄, 닫기), 앱 테마 prefs `app.theme`(system/light/dark) 따라 어두운 창. `Honey.parts`. `HoneyTest` 8개 |
 | 2026-12-19 | 146 | **개인용·배포용 같이 배포**(PR #129). 꿀존 길찾기 → 후보 팝업(`HoneyNavActivity` AlertDialog, 진한 칸 덩어리 가까운 순 최대 3·하나여도, 3km 안 없으면 연한 칸, 15초 닫힘). analyze heat `blobs`(이름 역 600m → 동 → 가게, 대표 가게, 확신도 10·30분, 2단계 최대 보통) + 칸 4번째 값 덩어리 번호, 성적표 4칸 대응. `Honey.candidates`·`describe`, 음성 이름도 덩어리 이름. riderlog-data #60: honey.json 23:24 새로 계산·지침. `HoneyTest` 7개 |
