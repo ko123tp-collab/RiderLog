@@ -19,11 +19,21 @@ class CallIndexTest {
     @Test
     fun 한_줄과_오래된_숫자() {
         val n = CallIndex.parse("""{"latest":{"ts":$t,"idx":63,"riders":51,"prev":70}}""")
-        assertEquals("콜지수 63 ↓ · 운행 51명", CallIndex.line(n, t + 60_000))
+        assertEquals("콜지수 63 ↓ · 운행 51명 · 믿을만함", CallIndex.line(n, t + 60_000))
         assertTrue(CallIndex.line(n, t + 11 * 60_000L).startsWith("콜지수 –"))
         assertNull(CallIndex.parse("""{"latest":null}"""))
-        assertEquals("콜지수 63 · 운행 51명", CallIndex.line(CallIndex.parse("""{"latest":{"ts":$t,"idx":63,"riders":51,"prev":null}}"""), t))
+        assertEquals("콜지수 63 · 운행 51명 · 믿을만함", CallIndex.line(CallIndex.parse("""{"latest":{"ts":$t,"idx":63,"riders":51,"prev":null}}"""), t))
         assertNotNull(CallIndex.icon(n, t))
+    }
+
+    @Test
+    fun 인원수로_신뢰도_등급() {
+        fun line(r: Int) = CallIndex.line(CallIndex.parse("""{"latest":{"ts":$t,"idx":50,"riders":$r,"prev":null}}"""), t)
+        assertTrue(line(25).endsWith("· 믿을만함"))   // 20명 이상
+        assertTrue(line(15).endsWith("· 참고"))       // 10~19명
+        assertTrue(line(7).endsWith("· 사람 적음"))    // 10명 미만
+        // 아이콘 글자: 20↑ T, 10~19 N, 10미만 –
+        assertNotNull(CallIndex.icon(CallIndex.parse("""{"latest":{"ts":$t,"idx":50,"riders":7,"prev":null}}"""), t))
     }
 
     @Test

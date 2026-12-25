@@ -52,11 +52,14 @@ object CallIndex {
 
     fun fresh(n: Now?, now: Long): Now? = n?.takeIf { now - it.ts <= STALE_MS }
 
+    /** 운행 인원으로 본 콜지수 신뢰도 (20↑ 믿을만, 10~19 참고, 10미만 사람 적음) */
+    private fun tag(riders: Int): String = when { riders < 10 -> "사람 적음"; riders < 20 -> "참고"; else -> "믿을만함" }
+
     /** 알림을 내렸을 때 한 줄. 화살표는 15분 전보다 3점 넘게 달라졌을 때만 */
     fun line(n: Now?, now: Long): String {
         val f = fresh(n, now) ?: return "콜지수 – · 새 숫자를 못 받고 있어요"
         val arrow = when { f.prev == null -> ""; f.idx - f.prev >= 3 -> " ↑"; f.idx - f.prev <= -3 -> " ↓"; else -> "" }
-        return "콜지수 ${f.idx}$arrow · 운행 ${f.riders}명"
+        return "콜지수 ${f.idx}$arrow · 운행 ${f.riders}명 · ${tag(f.riders)}"
     }
 
     /** 백그라운드 스레드에서 부를 것. 실패하면 이전 값을 두고, 10분이 지나면 저절로 '–' */
@@ -81,9 +84,15 @@ object CallIndex {
         } finally { c.disconnect() }
     }
 
-    /** 상단바 아이콘: 흰 숫자만(상단바는 색을 무시하고 모양만 씀) */
+    /** 상단바 아이콘: 신뢰도 글자+숫자(상단바는 색을 무시하니 글자로). 20↑ T, 10~19 N, 10미만/끊김 – */
     fun icon(n: Now?, now: Long): Icon {
-        val s = fresh(n, now)?.idx?.toString() ?: "–"
+        val f = fresh(n, now)
+        val s = when {
+            f == null -> "–"
+            f.riders < 10 -> "–"
+            f.riders < 20 -> "N${f.idx}"
+            else -> "T${f.idx}"
+        }
         val px = 96
         val bmp = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
         val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; typeface = Typeface.DEFAULT_BOLD; textAlign = Paint.Align.CENTER; textSize = 88f }

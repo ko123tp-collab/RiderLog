@@ -665,7 +665,25 @@ function captureCard(inSettings) {
 function toggleCap() { localStorage.setItem('capOpen', localStorage.getItem('capOpen') === '1' ? '0' : '1'); render(); }
 
 /* ================= 화면: 후면 단속 카메라 ================= */
-let camMap = null, camMarkers = {}, camSel = null, camAddMode = false;
+let camMap = null, camMarkers = {}, camSel = null, camAddMode = false, camDirMode = null, camMoveMode = null;
+/** 두 좌표 사이 진행 방향(°) */
+function camBearing(la1, ln1, la2, ln2) {
+  const r = Math.PI / 180, y = Math.sin((ln2 - ln1) * r) * Math.cos(la2 * r),
+    x = Math.cos(la1 * r) * Math.sin(la2 * r) - Math.sin(la1 * r) * Math.cos(la2 * r) * Math.cos((ln2 - ln1) * r);
+  return (Math.atan2(y, x) / r + 360) % 360;
+}
+/** la,lng 에서 deg 방향으로 m 미터 간 좌표 */
+function camDest(la, ln, deg, m) {
+  const r = Math.PI / 180, R = 6378137, d = m / R, b = deg * r, la1 = la * r, ln1 = ln * r,
+    la2 = Math.asin(Math.sin(la1) * Math.cos(d) + Math.cos(la1) * Math.sin(d) * Math.cos(b)),
+    ln2 = ln1 + Math.atan2(Math.sin(b) * Math.sin(d) * Math.cos(la1), Math.cos(d) - Math.sin(la1) * Math.sin(la2));
+  return [la2 / r, ln2 / r];
+}
+function drawCamArrow(c) {
+  const e = camDest(c.lat, c.lng, c.dir, 35);
+  new naver.maps.Polyline({ map: camMap, path: [LL(c.lat, c.lng), LL(e[0], e[1])], strokeColor: '#16A34A', strokeWeight: 5, strokeOpacity: 0.9 });
+  new naver.maps.Marker({ map: camMap, position: LL(e[0], e[1]), icon: dotIcon('#16A34A', 12), clickable: false });
+}
 function renderCams() {
   const cams = JSON.parse(A.getCameras());
   const need = cams.filter(c => !c.confirmed).length;
@@ -689,7 +707,7 @@ function renderCams() {
 }
 const DIRS = ['북', '북동', '동', '남동', '남', '남서', '서', '북서'];
 function camDirText(c) {
-  if (c.fixedDir && c.dir != null) return '<span style="color:var(--ok)">공식 단속 방향 · ' + DIRS[Math.round(c.dir / 45) % 8] + '쪽으로 갈 때만 알림</span>';
+  if (c.fixedDir && c.dir != null) return '<span style="color:var(--ok)">단속 방향 지정됨 · ' + DIRS[Math.round(c.dir / 45) % 8] + '쪽으로 갈 때만 알림</span>';
   if (c.dir != null) return '<span style="color:var(--ok)">' + DIRS[Math.round(c.dir / 45) % 8] + '쪽으로 갈 때만 알림</span>';
   if (c.center) return '<span class="warn">도로 중앙 같아요 · 양방향 알림</span>';
   if (c.passes) return '방향 학습 중 (' + c.passes + '번 지나감' + (c.both ? '' : ', 반대 방향 기록 필요') + ')';
@@ -705,22 +723,30 @@ function drawCamMap() {
     camMap = new naver.maps.Map('cammap', { center, zoom, scaleControl: false, mapDataControl: false });
     camMarkers = {};
     for (const c of cams) {
-      const m = new naver.maps.Marker({ map: camMap, position: LL(c.lat, c.lng), icon: camIcon(c, camSel === c.id), draggable: true });
-      naver.maps.Event.addListener(m, 'click', () => camSelect(c.id));
+      const m = new naver.maps.Marker({ map: camMap, position: LL(c.lat, c.lng), icon: camIcon(c, camSel === c.id), draggable: camMoveMode === c.id });
+      naver.maps.Event.addListener(m, 'click', () => { if (camDirMode == null) camSelect(c.id); });
       naver.maps.Event.addListener(m, 'dragend', () => {
+        if (camMoveMode !== c.id) return;
         const p = m.getPosition();
         A.updateCamera(String(c.id), JSON.stringify({ lat: p.lat(), lng: p.lng(), confirmed: true }));
-        camSel = c.id; render();
+        camMoveMode = null; camSel = c.id; render();
       });
       camMarkers[c.id] = m;
     }
     naver.maps.Event.addListener(camMap, 'click', e => {
+      if (camDirMode != null) {
+        const c = JSON.parse(A.getCameras()).find(x => x.id === camDirMode);
+        if (c) A.setCamDir(String(camDirMode), String(Math.round(camBearing(c.lat, c.lng, e.coord.lat(), e.coord.lng()))));
+        camSel = camDirMode; camDirMode = null; render(); return;
+      }
       if (!camAddMode) { camSel = null; document.getElementById('camsheet').innerHTML = ''; return; }
       const id = A.addCamera(String(e.coord.lat()), String(e.coord.lng()), '50');
       camAddMode = false; camSel = Number(id); render();
     });
     const loc = A.lastLocation ? A.lastLocation() : '';
     if (loc) { const p = JSON.parse(loc); new naver.maps.Marker({ map: camMap, position: LL(p[0], p[1]), icon: dotIcon('#2563EB', 16), clickable: false }); }
+    const selCam = cams.find(c => c.id === camSel);
+    if (selCam && selCam.dir != null) drawCamArrow(selCam);
     if (camSel != null) camSelect(camSel);
   }, why => mapFail(box, why));
 }
@@ -738,15 +764,22 @@ function camSelect(id, center) {
   Object.entries(camMarkers).forEach(([k, m]) => { const cc = JSON.parse(A.getCameras()).find(x => x.id === Number(k)); if (cc) m.setIcon(camIcon(cc, Number(k) === id)); });
   if (center) { camMap.setCenter(LL(c.lat, c.lng)); camMap.setZoom(17); }
   document.getElementById('camsheet').innerHTML = '<div style="padding:12px 2px 2px"><div class="row between"><b>' + esc(c.name) + '</b>' + (c.confirmed ? '<span class="badge b-hi">확인됨</span>' : '<span class="badge" style="background:#F59E0B22;color:#F59E0B">확인 필요</span>') + '</div>' +
-    '<div class="muted" style="margin:6px 0 4px">마커를 길게 눌러 끌면 위치를 옮길 수 있어요. 단속하는 쪽 길가에 놓아야 방향이 가려져요.</div>' +
-    '<div class="muted" style="margin:0 0 10px;font-size:12px">' + camDirText(c) + (c.passes ? ' · 위치를 옮기면 학습이 처음부터 다시 시작돼요' : '') + '</div>' +
+    '<div class="muted" style="margin:6px 0 4px">위치·방향은 아래 버튼으로 바꿔요. 실수로 안 옮겨지게 평소엔 잠겨 있어요.</div>' +
+    '<div class="muted" style="margin:0 0 10px;font-size:12px">' + camDirText(c) + '</div>' +
     '<div class="seg" style="margin-bottom:10px">' + [30, 40, 50, 60].map(v => '<button class="' + (c.speed === v ? 'on' : '') + '" onclick="camSet(' + id + ',{speed:' + v + '})">' + v + 'km</button>').join('') + '</div>' +
     '<div class="row" style="flex-wrap:wrap">' + (c.confirmed ? '' : '<button class="btn pri" onclick="camSet(' + id + ',{confirmed:true})">위치 맞음</button>') +
+    '<button class="btn" onclick="camMove(' + id + ')">위치 옮기기</button>' +
+    '<button class="btn" onclick="camDir(' + id + ')">방향 지정</button>' +
+    (c.fixedDir ? '<button class="btn" onclick="camClearDir(' + id + ')">자동 학습으로</button>' : '') +
     '<button class="btn" onclick="camRename(' + id + ')">이름 변경</button><button class="btn" style="color:var(--bad)" onclick="camDel(' + id + ')">삭제</button></div></div>';
 }
 function camSet(id, o) { A.updateCamera(String(id), JSON.stringify(o)); render(); }
 function camRename(id) { const c = JSON.parse(A.getCameras()).find(x => x.id === id); const v = prompt('카메라 이름', c ? c.name : ''); if (v && v.trim()) camSet(id, { name: v.trim() }); }
 function camDel(id) { if (confirm('이 카메라를 삭제할까요?')) { A.deleteCamera(String(id)); camSel = null; render(); } }
+function camMove(id) { camMoveMode = id; camDirMode = null; const m = camMarkers[id]; if (m && m.setDraggable) m.setDraggable(true); const s = document.getElementById('camsheet'); if (s) s.innerHTML = '<div style="padding:12px 2px"><b>위치 옮기기</b><div class="muted" style="margin:6px 0">지도에서 마커를 끌어 정확한 자리에 놓으세요. 놓으면 저장돼요.</div><button class="btn" onclick="camCancelMove(' + id + ')">취소</button></div>'; }
+function camCancelMove(id) { camMoveMode = null; const m = camMarkers[id]; if (m && m.setDraggable) m.setDraggable(false); camSelect(id); }
+function camDir(id) { camDirMode = id; camMoveMode = null; const s = document.getElementById('camsheet'); if (s) s.innerHTML = '<div style="padding:12px 2px"><b>방향 지정</b><div class="muted" style="margin:6px 0">차가 가는(단속당하는) 쪽 도로를 지도에서 한 번 누르세요. 그 방향으로 갈 때만 알림이 울려요.</div><button class="btn" onclick="camDirMode=null;render()">취소</button></div>'; }
+function camClearDir(id) { A.clearCamDir(String(id)); render(); }
 
 /* ================= 화면: 설정 ================= */
 function item(title, desc, right) {

@@ -353,6 +353,17 @@ class Db private constructor(ctx: Context, private val ver: Int) : SQLiteOpenHel
         writableDatabase.delete("cameras", "id=?", arrayOf(id.toString()))
     }
 
+    /** 사용자가 지도에서 지정한 단속 방향(°)을 저장. 공식 보정값과 같은 표를 쓴다. */
+    fun setCamDir(id: Long, dir: Int) {
+        writableDatabase.execSQL("CREATE TABLE IF NOT EXISTS cam_fixed_dir(cam_id INTEGER PRIMARY KEY, dir INTEGER NOT NULL)")
+        writableDatabase.execSQL("INSERT OR REPLACE INTO cam_fixed_dir(cam_id, dir) VALUES(?, ?)", arrayOf<Any>(id, ((dir % 360) + 360) % 360))
+    }
+
+    /** 지정 방향을 지워 자동 학습으로 되돌린다. */
+    fun clearCamDir(id: Long) {
+        try { writableDatabase.execSQL("DELETE FROM cam_fixed_dir WHERE cam_id=?", arrayOf<Any>(id)) } catch (e: Exception) {}
+    }
+
     // ---------- 운행 ----------
 
     fun openShiftId(): Long? {

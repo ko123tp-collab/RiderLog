@@ -940,6 +940,19 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
+        fun setCamDir(id: String, deg: String) {
+            val d = deg.toDoubleOrNull()?.toInt() ?: return
+            db.setCamDir(id.toLong(), d)
+            notifyCams()
+        }
+
+        @JavascriptInterface
+        fun clearCamDir(id: String) {
+            db.clearCamDir(id.toLong())
+            notifyCams()
+        }
+
+        @JavascriptInterface
         fun getCamAlert(): Boolean = TrackingService.camAlertEnabled(this@MainActivity)
 
         @JavascriptInterface
