@@ -3061,6 +3061,123 @@ def _w_dow(a, b):
     return 0.6 if (a >= 5) == (b >= 5) else 0.3
 
 
+# ---------- 날 종류: 공휴일·연휴 (2026-12-26 마스터: 공휴일을 주말과 따로, 연휴·명절도 세분화해 판단) ----------
+# 공휴일 표(대체·선거일 포함). 임시공휴일 등은 <data>/config/holidays.json {"YYYY-MM-DD": "이름"}로 더함(값 null = 뺌).
+KR_HOLIDAYS = {
+    '2025-01-01': '신정연휴', '2025-01-27': '임시공휴일', '2025-01-28': '설날 전날', '2025-01-29': '설날', '2025-01-30': '설날 다음날',
+    '2025-03-01': '삼일절', '2025-03-03': '삼일절 대체 휴일', '2025-05-05': '부처님오신날', '2025-05-06': '부처님오신날 대체 휴일',
+    '2025-06-03': '대통령 선거일', '2025-06-06': '현충일', '2025-08-15': '광복절', '2025-10-03': '개천절', '2025-10-05': '추석 전날',
+    '2025-10-06': '추석', '2025-10-07': '추석 다음날', '2025-10-08': '추석 대체 휴일', '2025-10-09': '한글날', '2025-12-25': '기독탄신일',
+    '2026-01-01': '신정연휴', '2026-02-16': '설날 전날', '2026-02-17': '설날', '2026-02-18': '설날 다음날', '2026-03-01': '삼일절',
+    '2026-03-02': '삼일절 대체 휴일', '2026-05-01': '노동절', '2026-05-05': '어린이날', '2026-05-24': '부처님오신날', '2026-05-25': '부처님오신날 대체 휴일',
+    '2026-06-03': '지방선거일', '2026-06-06': '현충일', '2026-07-17': '제헌절', '2026-08-15': '광복절', '2026-08-17': '광복절 대체 휴일',
+    '2026-09-24': '추석 전날', '2026-09-25': '추석', '2026-09-26': '추석 다음날', '2026-10-03': '개천절', '2026-10-05': '개천절 대체 휴일',
+    '2026-10-09': '한글날', '2026-12-25': '기독탄신일', '2027-01-01': '신정연휴', '2027-02-06': '설날 전날', '2027-02-07': '설날',
+    '2027-02-08': '설날 다음날', '2027-02-09': '설날 대체 휴일', '2027-03-01': '삼일절', '2027-05-01': '노동절', '2027-05-03': '노동절 대체 휴일',
+    '2027-05-05': '어린이날', '2027-05-13': '부처님오신날', '2027-06-06': '현충일', '2027-07-17': '제헌절', '2027-07-19': '제헌절 대체 휴일',
+    '2027-08-15': '광복절', '2027-08-16': '광복절 대체 휴일', '2027-09-14': '추석 전날', '2027-09-15': '추석', '2027-09-16': '추석 다음날',
+    '2027-10-03': '개천절', '2027-10-04': '개천절 대체 휴일', '2027-10-09': '한글날', '2027-10-11': '한글날 대체 휴일', '2027-12-25': '기독탄신일',
+    '2027-12-27': '기독탄신일 대체 휴일', '2028-01-01': '신정연휴', '2028-01-26': '설날 전날', '2028-01-27': '설날', '2028-01-28': '설날 다음날',
+    '2028-03-01': '삼일절', '2028-04-12': '국회의원 선거일', '2028-05-01': '노동절', '2028-05-02': '부처님오신날', '2028-05-05': '어린이날',
+    '2028-06-06': '현충일', '2028-07-17': '제헌절', '2028-08-15': '광복절', '2028-10-02': '추석 전날', '2028-10-03': '개천절',
+    '2028-10-04': '추석 다음날', '2028-10-05': '추석 대체 휴일', '2028-10-09': '한글날', '2028-12-25': '기독탄신일',
+}
+DAY_LABEL = {'wd': '평일', 'we': '주말', 'hol': '공휴일', 'long': '연휴', 'myeong': '명절 연휴',
+             'eve': '쉬는 날 전날', 'bridge': '징검다리 평일', 'post': '연휴 다음 날'}
+POS_LABEL = {'first': '첫날', 'mid': '중간', 'last': '마지막 날'}
+_OFF = ('we', 'hol', 'long', 'myeong')
+# 서로 다른 날 종류끼리 닮은 정도(같은 종류는 _w_day 안에서 따로). 표에 없으면 쉬는 날↔일하는 날 0.3, 일하는 날끼리 0.5.
+DAY_SIM = {frozenset(k.split('|')): v for k, v in {
+    'we|hol': 0.6, 'we|long': 0.6, 'hol|long': 0.7, 'long|myeong': 0.6, 'hol|myeong': 0.5, 'we|myeong': 0.4,
+    'wd|eve': 0.6, 'wd|bridge': 0.5, 'wd|post': 0.6, 'eve|bridge': 0.5, 'eve|post': 0.4, 'bridge|post': 0.5,
+    'eve|we': 0.4, 'eve|hol': 0.4, 'eve|long': 0.4, 'bridge|we': 0.4, 'bridge|hol': 0.4, 'bridge|long': 0.4}.items()}
+_DAY_CACHE = {}
+
+
+def load_holidays(data_dir):
+    """<data>/config/holidays.json이 있으면 공휴일 표에 더하거나 뺌"""
+    x = read_json(os.path.join(data_dir, 'config', 'holidays.json')) if data_dir else None
+    if isinstance(x, dict):
+        for k, v in x.items():
+            if v:
+                KR_HOLIDAYS[k] = str(v)
+            else:
+                KR_HOLIDAYS.pop(k, None)
+        _DAY_CACHE.clear()
+
+
+def _is_off(d):
+    return d.weekday() >= 5 or d.isoformat() in KR_HOLIDAYS
+
+
+def _off_run(d):
+    a = b = d
+    while _is_off(a - timedelta(days=1)):
+        a -= timedelta(days=1)
+    while _is_off(b + timedelta(days=1)):
+        b += timedelta(days=1)
+    # 주말에 겹친 공휴일(대체 없음, 예: 토요일 현충일)은 그냥 주말로 봄. 설·추석은 주말이어도 명절.
+    names = []
+    for i in range((b - a).days + 1):
+        x = a + timedelta(days=i)
+        n = KR_HOLIDAYS.get(x.isoformat())
+        if n and (x.weekday() < 5 or '설날' in n or '추석' in n):
+            names.append(n)
+    return a, b, names
+
+
+def day_kind(d):
+    """날짜 → (요일, 종류, 연휴 안 위치). 종류: wd 평일 · we 주말 · hol 공휴일(연휴 아님) · long 연휴(공휴일 낀 3일+) ·
+    myeong 명절 연휴(설·추석) · eve 공휴일·연휴 전날 · bridge 징검다리 평일 · post 연휴 다음 날(3일+ 연휴 뒤 첫 근무일)"""
+    if d in _DAY_CACHE:
+        return _DAY_CACHE[d]
+    pos = None
+    if _is_off(d):
+        a, b, names = _off_run(d)
+        if any('설날' in n or '추석' in n for n in names):
+            cls = 'myeong'
+        elif names and (b - a).days >= 2:
+            cls = 'long'
+        elif d.isoformat() in KR_HOLIDAYS and d.weekday() < 5:
+            cls = 'hol'
+        else:
+            cls = 'we'
+        if cls in ('long', 'myeong'):
+            pos = 'first' if d == a else ('last' if d == b else 'mid')
+    else:
+        pv, nx = d - timedelta(days=1), d + timedelta(days=1)
+        prv = _off_run(pv) if _is_off(pv) else None
+        nxt = _off_run(nx) if _is_off(nx) else None
+        if prv and nxt and (prv[2] or nxt[2]):
+            cls = 'bridge'
+        elif nxt and nxt[2]:
+            cls = 'eve'
+        elif prv and prv[2] and (prv[1] - prv[0]).days >= 2:
+            cls = 'post'
+        else:
+            cls = 'wd'
+    _DAY_CACHE[d] = (d.weekday(), cls, pos)
+    return _DAY_CACHE[d]
+
+
+def day_label(k):
+    return DAY_LABEL[k[1]] + (' ' + POS_LABEL[k[2]] if k[2] else '')
+
+
+def _w_day(t, r):
+    """목표 날(t)과 기록 날(r)의 닮은 정도. 평일·주말끼리만 있으면 옛 요일 가중(_w_dow)과 같음."""
+    if t[1] == r[1]:
+        if t[1] in ('wd', 'we'):
+            return _w_dow(t[0], r[0])
+        if t[1] in ('long', 'myeong'):
+            return 1.0 if t[2] == r[2] else 0.8
+        return 1.0 if t[0] == r[0] else (0.9 if t[1] == 'hol' else 0.85)
+    v = DAY_SIM.get(frozenset((t[1], r[1])))
+    if v is None:
+        v = 0.5 if (t[1] in _OFF) == (r[1] in _OFF) else 0.3
+    return v + 0.1 if t[0] == r[0] and v >= 0.4 else v     # 종류가 달라도 같은 요일이면 조금 더 (연휴 토요일 ↔ 보통 토요일 0.7)
+
+
 OFFER_W = {'accepted': 1.0, 'other': 0.7}   # 받은 콜 1, 거절·결정 없음 콜도 '그 가게에서 콜이 나왔다'는 근거 0.7 (2026-12-18)
 DEDUP_MS = 10 * 60000                         # 같은 가게 10분 안 콜은 한 콜이 돈 것으로 봄(사람 상관없이)
 
@@ -3370,6 +3487,26 @@ def _kst_hd(ts):
     return k.hour, k.weekday()
 
 
+def _kst_hk(ts):
+    """(시, 날 종류). 날 종류는 근무일(KST − 6시간) 기준 — 성탄 새벽 1시도 성탄 밤으로 봄. 요일은 달력 그대로."""
+    k = kst(ts)
+    dk = day_kind((k - timedelta(hours=6)).date())
+    return k.hour, (k.weekday(), dk[1], dk[2])
+
+
+def honey_targets(cut):
+    """꿀존 칸 '요일-시'의 요일 → 그 요일에 해당하는 날(기준일부터 7일 안)의 날 종류
+    (0~5시 칸은 근무일 기준이라 전날의 날 종류, 요일은 그대로)"""
+    base = (datetime.fromtimestamp(cut / 1000, KST) - timedelta(hours=6)).date()
+    out = {}
+    for dw in range(7):
+        dd = base + timedelta(days=(dw - base.weekday()) % 7)
+        for night in (False, True):
+            k = day_kind(dd - timedelta(days=1) if night else dd)
+            out[(dw, night)] = (dw, k[1], k[2])
+    return out
+
+
 def honey_model(P, atlas, half=HONEY_HALF, rscale=1.0, now=None, cutoff_days=0.0, prior_min=HONEY_PRIOR_MIN, evaluate=False):
     """꿀존 모델.
     점수 = Σ 콜 근거(받은 콜 1 · 거절·결정 없음 0.7) × 시각·요일·최근·콜의 질 가중 × 반경 커널(시간대별 실측 반경 × rscale).
@@ -3391,7 +3528,7 @@ def honey_model(P, atlas, half=HONEY_HALF, rscale=1.0, now=None, cutoff_days=0.0
     rad = radius_by_hour([dm for dm in P['dist']])
     rad = {h: (a * rscale, b * rscale) for h, (a, b) in rad.items()}
     for pk in picks:
-        pk['h'], pk['dow'] = _kst_hd(pk['ts'])
+        pk['h'], pk['dow'] = _kst_hk(pk['ts'])
         q = 1.0
         if pk['drop'] in dead['night' if night_h(pk['h']) else 'day']:
             q = 0.5
@@ -3435,8 +3572,8 @@ def honey_model(P, atlas, half=HONEY_HALF, rscale=1.0, now=None, cutoff_days=0.0
                     best, bd = ci, dd2
         return best
 
-    Ec = [(e, cell_of(e[0], e[1])) + _kst_hd(e[2]) for e in E]
-    Ac = [(a, cell_of(a[0], a[1])) + _kst_hd(a[2]) for a in AC]
+    Ec = [(e, cell_of(e[0], e[1])) + _kst_hk(e[2]) for e in E]
+    Ac = [(a, cell_of(a[0], a[1])) + _kst_hk(a[2]) for a in AC]
 
     def tw(ts):
         return 0.5 ** (((cut - ts) / 86400000) / half)
@@ -3446,22 +3583,24 @@ def honey_model(P, atlas, half=HONEY_HALF, rscale=1.0, now=None, cutoff_days=0.0
     rho = sf['factor']
     cf = carry_factor(E, AC, CE, CA)
     cfac = cf['factor']
-    CEc = [(e,) + _kst_hd(e[2]) for e in CE]
-    CAc = [(a,) + _kst_hd(a[2]) for a in CA]
+    CEc = [(e,) + _kst_hk(e[2]) for e in CE]
+    CAc = [(a,) + _kst_hk(a[2]) for a in CA]
 
     def ew(e):
         return rho if len(e) > 3 and e[3] else 1.0
 
+    TK = honey_targets(cut)
     slots = {}
     for dow in range(7):
         for h in range(24):
+            tk = TK[(dow, h < 6)]
             r50, r90 = rad[h]
             sc = [0.0] * len(cells)
             for i2, pk in enumerate(picks):
                 w = _w_hour(h - pk['h'])
                 if not w:
                     continue
-                w *= _w_dow(dow, pk['dow']) * pk['wq']
+                w *= _w_day(tk, pk['dow']) * pk['wq']
                 for ci, m in near[i2]:
                     kv = _kern(m, r50, r90)
                     if kv:
@@ -3471,11 +3610,11 @@ def honey_model(P, atlas, half=HONEY_HALF, rscale=1.0, now=None, cutoff_days=0.0
             for e, ci, hh, dw in Ec:
                 w = _w_hour(h - hh)
                 if w and ci is not None:
-                    se += w * _w_dow(dow, dw) * tw(e[2]) * ew(e) * sc[ci]
+                    se += w * _w_day(tk, dw) * tw(e[2]) * ew(e) * sc[ci]
             for a, ci, hh, dw in Ac:
                 w = _w_hour(h - hh)
                 if w:
-                    sa += w * _w_dow(dow, dw) * tw(a[2])
+                    sa += w * _w_day(tk, dw) * tw(a[2])
             slots[(dow, h)] = (sc, se, sa)
     # 보정 계수(시간대마다, 표본이 적으면 전체값으로 당김)
     tot_se = sum(v[1] for v in slots.values())
@@ -3487,6 +3626,7 @@ def honey_model(P, atlas, half=HONEY_HALF, rscale=1.0, now=None, cutoff_days=0.0
     for (dow, h), (sc, se, sa) in slots.items():
         if k_all is None:
             break
+        tk = TK[(dow, h < 6)]
         k = (sa + 3) / (se + 3 / k_all) if se > 0 else k_all   # 그 시각 보정 계수, 수락 3번어치만큼 전체값으로 당김
         order = sorted(range(len(cells)), key=lambda c: -sc[c])[:HONEY_HEAT_N]
         cand = []
@@ -3498,20 +3638,20 @@ def honey_model(P, atlas, half=HONEY_HALF, rscale=1.0, now=None, cutoff_days=0.0
             for e, cj, hh, dw in Ec:
                 w = _w_hour(h - hh)
                 if w and abs(e[0] - cla) < 0.0055 and abs(e[1] - cln) < 0.007 and hav(e[0], e[1], cla, cln) <= 500:
-                    em += w * _w_dow(dow, dw) * tw(e[2]) * ew(e)
+                    em += w * _w_day(tk, dw) * tw(e[2]) * ew(e)
             for a, cj, hh, dw in Ac:
                 w = _w_hour(h - hh)
                 if w and abs(a[0] - cla) < 0.0055 and abs(a[1] - cln) < 0.007 and hav(a[0], a[1], cla, cln) <= 500:
-                    ac += w * _w_dow(dow, dw) * tw(a[2])
+                    ac += w * _w_day(tk, dw) * tw(a[2])
             # 배달 가는 중(마지막 1건) = 목적지에서 기다린 것: 남은 시간 칸 배수만큼의 분 + 그 사이 꽂힌 콜 (2026-12-19)
             for e, hh, dw in CEc:
                 w = _w_hour(h - hh)
                 if w and abs(e[0] - cla) < 0.0055 and abs(e[1] - cln) < 0.007 and hav(e[0], e[1], cla, cln) <= 500:
-                    em += w * _w_dow(dow, dw) * tw(e[2]) * cfac[e[3]]
+                    em += w * _w_day(tk, dw) * tw(e[2]) * cfac[e[3]]
             for a, hh, dw in CAc:
                 w = _w_hour(h - hh)
                 if w and abs(a[0] - cla) < 0.0055 and abs(a[1] - cln) < 0.007 and hav(a[0], a[1], cla, cln) <= 500:
-                    ac += w * _w_dow(dow, dw) * tw(a[2])
+                    ac += w * _w_day(tk, dw) * tw(a[2])
             lam_pred = max(k * sc[ci], 1e-4)               # 분당
             lam = (ac + lam_pred * prior_min) / (em + prior_min)
             cand.append((lam, ci, em, ac, lam_pred))
@@ -3526,7 +3666,7 @@ def honey_model(P, atlas, half=HONEY_HALF, rscale=1.0, now=None, cutoff_days=0.0
                 hl.append([rc[0], rc[1], lv])
                 info[rc] = (cla, cln, em)
             # 길찾기 후보 덩어리 (칸 4번째 값 = 덩어리 번호, 1단계는 -1; 옛 앱은 앞 3개만 읽음)
-            ph = [(pk['name'], pk['la'], pk['ln'], _w_hour(h - pk['h']) * _w_dow(dow, pk['dow']) * pk['wq'])
+            ph = [(pk['name'], pk['la'], pk['ln'], _w_hour(h - pk['h']) * _w_day(tk, pk['dow']) * pk['wq'])
                   for pk in picks if _w_hour(h - pk['h'])]
             bl, bid = honey_blobs(hl, info, ph, atlas, la0, ln0)
             for c3 in hl:
@@ -3611,9 +3751,17 @@ def honey_main(a):
 
 
 def honey_compute(srcs, d, atlas, now, a, generated):
+    load_holidays(getattr(a, 'data', None))
     P = honey_collect(srcs, d, atlas, now)
+    # days: 칸 '요일-시'의 요일이 이번 주 어느 날·어떤 날 종류로 계산됐나 (2026-12-26 공휴일·연휴 구분)
+    days = {}
+    for i in range(7):
+        dd = d + timedelta(days=i)
+        k = day_kind(dd)
+        days[str(dd.weekday())] = {'date': dd.isoformat(), 'kind': k[1], 'pos': k[2], 'label': day_label(k),
+                                   'holiday': KR_HOLIDAYS.get(dd.isoformat())}
     res = {'version': 4, 'generated': generated, 'base_date': d.isoformat(),
-           'note': '', 'platforms': {}}
+           'note': '', 'days': days, 'platforms': {}}
     for pf, X in P.items():
         # 스스로 맞추기(2026-12-18): 최근 7일을 빼고 만든 꿀존으로 그 7일을 채점 → 성적이 가장 좋은 반감기·반경 배율로 전체 계산
         tune = []
