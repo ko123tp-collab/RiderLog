@@ -2452,11 +2452,16 @@ def drop_wait_by_block(rows):
     return out
 
 
+BRANCH_ZONE = '배민 서초A'   # 콜지수를 모으는 지사의 권역
+
+
 def branch_index(src, d):
-    """근무일 d 의 지사 콜지수 index 행 [[ts, 지수, 인원, 지사 누적완료|null], …] (개인용만, 없으면 None)"""
-    if src.get('kind') != 'master':
+    """근무일 d 의 지사 콜지수 index 행 [[ts, 지수, 인원, 지사 누적완료|null], …]
+    마스터와, 권역이 같은 배민 지인(src['branch_dir'], 2026-12-26)만. 없으면 None"""
+    base = src.get('dir') if src.get('kind') == 'master' else src.get('branch_dir')
+    if not base:
         return None
-    o = read_json(os.path.join(src.get('dir', ''), 'index', d.isoformat() + '.json'))
+    o = read_json(os.path.join(base, 'index', d.isoformat() + '.json'))
     if not o:
         return None
     rows = o.get('rows') if isinstance(o, dict) else o
@@ -2562,7 +2567,7 @@ def flow_report(src, d, data, atlas, now, value_rows, others=()):
             'deadend': de, 'wait_map': hist['wait_map'], 'honey': hist['honey'], 'drop_wait': drop_wait_by_block(value_rows or []),
             'branch_day': _branch_window(brows, shifts[0][0], shifts[-1][1]) if (brows and shifts) else None,
             'note': '콜사 = 수락→다음 수락(출근 직후 start·마지막 수락 뒤 end 포함). over = 그 2시간대 본인 최근 28일 간격 p75 초과(end 제외). '
-                    'branch(구간)·branch_day(하루) = 지사 콜지수 index(개인용만): idx 평균 콜지수(진행 배달÷인원×50), riders 평균 운행 인원, done_per_rider_h 지사 1명당 시간당 완료(시장 처리율), rel 신뢰도(high ≥20명·mid 10~19·low <10명 — low면 지수 말고 인원·done_per_rider_h로). 없으면 null. '
+                    'branch(구간)·branch_day(하루) = 지사 콜지수 index(마스터·같은 권역 배민 지인): idx 평균 콜지수(진행 배달÷인원×50), riders 평균 운행 인원, done_per_rider_h 지사 1명당 시간당 완료(시장 처리율), rel 신뢰도(high ≥20명·mid 10~19·low <10명 — low면 지수 말고 인원·done_per_rider_h로). 없으면 null. '
                     'offers cls: accepted 받음, rejected_other 갈 만했는데 거름, deadend 데드엔드행, rare 모두 합쳐 거의 안 가는 곳(사당·남현 등), mart 마트·B마트, out_grid 격자 밖, no_decision 결정 없음. '
                     'good = accepted + rejected_other. wait_map = 그 시간대 그 동(행정동)에서 손이 비어 있을 때 갈 만한 콜(=받은 콜)까지 평균 분 = 빈손 분 ÷ 수락 수(최근 60일, 승인된 모든 사람 합산 — 배민·쿠팡 포함). '
                     'deadend·drop_wait도 모든 사람 합산(60일). thr(콜 간격 기준)만 본인 28일. '
@@ -4176,6 +4181,9 @@ def main():
         zn = (zcfg.get('zones') or {}).get((zcfg.get('riders') or {}).get(who) or '')
         vrows = pooled_values(src, d, atlas, now, hint, zcfg, a.pool_share)
         out['values'] = value_table(vrows, zn)
+        # 지사 콜지수는 그 지사 권역에서 배민을 탄 지인에게만 (쿠팡·다른 권역엔 안 맞는 숫자)
+        if src['kind'] == 'share' and pf == 'baemin' and (zcfg.get('riders') or {}).get(who) == BRANCH_ZONE:
+            src['branch_dir'] = src.get('master_dir')
         try:
             out['flow'] = flow_report(src, d, data, atlas, now, vrows,
                                       flow_others(src, zcfg, a.pool_share or (a.share if src['kind'] == 'share' else None), day.get('platform') or hint))
