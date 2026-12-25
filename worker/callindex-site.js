@@ -16,7 +16,22 @@ export async function login(url, id, pw) {
 // 사이트 화면과 같은 기준: 숫자가 글자("51")로 와도 받는다. 비었으면 NaN
 const num = (v) => (v === null || v === undefined || v === '' ? NaN : Number(v));
 
-/** {idx, riders}. 로그인이 풀렸으면(401) null. 못 쓰는 값이면 {why} — 이유는 형식만 적고 내용은 적지 않는다 */
+/**
+ * 그 근무일(06시~) 지사 전체 누적 완료 = 피크 칸 완료 합 + 기사별 시간외(24~09시) 합. 사이트 화면과 같은 칸을 쓴다.
+ * 합계만 돌려주고 기사 이름·개인 건수는 남기지 않는다. 한쪽이라도 못 읽으면 null(반쪽 합계를 맞는 값처럼 쓰지 않게)
+ */
+export function branchDone(d) {
+  const list = Array.isArray(d.peakSlots) ? d.peakSlots : Array.isArray(d.peaks) ? d.peaks : null;
+  const slots = list ? list.map((x) => num(x.completed ?? x.value))
+    : d.peaks && typeof d.peaks === 'object' ? ['morning', 'afternoon', 'evening', 'night'].map((k) => num(d.peaks[k])) : [];
+  if (!slots.length || !Array.isArray(d.riders)) return null;
+  const out = d.riders.map((r) => num(r && r.slaOutComplete)).filter(Number.isFinite);
+  if (d.riders.length && !out.length) return null;
+  const sum = [...slots, ...out].reduce((a, b) => a + b, 0);
+  return Number.isFinite(sum) && sum >= 0 ? Math.round(sum) : null;
+}
+
+/** {idx, riders, done}. 로그인이 풀렸으면(401) null. 못 쓰는 값이면 {why} — 이유는 형식만 적고 내용은 적지 않는다 */
 export async function read(url, token) {
   const headers = { authorization: 'Bearer ' + token };
   const [a, b] = await Promise.all([call(url, '/api/call-index?summary=1', { headers }), call(url, '/api/dashboard', { headers })]);
@@ -33,5 +48,5 @@ export async function read(url, token) {
   if (Number.isFinite(age) && age > 180_000) why.push('오래된 값 ' + Math.round(age / 60_000) + '분');
   if (d.liveReady === false) why.push('인원 집계 중');
   if (!Number.isFinite(riders)) why.push(d.summary ? '인원 없음' : '현황 자료 없음');
-  return why.length ? { why: why.join(', ') } : { idx, riders };
+  return why.length ? { why: why.join(', ') } : { idx, riders, done: branchDone(d) };
 }

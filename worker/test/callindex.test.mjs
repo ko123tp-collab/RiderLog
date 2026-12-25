@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { collect, tick, handle, latest, workDay, valid, MIN } from '../callindex.js';
-import { login, read } from '../callindex-site.js';
+import { login, read, branchDone } from '../callindex-site.js';
 const KEY = 'k'.repeat(32);
 function env() {
   const m = new Map(); let puts = 0;
@@ -20,7 +20,7 @@ test('로그인은 한 번, 저장은 표본마다 한 번', async () => {
   const site = { login: async () => { logins++; return 'c'; }, read: async () => ({ idx: 63.4, riders: 51, name: '개인정보' }) };
   for (let i = 0; i < 5; i++) assert.equal(await collect(e, T + i * 3 * MIN, site), 'ok');
   assert.equal(logins, 1); assert.equal(e.puts, 7);
-  assert.deepEqual(JSON.parse(e.m.get('d:2026-12-25'))[0], [T, 63, 51]);
+  assert.deepEqual(JSON.parse(e.m.get('d:2026-12-25'))[0], [T, 63, 51, null]);
   assert.ok(![...e.m.values()].join().includes('개인정보'));
 });
 test('로그인이 풀리면 다시 로그인', async () => {
@@ -50,14 +50,14 @@ test('사이트 요청 모양과 응답 해석 (가짜 서버)', async () => {
   const real = globalThis.fetch; const seen = []; let ci = { state: 'ready', score: 63, sourceAt: 1000, serverNow: 31_000 }, st = 200, live = true, run = 51;
   globalThis.fetch = async (u, o) => { seen.push([u.pathname + u.search, o.method || 'GET', o.headers, o.body]);
     if (u.pathname === '/api/login') return Response.json(JSON.parse(o.body).password === 'p' ? { ok: true, token: 'tok' } : { ok: false, message: 'x' });
-    return Response.json({ ok: true, data: u.pathname === '/api/call-index' ? ci : { user: {}, center: { liveReady: live, summary: { runCount: run } } } }, { status: st }); };
+    return Response.json({ ok: true, data: u.pathname === '/api/call-index' ? ci : { user: {}, center: { liveReady: live, summary: { runCount: run }, peakSlots: [{ completed: 800 }, { completed: '445' }], riders: [{ name: '홍길동', slaOutComplete: 3 }, { slaOutComplete: null }] } } }, { status: st }); };
   try {
     const S = 'https://site.test';
     assert.equal(await login(S, 'i', 'p'), 'tok'); assert.equal(await login(S, 'i', 'no'), null);
     assert.deepEqual(JSON.parse(seen[0][3]), { loginId: 'i', password: 'p' });
-    assert.deepEqual(await read(S, 'tok'), { idx: 63, riders: 51 }); assert.equal(seen[2][2].authorization, 'Bearer tok');
+    assert.deepEqual(await read(S, 'tok'), { idx: 63, riders: 51, done: 1248 }); assert.equal(seen[2][2].authorization, 'Bearer tok');
     ci = { ...ci, serverNow: 999_000 }; assert.match((await read(S, 'tok')).why, /오래된 값 17분/);
-    ci = { state: 'ready', score: '63' }; run = '51'; assert.deepEqual(await read(S, 'tok'), { idx: 63, riders: 51 });
+    ci = { state: 'ready', score: '63' }; run = '51'; assert.deepEqual(await read(S, 'tok'), { idx: 63, riders: 51, done: 1248 });
     ci = { state: 'waiting' }; run = null; assert.equal((await read(S, 'tok')).why, '콜지수 상태 waiting, 점수 없음, 인원 없음');
     st = 401; assert.equal(await read(S, 'tok'), null);
     st = 503; await assert.rejects(read(S, 'tok'));
@@ -94,4 +94,15 @@ test('알람이 안 돌아도 물어보면 바로 가져오고, 연달아 열어
   const e3 = env(); e3.SITE_PW = ''; assert.match(await (await handle(req('/'), e3, T2, site)).text(), /빠진 값이 있어요: SITE_PW$/);
   const e4 = env(); assert.equal(await collect(e4, T2, { login: async () => 't', read: async () => ({ why: '인원 없음' }) }), 'no-data');
   assert.match(await (await handle(req('/'), e4, T2 + 200 * MIN, { login: async () => 't', read: async () => ({ why: '인원 없음' }) })).text(), /\(인원 없음\)/);
+});
+test('지사 누적 완료: 반쪽 합계는 쓰지 않는다', async () => {
+  assert.equal(branchDone({ peaks: { morning: 1, afternoon: 2, evening: 3, night: 4 }, riders: [{ slaOutComplete: 5 }] }), 15);
+  assert.equal(branchDone({ peakSlots: [{ value: 7 }], riders: [] }), 7);
+  assert.equal(branchDone({ peakSlots: [{ completed: 7 }] }), null);
+  assert.equal(branchDone({ peakSlots: [{ completed: null }], riders: [] }), null);
+  assert.equal(branchDone({ peakSlots: [{ completed: 7 }], riders: [{ name: 'a' }] }), null);
+  assert.equal(branchDone({}), null);
+  const e = env(); const T3 = T + 90 * 86400_000;
+  await handle(req('/'), e, T3, { login: async () => 't', read: async () => ({ idx: 63, riders: 51, done: 1248 }) });
+  const j = await (await handle(req('/day/' + workDay(T3)), e, T3)).json(); assert.deepEqual(j.rows, [[T3, 63, 51, 1248]]);
 });

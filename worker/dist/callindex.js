@@ -17,7 +17,22 @@ async function login(url, id, pw) {
 // 사이트 화면과 같은 기준: 숫자가 글자("51")로 와도 받는다. 비었으면 NaN
 const num = (v) => (v === null || v === undefined || v === '' ? NaN : Number(v));
 
-/** {idx, riders}. 로그인이 풀렸으면(401) null. 못 쓰는 값이면 {why} — 이유는 형식만 적고 내용은 적지 않는다 */
+/**
+ * 그 근무일(06시~) 지사 전체 누적 완료 = 피크 칸 완료 합 + 기사별 시간외(24~09시) 합. 사이트 화면과 같은 칸을 쓴다.
+ * 합계만 돌려주고 기사 이름·개인 건수는 남기지 않는다. 한쪽이라도 못 읽으면 null(반쪽 합계를 맞는 값처럼 쓰지 않게)
+ */
+function branchDone(d) {
+  const list = Array.isArray(d.peakSlots) ? d.peakSlots : Array.isArray(d.peaks) ? d.peaks : null;
+  const slots = list ? list.map((x) => num(x.completed ?? x.value))
+    : d.peaks && typeof d.peaks === 'object' ? ['morning', 'afternoon', 'evening', 'night'].map((k) => num(d.peaks[k])) : [];
+  if (!slots.length || !Array.isArray(d.riders)) return null;
+  const out = d.riders.map((r) => num(r && r.slaOutComplete)).filter(Number.isFinite);
+  if (d.riders.length && !out.length) return null;
+  const sum = [...slots, ...out].reduce((a, b) => a + b, 0);
+  return Number.isFinite(sum) && sum >= 0 ? Math.round(sum) : null;
+}
+
+/** {idx, riders, done}. 로그인이 풀렸으면(401) null. 못 쓰는 값이면 {why} — 이유는 형식만 적고 내용은 적지 않는다 */
 async function read(url, token) {
   const headers = { authorization: 'Bearer ' + token };
   const [a, b] = await Promise.all([call(url, '/api/call-index?summary=1', { headers }), call(url, '/api/dashboard', { headers })]);
@@ -34,11 +49,12 @@ async function read(url, token) {
   if (Number.isFinite(age) && age > 180_000) why.push('오래된 값 ' + Math.round(age / 60_000) + '분');
   if (d.liveReady === false) why.push('인원 집계 중');
   if (!Number.isFinite(riders)) why.push(d.summary ? '인원 없음' : '현황 자료 없음');
-  return why.length ? { why: why.join(', ') } : { idx, riders };
+  return why.length ? { why: why.join(', ') } : { idx, riders, done: branchDone(d) };
 }
 
 // 콜지수 수집 Worker (2026-12-25 마스터). 수신함(inbox.js)과 분리된 별도 Worker `riderlog-callindex`.
-// - 3분마다(cron */3) 지사 사이트에 마스터 계정으로 로그인해 지사 콜지수·운행 인원 두 숫자만 KV에 쌓는다.
+// - 3분마다(cron */3) 지사 사이트에 마스터 계정으로 로그인해 지사 콜지수·운행 인원·누적 완료 세 숫자만 KV에 쌓는다.
+//   한 줄 = [시각 ms, 지수, 인원, 그 근무일 지사 누적 완료(못 읽으면 null)]. 12/25 초반 줄은 3칸
 //   기사 이름·개인 실적은 읽어도 저장하지 않는다.
 // - 개인용 앱만 READ_KEY로 읽는다: GET /latest, GET /day/YYYY-MM-DD
 // 설정(대시보드에서 직접 입력, 채팅·저장소 금지): Secret SITE_ID, SITE_PW, READ_KEY / 변수 SITE_URL / KV 바인딩 DATA
@@ -86,9 +102,10 @@ async function sample(env, now, site) {
   if (!valid(out)) return 'no-data|' + (out.why || '범위 밖 값');
   const key = 'd:' + workDay(now);
   const rows = (await env.DATA.get(key, 'json')) || [];
-  rows.push([now, Math.round(out.idx), out.riders]);
+  const done = Number.isInteger(out.done) ? out.done : null;
+  rows.push([now, Math.round(out.idx), out.riders, done]);
   await env.DATA.put(key, JSON.stringify(rows), { expirationTtl: KEEP });
-  return 'ok';
+  return done === null ? 'ok|지사 완료 건수는 못 읽음' : 'ok';
 }
 
 async function collect(env, now, site = { login, read }) {
@@ -119,7 +136,7 @@ async function pull(env, now, site) {
   await collect(env, now, site);
 }
 
-const SAY = { ok: '정상: 콜지수를 모으고 있어요', 'no-data': '로그인은 됐지만 사이트가 지금 숫자를 안 줘요(집계 중·점검)', 'login-failed': '아이디나 비밀번호를 사이트가 거절했어요', wait: '로그인 실패 뒤 30분 쉬는 중', stopped: '로그인 3번 실패로 멈췄어요', 'site-error': '사이트에 연결하지 못했어요' };
+const SAY = { ok: '정상: 콜지수·인원·지사 완료 건수를 모으고 있어요', 'no-data': '로그인은 됐지만 사이트가 지금 숫자를 안 줘요(집계 중·점검)', 'login-failed': '아이디나 비밀번호를 사이트가 거절했어요', wait: '로그인 실패 뒤 30분 쉬는 중', stopped: '로그인 3번 실패로 멈췄어요', 'site-error': '사이트에 연결하지 못했어요' };
 
 async function same(a, b) {
   const h = async (s) => new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)));
@@ -137,7 +154,7 @@ async function handle(req, env, now, site) {
     if (!miss.length) await pull(env, now, site);
     const st = await env.DATA.get('state', 'json');
     const text = miss.length ? '설정에 빠진 값이 있어요: ' + miss.join(', ')
-      : st ? (SAY[st.result] || st.result) + (st.why ? ' (' + st.why + ')' : '') + ' · v4' : '아직 한 번도 안 돌았어요. 1분 뒤에 새로고침하세요 · v4';
+      : st ? (SAY[st.result] || st.result) + (st.why ? ' (' + st.why + ')' : '') + ' · v5' : '아직 한 번도 안 돌았어요. 1분 뒤에 새로고침하세요 · v5';
     return new Response(text, { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
   }
   const got = (req.headers.get('authorization') || '').replace(/^Bearer /, '');
