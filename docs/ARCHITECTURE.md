@@ -27,7 +27,7 @@
 4. 앱이 받는 것: 개인용 `Secretary.fetchDaily()`가 `lines/<오늘>.json`, 배포용 `Report.fetch()`가 `list.json`.
 5. 앱 업데이트: `MainActivity`가 `riderlog-app`의 최신 Release에서 `BuildConfig.APK_NAME` 파일을 찾음.
 
-- **지사 콜지수 (P, 12/25)**: 수집 Worker(`worker/callindex.js`, 저장 3분 간격, KV 60일) → 앱 `CallIndex.kt`(운행 중 1분마다 `/latest`) → `Sync`가 `/day/<근무일>`을 riderlog-data `index/<근무일>.json`으로. 형식 `{date, rows: [[ts(ms), 지수 0~100, 운행 인원], …]}`. 아직 analyze·브리핑은 읽지 않음.
+- **지사 콜지수 (P, 12/25)**: 수집 Worker(`worker/callindex.js`, 저장 3분 간격, KV 60일) → 앱 `CallIndex.kt`(운행 중 1분마다 `/latest`) → `Sync`가 `/day/<근무일>`을 riderlog-data `index/<근무일>.json`으로. 형식 `{date, rows: [[ts(ms), 지수 0~100, 운행 인원, 그 근무일 지사 누적 완료(못 읽으면 null, 12/25 초반은 칸 없음)], …]}`. 아직 analyze·브리핑은 읽지 않음.
 
 ## 4. 계산 기준 (모든 곳이 이 기준을 따른다)
 원본 구현: `index.html`의 `stats()`·`buildTrips()`, Kotlin `Sync.dayRow()`(정산 CSV).
