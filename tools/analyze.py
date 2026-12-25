@@ -2600,6 +2600,47 @@ def check_suggestion(sg, data, atlas, now):
     return {'suggestion': sg, 'status': '모르는 형식'}
 
 
+# ---------- 수익 분해 (2026-12-26): 효율≠수익. 기존 summary·earnings 숫자를 모아 보여주기만 함 ----------
+def income_breakdown(summary, earn):
+    s = summary or {}
+    wh = s.get('work_h') or 0
+    total = (earn or {}).get('total')
+    return {
+        'deliver_per_h': s.get('deliver_per_h'),    # 시간당 완료 (효율 지표)
+        'avg_fare': s.get('avg_fare'),              # 건당 배달료 단가
+        'income_per_h': s.get('income_per_h'),      # 배달료 시급
+        'income_per_km': s.get('income_per_km'),    # 이동거리당 배달료
+        'take_home': total,                         # 프로모션·미션 포함 실수령(earnings.total)
+        'take_home_per_h': round(total / wh) if (total is not None and wh >= 0.1) else None,
+        'note': '효율(deliver_per_h)과 수익(income_per_h·take_home_per_h)은 따로 움직일 수 있어 한 지표만 밀지 말 것. '
+                'take_home = 배달료+미션+건수 프로모션(earnings.total). 빈손 총 분은 flow.over_min. 모두 기존 숫자 재사용(새 계산 아님).'}
+
+
+# ---------- 이상 징후·가설 후보 (2026-12-26): AI가 먼저 '못 보던 것'을 짚게. flow에서만 뽑음, 사실 아닌 후보 ----------
+def candidate_flags(flow):
+    if not flow or flow.get('error'):
+        return []
+    out = []
+    gaps = [g for g in flow.get('gaps') or [] if g.get('over') and g.get('excess_min')]
+    gaps.sort(key=lambda g: g.get('excess_min') or 0, reverse=True)
+    for g in gaps[:2]:
+        where = g.get('empty_dong') or ((g.get('drops') or [{}])[-1].get('dong'))
+        out.append({'kind': 'long_gap', 'when': g.get('from'), 'where': where,
+                    'detail': '그 2시간대 평소 기준보다 %s분 더 안 꽂힘' % g.get('excess_min'),
+                    'ask': '이 시간대·자리가 반복해서 약한지 확인 필요', 'branch': g.get('branch')})
+    drop_cnt = {}
+    for g in flow.get('gaps') or []:
+        for dr in g.get('drops') or []:
+            if dr.get('dong'):
+                drop_cnt[dr['dong']] = drop_cnt.get(dr['dong'], 0) + 1
+    for r in (flow.get('deadend') or {}).get('dongs') or []:
+        if r.get('status') == 'dead' and drop_cnt.get(r.get('dong'), 0) >= 2:
+            out.append({'kind': 'deadend_repeat', 'where': r['dong'],
+                        'detail': '데드엔드(내린 뒤 빈손 %s%%·%s번)인데 어제 %s번 착지' % (r.get('empty_after_pct'), r.get('n'), drop_cnt[r['dong']]),
+                        'ask': '특정 시간대에 그 동행 콜을 거를 수 있는지 후보(기준 쌓이면)'})
+    return out[:3]
+
+
 # ---------- 실험 퀘스트 (2026-12-17 명세 '실험 퀘스트 · 공략집') ----------
 # 외곽/안쪽 자동 분류와 실험 에피소드 집계. 앱(Experiment.kt)은 외곽 콜사가 시작될 때 'EXP' 기록(배정·목적지)만 남기고,
 # 나머지 측정(배너·흘림·거절·다음 콜·60분 수입·다시 외곽 콜사·제외 사유)은 여기서 원본 기록으로 계산한다.
@@ -3952,7 +3993,7 @@ def main():
     day, data = analyze_day(src, d, atlas, now, hint)
     base = baseline(src, d, atlas, now, hint)
     bsum, same_b = base.pop('_bsum'), base.pop('_same')
-    out = {'version': 13, 'who': who, 'generated': datetime.now(KST).isoformat(timespec='seconds'),
+    out = {'version': 14, 'who': who, 'generated': datetime.now(KST).isoformat(timespec='seconds'),
            **day, 'baseline': base}
     if data is not None and day['summary']['deliver']:
         tb = budget(data, build_trips(data), day['summary'], now)
@@ -3998,6 +4039,12 @@ def main():
         out['dispatch'] = dispatch_report(src, d, data, atlas, now, zn2, out.get('values'), hint)
     except Exception as ex:   # 연구용 표가 실패해도 나머지 분석은 그대로
         out['dispatch'] = {'error': str(ex)[:200]}
+    if data is not None and day['summary']['deliver']:
+        out['income'] = income_breakdown(day['summary'], out.get('earnings'))   # 효율≠수익 (2026-12-26)
+        try:
+            out['flags'] = candidate_flags(out.get('flow'))                     # 이상 징후·가설 후보
+        except Exception as ex:
+            out['flags'] = {'error': str(ex)[:200]}
     if a.suggest:
         out['suggest_check'] = check_suggestion(read_json(a.suggest), data, atlas, now)
     if src['kind'] == 'share':
