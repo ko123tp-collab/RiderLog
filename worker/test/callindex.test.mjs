@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { collect, handle, latest, workDay, valid, MIN } from '../callindex.js';
+import { collect, tick, handle, latest, workDay, valid, MIN } from '../callindex.js';
 import { login, read } from '../callindex-site.js';
 const KEY = 'k'.repeat(32);
 function env() {
   const m = new Map(); let puts = 0;
-  return { SITE_ID: 'i', SITE_PW: 'p', READ_KEY: KEY, m, get puts() { return puts; },
+  return { SITE_URL: 'https://s.test', SITE_ID: 'i', SITE_PW: 'p', READ_KEY: KEY, m, get puts() { return puts; },
     DATA: { get: async (k) => (m.has(k) ? JSON.parse(m.get(k)) : null), put: async (k, v) => { puts++; m.set(k, v); }, delete: async (k) => { m.delete(k); } } };
 }
 const T = Date.parse('2026-12-25T21:00:00+09:00');
@@ -77,4 +77,18 @@ test('키 없이는 못 읽고, 최신값엔 15분 전 값이 붙는다', async 
   assert.deepEqual(j.latest, { ts: T + 18 * MIN, idx: 58, riders: 50, prev: 46 });
   assert.equal(latest([]), null);
   assert.equal((await (await handle(req('/day/2026-12-25'), e, T)).json()).rows.length, 7);
+});
+test('알람이 1분이어도 3분에 한 번만 저장', async () => {
+  const e = env(); const site = { login: async () => 't', read: async () => ({ idx: 50, riders: 9 }) };
+  for (let i = 0; i < 1440; i++) await tick(e, T + i * MIN, site);
+  assert.ok(e.puts > 470 && e.puts < 490, String(e.puts));
+});
+test('알람이 안 돌아도 물어보면 바로 가져오고, 연달아 열어도 1분에 한 번', async () => {
+  const e = env(); let n = 0; const site = { login: async () => 't', read: async () => { n++; return { idx: 63, riders: 51 }; } }; const T2 = T + 30 * 86400_000;
+  assert.match(await (await handle(req('/'), e, T2, site)).text(), /정상/);
+  const seen = n; await handle(req('/'), e, T2 + 1000, site); assert.equal(n, seen);
+  const j = await (await handle(req('/latest'), e, T2 + 5 * MIN, site)).json(); assert.equal(j.latest.idx, 63); assert.equal(j.latest.ts, T2 + 5 * MIN);
+  const bad = { login: async () => { throw new Error('login 503'); } };
+  assert.match(await (await handle(req('/'), env(), T2 + 60 * MIN, bad)).text(), /연결하지 못했어요 \(login 503\)/);
+  const e3 = env(); e3.SITE_PW = ''; assert.match(await (await handle(req('/'), e3, T2, site)).text(), /빠진 값이 있어요: SITE_PW$/);
 });

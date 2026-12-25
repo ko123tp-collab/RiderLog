@@ -81,12 +81,31 @@ async function sample(env, now, site) {
 }
 
 async function collect(env, now, site = { login, read }) {
-  let result;
-  try { result = await sample(env, now, site); } catch (e) { result = 'site-error'; }
+  let result, why = '';
+  try { result = await sample(env, now, site); } catch (e) {
+    result = 'site-error';
+    why = /^(login|read) [\d ]+$/.test(e.message) ? e.message : e.name;   // 상태 번호나 오류 종류만(본문·계정 정보 금지)
+  }
   // 결과가 바뀔 때만 저장(무료 KV 쓰기 한도 아끼기)
   const old = await env.DATA.get('state', 'json');
-  if (!old || old.result !== result) await env.DATA.put('state', JSON.stringify({ result, since: now }));
+  if (!old || old.result !== result || (old.why || '') !== why) await env.DATA.put('state', JSON.stringify({ result, why, since: now }));
   return result;
+}
+
+async function recent(env, now, ms) {
+  const rows = (await env.DATA.get('d:' + workDay(now), 'json')) || [];
+  return rows.length > 0 && now - rows[rows.length - 1][0] < ms;
+}
+/** 알람: 간격을 1분으로 둬도 3분에 한 번만 저장(무료 KV 쓰기 하루 1,000번) */
+async function tick(env, now, site) {
+  return (await recent(env, now, 2.5 * MIN)) ? 'skip' : collect(env, now, site);
+}
+/** 알람이 안 돌 때 대비: 누가 물어봤는데 최근 숫자가 없으면 그 자리에서 가져온다. 최대 1분에 한 번 */
+let lastPull = -Infinity;
+async function pull(env, now, site) {
+  if (now - lastPull < MIN || (await recent(env, now, 4.5 * MIN))) return;
+  lastPull = now;
+  await collect(env, now, site);
 }
 
 const SAY = { ok: '정상: 콜지수를 모으고 있어요', 'no-data': '로그인은 됐지만 사이트가 지금 숫자를 안 줘요(집계 중·점검)', 'login-failed': '아이디나 비밀번호를 사이트가 거절했어요', wait: '로그인 실패 뒤 30분 쉬는 중', stopped: '로그인 3번 실패로 멈췄어요', 'site-error': '사이트에 연결하지 못했어요' };
@@ -100,16 +119,21 @@ async function same(a, b) {
 }
 const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
 
-async function handle(req, env, now) {
+async function handle(req, env, now, site) {
   // 첫 화면: 숫자·계정 정보 없이 상태만(설치 확인용)
   if (req.method === 'GET' && new URL(req.url).pathname === '/') {
+    const miss = ['SITE_URL', 'SITE_ID', 'SITE_PW', 'READ_KEY'].filter((k) => !env[k]);
+    if (!miss.length) await pull(env, now, site);
     const st = await env.DATA.get('state', 'json');
-    return new Response(st ? SAY[st.result] || st.result : '아직 한 번도 안 돌았어요. 3분쯤 뒤에 새로고침하세요', { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
+    const text = miss.length ? '설정에 빠진 값이 있어요: ' + miss.join(', ')
+      : st ? (SAY[st.result] || st.result) + (st.why ? ' (' + st.why + ')' : '') : '아직 한 번도 안 돌았어요. 1분 뒤에 새로고침하세요';
+    return new Response(text, { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
   }
   const got = (req.headers.get('authorization') || '').replace(/^Bearer /, '');
   if (!env.READ_KEY || env.READ_KEY.length < 20 || !(await same(got, env.READ_KEY))) return json({ error: 'unauthorized' }, 401);
   const p = new URL(req.url).pathname;
   if (req.method === 'GET' && p === '/latest') {
+    await pull(env, now, site);
     let rows = (await env.DATA.get('d:' + workDay(now), 'json')) || [];
     if (rows.length < 6) rows = ((await env.DATA.get('d:' + workDay(now - 86400_000), 'json')) || []).concat(rows);
     return json({ latest: latest(rows) });
@@ -123,7 +147,7 @@ async function handle(req, env, now) {
 export default {
   async scheduled(ev, env) {
     // 로그에는 결과 이름만. 쿠키·비밀번호·응답 본문은 남기지 않는다
-    console.log('callindex', await collect(env, Date.now()));
+    console.log('callindex', await tick(env, Date.now()));
   },
   fetch: (req, env) => handle(req, env, Date.now()),
 };
