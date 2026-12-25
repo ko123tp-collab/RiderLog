@@ -91,7 +91,7 @@ class DbMigrationTest {
         }
         val db = Db.get(ctx)
         val d = db.readableDatabase
-        assertEquals(5, d.version)
+        assertEquals(6, d.version)
         assertNull(Db.blocked)
         for (t in listOf("shifts", "stores", "points", "cameras")) assertEquals(t, before[t], dump(d, t))
         assertEquals(before["events"], dump(d, "events", "id, shift_id, ts, type, lat, lng, store_id, amount, note, source, addr"))
@@ -128,7 +128,7 @@ class DbMigrationTest {
         assertEquals(origSha, sha(f))
         assertFalse(File(f.path + "-wal").exists() && File(f.path + "-wal").length() > 0)
         SQLiteDatabase.openDatabase(f.path, null, SQLiteDatabase.OPEN_READONLY).use { assertEquals(4, it.version) }
-        assertEquals(5, Db.get(ctx).readableDatabase.version)
+        assertEquals(6, Db.get(ctx).readableDatabase.version)
         assertEquals(1, Db.backups(ctx).size)
     }
 

@@ -10,6 +10,13 @@ object TestDb {
         f.isAccessible = true
         (f.get(null) as Db?)?.close()
         f.set(null, null)
+        // CamLearn 의 cam_pass 지연 생성 플래그도 함께 푼다 (새 DB 에 표를 다시 만들도록)
+        try {
+            val cf = CamLearn::class.java.getDeclaredField("ready")
+            cf.isAccessible = true
+            cf.setBoolean(CamLearn, false)
+        } catch (e: Exception) {
+        }
     }
 
     fun columns(db: SQLiteDatabase, table: String): List<String> =
