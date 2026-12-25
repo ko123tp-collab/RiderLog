@@ -899,6 +899,14 @@ class MainActivity : Activity() {
             }
         }
 
+        // ---------- 지사 콜지수 (개인용) ----------
+
+        @JavascriptInterface
+        fun callIndexState(): String = CallIndex.stateJson(this@MainActivity)
+
+        @JavascriptInterface
+        fun callIndexSet(url: String, key: String): Boolean = CallIndex.set(this@MainActivity, url, key)
+
         // ---------- 후면 단속 카메라 ----------
 
         private fun notifyCams() {
