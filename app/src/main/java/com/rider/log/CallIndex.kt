@@ -88,8 +88,8 @@ object CallIndex {
     fun icon(n: Now?, now: Long): Icon {
         val f = fresh(n, now)
         val s = when {
-            f == null -> "–"
-            f.riders < 10 -> "–"
+            f == null -> "–"                 // 끊김(새 숫자 못 받음) 전용
+            f.riders < 10 -> "L${f.idx}"      // 사람 적어 신뢰 낮음(Low) — 숫자는 보여줌
             f.riders < 20 -> "N${f.idx}"
             else -> "T${f.idx}"
         }
