@@ -498,6 +498,9 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
     private var alerter: Alerter? = null
     private var cams: List<Db.Cam> = emptyList()
 
+    /** 음성 알림 거리(m). 이 안에서 진행 방향(부채꼴)으로 갈 때만 울린다. 22일 시뮬레이션으로 정함(헛울림 절반, 약 120m 앞). */
+    private val camLeadM = 150.0
+
     private class CamState {
         var alerted = false
         var minDist = Double.MAX_VALUE
@@ -521,7 +524,7 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
     private fun camMessage(limit: Int, kmh: Double): String {
         if (limit <= 0) return "전방에 후면 단속 카메라가 있습니다."
         val base = "전방 ${limit}킬로, 후면 단속 카메라입니다."
-        return if (kmh > limit + 5) "$base 속도를 줄이세요." else base
+        return if (kmh > limit + 3) "$base 속도를 줄이세요." else base
     }
 
     private fun reloadCameras() {
@@ -592,7 +595,7 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
                 st.near = false; st.nearMin = Double.MAX_VALUE; st.nearHeading = null
             }
             if (!st.alerted) {
-                if (d > 300 || h == null || !moving || now - st.lastExit < 60000) continue
+                if (d > camLeadM || h == null || !moving || now - st.lastExit < 60000) continue
                 val diff = angleDiff(loc.bearingTo(target), h)
                 if (diff > 35f) continue
                 val rad = Math.toRadians(diff.toDouble())
@@ -607,7 +610,7 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
                     if (lateral > 45) continue // 도로 중앙에 찍힌 카메라: 양방향 다
                 } else {
                     // 카메라(길가)와 가깝게 지나갈 때만: 멀리서는 GPS 오차를 감안해 조금 넉넉하게
-                    if (along > 220 || lateral > 12 + along * 0.05) continue
+                    if (along > camLeadM || lateral > 12 + along * 0.05) continue
                 }
                 st.alerted = true
                 st.minDist = d
@@ -622,7 +625,7 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
                     st.speedAtMin = if (loc.hasSpeed()) loc.speed else 0f
                 }
                 val behind = h != null && angleDiff(loc.bearingTo(target), h) > 100f
-                if ((behind && d > 20) || d > st.minDist + 80 || d > 400) {
+                if ((behind && d > 20) || d > st.minDist + 80 || d > camLeadM + 150) {
                     st.alerted = false
                     st.lastExit = now
                     // 카메라 앞을 지날 때 속도가 제한속도 이내였는지 기록 (퀘스트용)
