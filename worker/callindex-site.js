@@ -22,7 +22,7 @@ export async function read(url, token) {
   const [a, b] = await Promise.all([call(url, '/api/call-index?summary=1', { headers }), call(url, '/api/dashboard', { headers })]);
   if (a.status === 401 || b.status === 401) return null;
   if (!a.ok || !b.ok) throw new Error('read ' + a.status + ' ' + b.status);
-  const c = (await a.json()).data || {}, d = (await b.json()).data || {};
+  const c = (await a.json()).data || {}, d = ((await b.json()).data || {}).center || {};   // 인원은 data.center 안에 있다
   const at = num(c.sourceAt), srv = num(c.serverNow);
   const age = (Number.isFinite(srv) ? srv : Date.now()) - at;
   const idx = num(c.score), riders = num(d.summary && d.summary.runCount);
@@ -32,6 +32,6 @@ export async function read(url, token) {
   if (!Number.isFinite(idx)) why.push('점수 없음');
   if (Number.isFinite(age) && age > 180_000) why.push('오래된 값 ' + Math.round(age / 60_000) + '분');
   if (d.liveReady === false) why.push('인원 집계 중');
-  if (!Number.isFinite(riders)) why.push('인원 없음');
+  if (!Number.isFinite(riders)) why.push(d.summary ? '인원 없음' : '현황 자료 없음');
   return why.length ? { why: why.join(', ') } : { idx, riders };
 }

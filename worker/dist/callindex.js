@@ -23,7 +23,7 @@ async function read(url, token) {
   const [a, b] = await Promise.all([call(url, '/api/call-index?summary=1', { headers }), call(url, '/api/dashboard', { headers })]);
   if (a.status === 401 || b.status === 401) return null;
   if (!a.ok || !b.ok) throw new Error('read ' + a.status + ' ' + b.status);
-  const c = (await a.json()).data || {}, d = (await b.json()).data || {};
+  const c = (await a.json()).data || {}, d = ((await b.json()).data || {}).center || {};   // 인원은 data.center 안에 있다
   const at = num(c.sourceAt), srv = num(c.serverNow);
   const age = (Number.isFinite(srv) ? srv : Date.now()) - at;
   const idx = num(c.score), riders = num(d.summary && d.summary.runCount);
@@ -33,7 +33,7 @@ async function read(url, token) {
   if (!Number.isFinite(idx)) why.push('점수 없음');
   if (Number.isFinite(age) && age > 180_000) why.push('오래된 값 ' + Math.round(age / 60_000) + '분');
   if (d.liveReady === false) why.push('인원 집계 중');
-  if (!Number.isFinite(riders)) why.push('인원 없음');
+  if (!Number.isFinite(riders)) why.push(d.summary ? '인원 없음' : '현황 자료 없음');
   return why.length ? { why: why.join(', ') } : { idx, riders };
 }
 
@@ -137,7 +137,7 @@ async function handle(req, env, now, site) {
     if (!miss.length) await pull(env, now, site);
     const st = await env.DATA.get('state', 'json');
     const text = miss.length ? '설정에 빠진 값이 있어요: ' + miss.join(', ')
-      : st ? (SAY[st.result] || st.result) + (st.why ? ' (' + st.why + ')' : '') + ' · v3' : '아직 한 번도 안 돌았어요. 1분 뒤에 새로고침하세요 · v3';
+      : st ? (SAY[st.result] || st.result) + (st.why ? ' (' + st.why + ')' : '') + ' · v4' : '아직 한 번도 안 돌았어요. 1분 뒤에 새로고침하세요 · v4';
     return new Response(text, { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
   }
   const got = (req.headers.get('authorization') || '').replace(/^Bearer /, '');

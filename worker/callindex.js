@@ -99,7 +99,7 @@ export async function handle(req, env, now, site) {
     if (!miss.length) await pull(env, now, site);
     const st = await env.DATA.get('state', 'json');
     const text = miss.length ? '설정에 빠진 값이 있어요: ' + miss.join(', ')
-      : st ? (SAY[st.result] || st.result) + (st.why ? ' (' + st.why + ')' : '') + ' · v3' : '아직 한 번도 안 돌았어요. 1분 뒤에 새로고침하세요 · v3';
+      : st ? (SAY[st.result] || st.result) + (st.why ? ' (' + st.why + ')' : '') + ' · v4' : '아직 한 번도 안 돌았어요. 1분 뒤에 새로고침하세요 · v4';
     return new Response(text, { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
   }
   const got = (req.headers.get('authorization') || '').replace(/^Bearer /, '');

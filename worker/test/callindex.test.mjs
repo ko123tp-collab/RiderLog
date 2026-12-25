@@ -50,7 +50,7 @@ test('사이트 요청 모양과 응답 해석 (가짜 서버)', async () => {
   const real = globalThis.fetch; const seen = []; let ci = { state: 'ready', score: 63, sourceAt: 1000, serverNow: 31_000 }, st = 200, live = true, run = 51;
   globalThis.fetch = async (u, o) => { seen.push([u.pathname + u.search, o.method || 'GET', o.headers, o.body]);
     if (u.pathname === '/api/login') return Response.json(JSON.parse(o.body).password === 'p' ? { ok: true, token: 'tok' } : { ok: false, message: 'x' });
-    return Response.json({ ok: true, data: u.pathname === '/api/call-index' ? ci : { liveReady: live, summary: { runCount: run } } }, { status: st }); };
+    return Response.json({ ok: true, data: u.pathname === '/api/call-index' ? ci : { user: {}, center: { liveReady: live, summary: { runCount: run } } } }, { status: st }); };
   try {
     const S = 'https://site.test';
     assert.equal(await login(S, 'i', 'p'), 'tok'); assert.equal(await login(S, 'i', 'no'), null);
