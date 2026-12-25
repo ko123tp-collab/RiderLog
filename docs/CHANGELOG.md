@@ -4,6 +4,8 @@
 
 | 날짜 | 버전 | 내용 |
 | --- | --- | --- |
+| 2026-12-25 | — | (PR #139·#140, Worker만) 콜지수 Worker v4: 알람(cron)이 안 돌아도 첫 화면·`/latest` 요청 때 최근 숫자가 없으면 바로 수집(`pull`, 1분에 한 번), 1분 알람이어도 저장은 3분에 한 번(`tick`), 숫자가 글자로 와도 받음, 못 읽은 이유를 첫 화면에 표시. **인원 위치 오류 수정**: 현황 응답의 `data.center.summary.runCount`인데 `data.summary`에서 찾고 있었음 |
+| 2026-12-25 | 150 | **개인용만 배포**(PR #138). **지사 콜지수**: 별도 Cloudflare Worker(`worker/callindex.js`·`callindex-site.js`)가 지사 사이트에서 콜지수·운행 인원만 모아 KV에 저장 → `CallIndex.kt`가 운행 중 1분마다 읽어 상단바 아이콘 = 지수 숫자, 알림을 내리면 `콜지수 N ↑↓ · 운행 M명`(화살표 = 약 15분 전보다 3점 이상, 10분 넘게 새 값 없으면 –). 설정 '지사 콜지수'(주소·읽기 키). 하루치는 `Sync`가 `index/<근무일>.json`으로. `CallIndexTest`, `worker/test/callindex.test.mjs` 12개 |
 | 2026-12-23 | 149 | **개인용·배포용 같이 배포**(PR #136). 콜사 안내 오작동: 배달 가는 길에 미리 수락한 콜은 ACCEPT가 DELIVER보다 앞이라 완료 5분 뒤 '콜이 뜸하네요'(`Honey.pick`)가 나옴(12/22 조건 충족 11번 중 7번) → `Hand.kt` `holding`: 수락↔픽업↔완료를 가게 이름으로 짝지어 남은 게 있으면 빈손 아님. `Experiment.startOf`·`Adventure`(idle·`breaksOf`·20분 계약)·`Secretary` 빈 시간이 같이 씀. 픽업 없는 수락 60분·완료 없는 픽업 90분은 취소로 봄. `HandTest` 7개 |
 | 2026-12-23 | — | (riderlog-data #62, 앱 변경 없음) 07:27 브리핑에 가설 추적 하나: `prompts/tools/hypothesis.py`(밤에 손이 빈 뒤 첫 수락 콜을 역삼1동·논현에 붙었는지로 나눠 멀티 비율·기다림·시급) |
 | 2026-12-20 | 148 | **개인용·배포용 같이 배포**(PR #134). 일시정지·운행 밖에도 배민·쿠팡 수락·도착·조리 완료·픽업·완료·미션 진행 기록: `ScreenReaderService.pausedRead`(화면 기록 파일 없이 인식만, 1초 간격) → `PausedSink`(가장 최근 운행 `Db.lastShiftId`, 원래 시각, 위치 없음, 콜 배너·거절·흘림 제외, 중복 검사 `autoEvent`와 같음). 운행 자동 재개 없음. `PausedSinkTest`. 참고: 상단바 금액 = 실수령(약 4.1%+77원) + 미션 보상(3.3%), 앱 화면 '배민 앱 기준' = 배달료 합 — 기준이 달라 다름(정상) |
