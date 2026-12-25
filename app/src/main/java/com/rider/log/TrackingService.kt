@@ -271,6 +271,9 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
         val acc = try { AcceptRate.line(AcceptRate.live(this)) } catch (e: Exception) { "" }
         // 실험 퀘스트 안내 한 줄은 10분 동안 알림 본문 맨 위에
         val exp = expLine?.takeIf { System.currentTimeMillis() < expLineUntil }
+        // 지사 콜지수 (2026-12-25 마스터, 개인용): 상단바 아이콘 = 지수, 알림을 내리면 인원까지
+        val ci = if (CallIndex.on(this)) CallIndex.poll(this) else null
+        val ciLine = if (CallIndex.on(this)) CallIndex.line(ci, System.currentTimeMillis()) else ""
         val b = Notification.Builder(this, CHANNEL)
             .setContentTitle(r?.title ?: "Rider Log · 운행 중")
             .setContentText(exp ?: r?.text ?: "이동 경로와 배달 기록을 저장하고 있어요")
@@ -278,6 +281,7 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
             .setContentIntent(intent)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+        if (ciLine.isNotEmpty()) try { b.setSmallIcon(CallIndex.icon(ci, System.currentTimeMillis())) } catch (e: Exception) {}
         if (acc.isNotEmpty()) b.setSubText(acc)
         try {
             val st = PendingIntent.getService(
@@ -294,10 +298,10 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
         } catch (e: Exception) {
         }
         if (r != null) {
-            val big = (if (exp != null) exp + "\n" else "") + r.big
+            val big = (if (exp != null) exp + "\n" else "") + (if (ciLine.isNotEmpty()) ciLine + "\n" else "") + r.big
             b.setStyle(Notification.BigTextStyle().bigText(if (acc.isNotEmpty()) big + "\n" + acc else big))
             if (r.max > 0) b.setProgress(r.max, r.prog.coerceIn(0, r.max), false)
-        }
+        } else if (ciLine.isNotEmpty()) b.setStyle(Notification.BigTextStyle().bigText(ciLine + (if (acc.isNotEmpty()) "\n" + acc else "")))
         return b.build()
     }
 

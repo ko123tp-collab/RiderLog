@@ -520,7 +520,7 @@ function renderSettings() {
   h += '</div>';
   if (!appInfo().share) h += voiceCard() + secCard(); // 배포용(S): AI 음성·운행 비서 없음
   h += '<div class="sec">배달 화면 자동 인식 · 화면 기록</div>' + captureCard(true);
-  h += appInfo().share ? shareCard() : syncCard();
+  h += appInfo().share ? shareCard() : syncCard() + callIndexCard();
   h += '<div class="sec">데이터</div><div class="card list" style="padding-top:4px;padding-bottom:4px">';
   h += item('전체 데이터 내보내기', '운행·배달 기록 전체를 파일로 저장해요. 백업이나 분석에 쓰세요.', '<button class="btn" onclick="A.exportAll()">저장</button>');
   h += item('근무일 기준', '새벽 6시 전 기록은 전날 근무로 계산해요.', '');
@@ -610,6 +610,20 @@ function syncCard() {
 }
 function saveSync() {
   A.setSync(document.getElementById('syRepo').value, document.getElementById('syTok').value);
+  render();
+}
+/* 지사 콜지수 (개인용): 수집 서버 주소·읽기 키 */
+function callIndexCard() {
+  if (!A.callIndexState || appInfo().share) return '';
+  const c = JSON.parse(A.callIndexState()), on = c.url && c.hasKey;
+  return '<div class="sec">지사 콜지수</div><div class="card"><div class="row between"><b>서초A 콜지수</b><span class="badge ' + (on ? 'b-hi' : 'b-na') + '">' + (on ? '켜짐' : '설정 필요') + '</span></div>' +
+    '<div class="muted" style="margin:6px 0 10px">운행 중에 상단바 아이콘이 콜지수 숫자로 바뀌고, 알림을 내리면 운행 인원도 보여요. 10분 넘게 새 숫자가 없으면 –로 보여요.</div>' +
+    '<input type="text" id="ciUrl" placeholder="수집 서버 주소 (https://…)" value="' + esc(c.url || '') + '" style="margin-bottom:8px">' +
+    '<input type="text" id="ciKey" placeholder="' + (c.hasKey ? '읽기 키 저장됨 (바꿀 때만 입력)' : '읽기 키 붙여넣기') + '" autocomplete="off" style="margin-bottom:10px;-webkit-text-security:disc">' +
+    '<div class="row between"><span class="muted" style="font-size:12px">' + esc(st.ciMsg || '') + '</span><button class="btn" onclick="saveCallIndex()">저장</button></div></div>';
+}
+function saveCallIndex() {
+  st.ciMsg = A.callIndexSet(document.getElementById('ciUrl').value, document.getElementById('ciKey').value) ? '✓ 저장했어요' : 'https:// 로 시작하는 주소만 쓸 수 있어요';
   render();
 }
 function applyThemeClass() {

@@ -1,0 +1,129 @@
+// 자동 생성 — callindex.js·callindex-site.js를 고친 뒤 node worker/build-callindex.mjs
+// 지사 사이트에 맞닿는 부분만 모은 파일. 사이트가 바뀌면 여기만 고친다.
+// 사이트 화면이 쓰는 것과 같은 요청 3개(로그인·콜지수·현황)만 보낸다.
+const call = (url, path, init = {}) => fetch(new URL(path, url), {
+  ...init, redirect: 'manual', signal: AbortSignal.timeout(12_000),
+  headers: { 'content-type': 'application/json', 'x-nurion-platform': 'baemin', ...(init.headers || {}) },
+});
+
+/** 토큰을 돌려준다. 아이디·비밀번호를 거절당하면 null, 서버·통신 문제면 예외(비밀번호 실패로 세지 않음) */
+async function login(url, id, pw) {
+  const r = await call(url, '/api/login', { method: 'POST', body: JSON.stringify({ loginId: id, password: pw }) });
+  if (r.status >= 500 || (r.status >= 300 && r.status < 400)) throw new Error('login ' + r.status);
+  const j = await r.json();              // JSON이 아니면(차단 페이지 등) 예외
+  return j && j.ok && typeof j.token === 'string' && j.token ? j.token : null;
+}
+
+/** {idx, riders}. 로그인이 풀렸으면(401) null. 집계 중·점검·오래된 값이면 {} */
+async function read(url, token) {
+  const headers = { authorization: 'Bearer ' + token };
+  const [a, b] = await Promise.all([call(url, '/api/call-index?summary=1', { headers }), call(url, '/api/dashboard', { headers })]);
+  if (a.status === 401 || b.status === 401) return null;
+  if (!a.ok || !b.ok) throw new Error('read ' + a.status + ' ' + b.status);
+  const c = (await a.json()).data || {}, d = (await b.json()).data || {};
+  const age = (Number.isFinite(c.serverNow) ? c.serverNow : Date.now()) - c.sourceAt;
+  if (c.state !== 'ready' || !(age <= 180_000) || d.liveReady === false) return {};
+  return { idx: c.score, riders: d.summary ? d.summary.runCount : null };
+}
+
+// 콜지수 수집 Worker (2026-12-25 마스터). 수신함(inbox.js)과 분리된 별도 Worker `riderlog-callindex`.
+// - 3분마다(cron */3) 지사 사이트에 마스터 계정으로 로그인해 지사 콜지수·운행 인원 두 숫자만 KV에 쌓는다.
+//   기사 이름·개인 실적은 읽어도 저장하지 않는다.
+// - 개인용 앱만 READ_KEY로 읽는다: GET /latest, GET /day/YYYY-MM-DD
+// 설정(대시보드에서 직접 입력, 채팅·저장소 금지): Secret SITE_ID, SITE_PW, READ_KEY / 변수 SITE_URL / KV 바인딩 DATA
+
+const MIN = 60_000;
+const KEEP = 60 * 86400;            // KV 보관 60일(초). 앱이 riderlog-data/index/로 옮겨 둔다
+const STALE_LOGIN = 30 * MIN;       // 로그인 실패 뒤 다시 해 보는 간격 — 연속 시도로 계정이 잠기지 않게
+const MAX_FAIL = 3;                 // 연속 실패하면 멈춤. 비밀번호를 고친 뒤 POST /retry
+
+/** 근무일(KST 06시 기준) */
+function workDay(ts) {
+  return new Date(ts + 9 * 3600_000 - 6 * 3600_000).toISOString().slice(0, 10);
+}
+
+/** 이상한 값은 저장하지 않는다 */
+function valid(s) {
+  return !!s && Number.isFinite(s.idx) && s.idx >= 0 && s.idx <= 100 && Number.isInteger(s.riders) && s.riders >= 0 && s.riders < 2000;
+}
+
+/** 최신 값 + 화살표용 15분 전 값 */
+function latest(rows) {
+  if (!rows.length) return null;
+  const [ts, idx, riders] = rows[rows.length - 1];
+  let prev = null;
+  for (const r of rows) if (ts - r[0] >= 12 * MIN && ts - r[0] <= 25 * MIN) prev = r[1];
+  return { ts, idx, riders, prev };
+}
+
+async function sample(env, now, site) {
+  const url = env.SITE_URL;
+  const auth = (await env.DATA.get('auth', 'json')) || { token: null, fails: 0, at: 0 };
+  let out = auth.token ? await site.read(url, auth.token) : null;   // null = 로그인이 풀림
+  if (!out) {
+    if (auth.fails >= MAX_FAIL) return 'stopped';
+    if (auth.fails > 0 && now - auth.at < STALE_LOGIN) return 'wait';
+    const token = await site.login(url, env.SITE_ID, env.SITE_PW);
+    await env.DATA.put('auth', JSON.stringify({ token, fails: token ? 0 : auth.fails + 1, at: now }));
+    if (!token) return 'login-failed';
+    out = await site.read(url, token);
+    if (!out) {                                                      // 새 토큰도 거절 — 로그인 반복 방지
+      await env.DATA.put('auth', JSON.stringify({ token: null, fails: auth.fails + 1, at: now }));
+      return 'login-failed';
+    }
+  }
+  if (!valid(out)) return 'no-data';
+  const key = 'd:' + workDay(now);
+  const rows = (await env.DATA.get(key, 'json')) || [];
+  rows.push([now, Math.round(out.idx), out.riders]);
+  await env.DATA.put(key, JSON.stringify(rows), { expirationTtl: KEEP });
+  return 'ok';
+}
+
+async function collect(env, now, site = { login, read }) {
+  let result;
+  try { result = await sample(env, now, site); } catch (e) { result = 'site-error'; }
+  // 결과가 바뀔 때만 저장(무료 KV 쓰기 한도 아끼기)
+  const old = await env.DATA.get('state', 'json');
+  if (!old || old.result !== result) await env.DATA.put('state', JSON.stringify({ result, since: now }));
+  return result;
+}
+
+const SAY = { ok: '정상: 콜지수를 모으고 있어요', 'no-data': '로그인은 됐지만 사이트가 지금 숫자를 안 줘요(집계 중·점검)', 'login-failed': '아이디나 비밀번호를 사이트가 거절했어요', wait: '로그인 실패 뒤 30분 쉬는 중', stopped: '로그인 3번 실패로 멈췄어요', 'site-error': '사이트에 연결하지 못했어요' };
+
+async function same(a, b) {
+  const h = async (s) => new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)));
+  const [x, y] = [await h(a), await h(b)];
+  let d = 0;
+  for (let i = 0; i < x.length; i++) d |= x[i] ^ y[i];
+  return d === 0;
+}
+const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
+
+async function handle(req, env, now) {
+  // 첫 화면: 숫자·계정 정보 없이 상태만(설치 확인용)
+  if (req.method === 'GET' && new URL(req.url).pathname === '/') {
+    const st = await env.DATA.get('state', 'json');
+    return new Response(st ? SAY[st.result] || st.result : '아직 한 번도 안 돌았어요. 3분쯤 뒤에 새로고침하세요', { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
+  }
+  const got = (req.headers.get('authorization') || '').replace(/^Bearer /, '');
+  if (!env.READ_KEY || env.READ_KEY.length < 20 || !(await same(got, env.READ_KEY))) return json({ error: 'unauthorized' }, 401);
+  const p = new URL(req.url).pathname;
+  if (req.method === 'GET' && p === '/latest') {
+    let rows = (await env.DATA.get('d:' + workDay(now), 'json')) || [];
+    if (rows.length < 6) rows = ((await env.DATA.get('d:' + workDay(now - 86400_000), 'json')) || []).concat(rows);
+    return json({ latest: latest(rows) });
+  }
+  const m = p.match(/^\/day\/(\d{4}-\d{2}-\d{2})$/);
+  if (req.method === 'GET' && m) return json({ date: m[1], rows: (await env.DATA.get('d:' + m[1], 'json')) || [] });
+  if (req.method === 'POST' && p === '/retry') { await env.DATA.delete('auth'); return json({ ok: true }); }
+  return json({ error: 'not found' }, 404);
+}
+
+export default {
+  async scheduled(ev, env) {
+    // 로그에는 결과 이름만. 쿠키·비밀번호·응답 본문은 남기지 않는다
+    console.log('callindex', await collect(env, Date.now()));
+  },
+  fetch: (req, env) => handle(req, env, Date.now()),
+};

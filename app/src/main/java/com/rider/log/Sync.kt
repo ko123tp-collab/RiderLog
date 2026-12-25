@@ -161,6 +161,9 @@ object Sync {
         // 후면 카메라 목록
         if (put(ctx, repo, token, "cameras.json", db.camerasJson().toByteArray())) uploaded++
 
+        // 지사 콜지수 하루치 (개인용, 2026-12-25)
+        try { uploaded += CallIndex.export(ctx, now) { path, bytes -> put(ctx, repo, token, path, bytes) } } catch (e: Exception) {}
+
         return Pair(true, if (uploaded == 0) "변경 없음" else "${uploaded}개 파일 업로드")
     }
 
