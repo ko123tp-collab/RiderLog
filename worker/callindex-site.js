@@ -13,14 +13,25 @@ export async function login(url, id, pw) {
   return j && j.ok && typeof j.token === 'string' && j.token ? j.token : null;
 }
 
-/** {idx, riders}. 로그인이 풀렸으면(401) null. 집계 중·점검·오래된 값이면 {} */
+// 사이트 화면과 같은 기준: 숫자가 글자("51")로 와도 받는다. 비었으면 NaN
+const num = (v) => (v === null || v === undefined || v === '' ? NaN : Number(v));
+
+/** {idx, riders}. 로그인이 풀렸으면(401) null. 못 쓰는 값이면 {why} — 이유는 형식만 적고 내용은 적지 않는다 */
 export async function read(url, token) {
   const headers = { authorization: 'Bearer ' + token };
   const [a, b] = await Promise.all([call(url, '/api/call-index?summary=1', { headers }), call(url, '/api/dashboard', { headers })]);
   if (a.status === 401 || b.status === 401) return null;
   if (!a.ok || !b.ok) throw new Error('read ' + a.status + ' ' + b.status);
-  const c = (await a.json()).data || {}, d = (await b.json()).data || {};
-  const age = (Number.isFinite(c.serverNow) ? c.serverNow : Date.now()) - c.sourceAt;
-  if (c.state !== 'ready' || !(age <= 180_000) || d.liveReady === false) return {};
-  return { idx: c.score, riders: d.summary ? d.summary.runCount : null };
+  const c = (await a.json()).data || {}, d = ((await b.json()).data || {}).center || {};   // 인원은 data.center 안에 있다
+  const at = num(c.sourceAt), srv = num(c.serverNow);
+  const age = (Number.isFinite(srv) ? srv : Date.now()) - at;
+  const idx = num(c.score), riders = num(d.summary && d.summary.runCount);
+  const why = [];
+  if (c.enabled === false) why.push('콜지수 꺼짐');
+  if (c.state !== 'ready') why.push('콜지수 상태 ' + (/^[a-z]{1,20}$/.test(c.state) ? c.state : typeof c.state));
+  if (!Number.isFinite(idx)) why.push('점수 없음');
+  if (Number.isFinite(age) && age > 180_000) why.push('오래된 값 ' + Math.round(age / 60_000) + '분');
+  if (d.liveReady === false) why.push('인원 집계 중');
+  if (!Number.isFinite(riders)) why.push(d.summary ? '인원 없음' : '현황 자료 없음');
+  return why.length ? { why: why.join(', ') } : { idx, riders };
 }

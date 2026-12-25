@@ -45,7 +45,7 @@ async function sample(env, now, site) {
       return 'login-failed';
     }
   }
-  if (!valid(out)) return 'no-data';
+  if (!valid(out)) return 'no-data|' + (out.why || '범위 밖 값');
   const key = 'd:' + workDay(now);
   const rows = (await env.DATA.get(key, 'json')) || [];
   rows.push([now, Math.round(out.idx), out.riders]);
@@ -55,7 +55,7 @@ async function sample(env, now, site) {
 
 export async function collect(env, now, site = { login, read }) {
   let result, why = '';
-  try { result = await sample(env, now, site); } catch (e) {
+  try { [result, why = ''] = (await sample(env, now, site)).split('|'); } catch (e) {
     result = 'site-error';
     why = /^(login|read) [\d ]+$/.test(e.message) ? e.message : e.name;   // 상태 번호나 오류 종류만(본문·계정 정보 금지)
   }
@@ -99,7 +99,7 @@ export async function handle(req, env, now, site) {
     if (!miss.length) await pull(env, now, site);
     const st = await env.DATA.get('state', 'json');
     const text = miss.length ? '설정에 빠진 값이 있어요: ' + miss.join(', ')
-      : st ? (SAY[st.result] || st.result) + (st.why ? ' (' + st.why + ')' : '') : '아직 한 번도 안 돌았어요. 1분 뒤에 새로고침하세요';
+      : st ? (SAY[st.result] || st.result) + (st.why ? ' (' + st.why + ')' : '') + ' · v4' : '아직 한 번도 안 돌았어요. 1분 뒤에 새로고침하세요 · v4';
     return new Response(text, { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
   }
   const got = (req.headers.get('authorization') || '').replace(/^Bearer /, '');

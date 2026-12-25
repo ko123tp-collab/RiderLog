@@ -14,16 +14,27 @@ async function login(url, id, pw) {
   return j && j.ok && typeof j.token === 'string' && j.token ? j.token : null;
 }
 
-/** {idx, riders}. 로그인이 풀렸으면(401) null. 집계 중·점검·오래된 값이면 {} */
+// 사이트 화면과 같은 기준: 숫자가 글자("51")로 와도 받는다. 비었으면 NaN
+const num = (v) => (v === null || v === undefined || v === '' ? NaN : Number(v));
+
+/** {idx, riders}. 로그인이 풀렸으면(401) null. 못 쓰는 값이면 {why} — 이유는 형식만 적고 내용은 적지 않는다 */
 async function read(url, token) {
   const headers = { authorization: 'Bearer ' + token };
   const [a, b] = await Promise.all([call(url, '/api/call-index?summary=1', { headers }), call(url, '/api/dashboard', { headers })]);
   if (a.status === 401 || b.status === 401) return null;
   if (!a.ok || !b.ok) throw new Error('read ' + a.status + ' ' + b.status);
-  const c = (await a.json()).data || {}, d = (await b.json()).data || {};
-  const age = (Number.isFinite(c.serverNow) ? c.serverNow : Date.now()) - c.sourceAt;
-  if (c.state !== 'ready' || !(age <= 180_000) || d.liveReady === false) return {};
-  return { idx: c.score, riders: d.summary ? d.summary.runCount : null };
+  const c = (await a.json()).data || {}, d = ((await b.json()).data || {}).center || {};   // 인원은 data.center 안에 있다
+  const at = num(c.sourceAt), srv = num(c.serverNow);
+  const age = (Number.isFinite(srv) ? srv : Date.now()) - at;
+  const idx = num(c.score), riders = num(d.summary && d.summary.runCount);
+  const why = [];
+  if (c.enabled === false) why.push('콜지수 꺼짐');
+  if (c.state !== 'ready') why.push('콜지수 상태 ' + (/^[a-z]{1,20}$/.test(c.state) ? c.state : typeof c.state));
+  if (!Number.isFinite(idx)) why.push('점수 없음');
+  if (Number.isFinite(age) && age > 180_000) why.push('오래된 값 ' + Math.round(age / 60_000) + '분');
+  if (d.liveReady === false) why.push('인원 집계 중');
+  if (!Number.isFinite(riders)) why.push(d.summary ? '인원 없음' : '현황 자료 없음');
+  return why.length ? { why: why.join(', ') } : { idx, riders };
 }
 
 // 콜지수 수집 Worker (2026-12-25 마스터). 수신함(inbox.js)과 분리된 별도 Worker `riderlog-callindex`.
@@ -72,7 +83,7 @@ async function sample(env, now, site) {
       return 'login-failed';
     }
   }
-  if (!valid(out)) return 'no-data';
+  if (!valid(out)) return 'no-data|' + (out.why || '범위 밖 값');
   const key = 'd:' + workDay(now);
   const rows = (await env.DATA.get(key, 'json')) || [];
   rows.push([now, Math.round(out.idx), out.riders]);
@@ -82,7 +93,7 @@ async function sample(env, now, site) {
 
 async function collect(env, now, site = { login, read }) {
   let result, why = '';
-  try { result = await sample(env, now, site); } catch (e) {
+  try { [result, why = ''] = (await sample(env, now, site)).split('|'); } catch (e) {
     result = 'site-error';
     why = /^(login|read) [\d ]+$/.test(e.message) ? e.message : e.name;   // 상태 번호나 오류 종류만(본문·계정 정보 금지)
   }
@@ -126,7 +137,7 @@ async function handle(req, env, now, site) {
     if (!miss.length) await pull(env, now, site);
     const st = await env.DATA.get('state', 'json');
     const text = miss.length ? '설정에 빠진 값이 있어요: ' + miss.join(', ')
-      : st ? (SAY[st.result] || st.result) + (st.why ? ' (' + st.why + ')' : '') : '아직 한 번도 안 돌았어요. 1분 뒤에 새로고침하세요';
+      : st ? (SAY[st.result] || st.result) + (st.why ? ' (' + st.why + ')' : '') + ' · v4' : '아직 한 번도 안 돌았어요. 1분 뒤에 새로고침하세요 · v4';
     return new Response(text, { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
   }
   const got = (req.headers.get('authorization') || '').replace(/^Bearer /, '');
