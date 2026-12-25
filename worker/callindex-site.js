@@ -1,6 +1,26 @@
 // 지사 사이트에 맞닿는 부분만 모은 파일. 사이트가 바뀌면 여기만 고친다.
-// TODO(머지 전 필수): 사이트 로그인 코드를 확인한 뒤 채운다. 그 전에는 항상 실패한다(요청을 보내지 않음).
-/** 로그인해서 쿠키 문자열을 돌려준다. 실패면 null */
-export async function login(url, id, pw) { return null; }
-/** {idx, riders}. 로그인이 풀렸으면 null */
-export async function read(url, cookie) { return null; }
+// 사이트 화면이 쓰는 것과 같은 요청 3개(로그인·콜지수·현황)만 보낸다.
+const call = (url, path, init = {}) => fetch(new URL(path, url), {
+  ...init, redirect: 'manual', signal: AbortSignal.timeout(12_000),
+  headers: { 'content-type': 'application/json', 'x-nurion-platform': 'baemin', ...(init.headers || {}) },
+});
+
+/** 토큰을 돌려준다. 아이디·비밀번호를 거절당하면 null, 서버·통신 문제면 예외(비밀번호 실패로 세지 않음) */
+export async function login(url, id, pw) {
+  const r = await call(url, '/api/login', { method: 'POST', body: JSON.stringify({ loginId: id, password: pw }) });
+  if (r.status >= 500 || (r.status >= 300 && r.status < 400)) throw new Error('login ' + r.status);
+  const j = await r.json();              // JSON이 아니면(차단 페이지 등) 예외
+  return j && j.ok && typeof j.token === 'string' && j.token ? j.token : null;
+}
+
+/** {idx, riders}. 로그인이 풀렸으면(401) null. 집계 중·점검·오래된 값이면 {} */
+export async function read(url, token) {
+  const headers = { authorization: 'Bearer ' + token };
+  const [a, b] = await Promise.all([call(url, '/api/call-index?summary=1', { headers }), call(url, '/api/dashboard', { headers })]);
+  if (a.status === 401 || b.status === 401) return null;
+  if (!a.ok || !b.ok) throw new Error('read ' + a.status + ' ' + b.status);
+  const c = (await a.json()).data || {}, d = (await b.json()).data || {};
+  const age = (Number.isFinite(c.serverNow) ? c.serverNow : Date.now()) - c.sourceAt;
+  if (c.state !== 'ready' || !(age <= 180_000) || d.liveReady === false) return {};
+  return { idx: c.score, riders: d.summary ? d.summary.runCount : null };
+}

@@ -29,27 +29,40 @@ export function latest(rows) {
   return { ts, idx, riders, prev };
 }
 
-export async function collect(env, now, site = { login, read }) {
-  const auth = (await env.DATA.get('auth', 'json')) || { cookie: null, fails: 0, at: 0 };
-  let out = null;
-  if (auth.cookie) out = await site.read(env.SITE_URL, auth.cookie);      // 로그인이 풀렸으면 null
+async function sample(env, now, site) {
+  const url = env.SITE_URL;
+  const auth = (await env.DATA.get('auth', 'json')) || { token: null, fails: 0, at: 0 };
+  let out = auth.token ? await site.read(url, auth.token) : null;   // null = 로그인이 풀림
   if (!out) {
     if (auth.fails >= MAX_FAIL) return 'stopped';
     if (auth.fails > 0 && now - auth.at < STALE_LOGIN) return 'wait';
-    let cookie = null;
-    try { cookie = await site.login(env.SITE_URL, env.SITE_ID, env.SITE_PW); } catch (e) { cookie = null; }
-    if (cookie) out = await site.read(env.SITE_URL, cookie);
-    const ok = !!(cookie && out);
-    await env.DATA.put('auth', JSON.stringify({ cookie: ok ? cookie : null, fails: ok ? 0 : auth.fails + 1, at: now }));
-    if (!ok) return 'login-failed';
+    const token = await site.login(url, env.SITE_ID, env.SITE_PW);
+    await env.DATA.put('auth', JSON.stringify({ token, fails: token ? 0 : auth.fails + 1, at: now }));
+    if (!token) return 'login-failed';
+    out = await site.read(url, token);
+    if (!out) {                                                      // 새 토큰도 거절 — 로그인 반복 방지
+      await env.DATA.put('auth', JSON.stringify({ token: null, fails: auth.fails + 1, at: now }));
+      return 'login-failed';
+    }
   }
-  if (!valid(out)) return 'bad-data';
+  if (!valid(out)) return 'no-data';
   const key = 'd:' + workDay(now);
   const rows = (await env.DATA.get(key, 'json')) || [];
   rows.push([now, Math.round(out.idx), out.riders]);
   await env.DATA.put(key, JSON.stringify(rows), { expirationTtl: KEEP });
   return 'ok';
 }
+
+export async function collect(env, now, site = { login, read }) {
+  let result;
+  try { result = await sample(env, now, site); } catch (e) { result = 'site-error'; }
+  // 결과가 바뀔 때만 저장(무료 KV 쓰기 한도 아끼기)
+  const old = await env.DATA.get('state', 'json');
+  if (!old || old.result !== result) await env.DATA.put('state', JSON.stringify({ result, since: now }));
+  return result;
+}
+
+const SAY = { ok: '정상: 콜지수를 모으고 있어요', 'no-data': '로그인은 됐지만 사이트가 지금 숫자를 안 줘요(집계 중·점검)', 'login-failed': '아이디나 비밀번호를 사이트가 거절했어요', wait: '로그인 실패 뒤 30분 쉬는 중', stopped: '로그인 3번 실패로 멈췄어요', 'site-error': '사이트에 연결하지 못했어요' };
 
 async function same(a, b) {
   const h = async (s) => new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)));
@@ -61,6 +74,11 @@ async function same(a, b) {
 const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
 
 export async function handle(req, env, now) {
+  // 첫 화면: 숫자·계정 정보 없이 상태만(설치 확인용)
+  if (req.method === 'GET' && new URL(req.url).pathname === '/') {
+    const st = await env.DATA.get('state', 'json');
+    return new Response(st ? SAY[st.result] || st.result : '아직 한 번도 안 돌았어요. 3분쯤 뒤에 새로고침하세요', { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
+  }
   const got = (req.headers.get('authorization') || '').replace(/^Bearer /, '');
   if (!env.READ_KEY || env.READ_KEY.length < 20 || !(await same(got, env.READ_KEY))) return json({ error: 'unauthorized' }, 401);
   const p = new URL(req.url).pathname;
@@ -71,10 +89,6 @@ export async function handle(req, env, now) {
   }
   const m = p.match(/^\/day\/(\d{4}-\d{2}-\d{2})$/);
   if (req.method === 'GET' && m) return json({ date: m[1], rows: (await env.DATA.get('d:' + m[1], 'json')) || [] });
-  if (req.method === 'GET' && p === '/status') {
-    const a = (await env.DATA.get('auth', 'json')) || { fails: 0, at: 0 };
-    return json({ loggedIn: !!a.cookie, fails: a.fails, at: a.at, stopped: a.fails >= MAX_FAIL });
-  }
   if (req.method === 'POST' && p === '/retry') { await env.DATA.delete('auth'); return json({ ok: true }); }
   return json({ error: 'not found' }, 404);
 }
