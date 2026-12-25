@@ -11,7 +11,7 @@ P = 개인용, S = 배포용.
 | 지인 리포트 사본 보기(지인에게 보낸 데일리 리포트를 홈 카드·목록으로, riderlog-data `reports/`를 동기화 토큰으로 읽음) | ✓ | - | `FriendReports.kt`, `web/js/settings.js` "지인 리포트 사본" |
 | 배달 미션: 배민 '진행 배달미션'·배달미션 목록 자동 읽기 + 목표 탭 직접 입력. 시간대 안 수락→완료 1건, 보상은 보스·탑에만(수입·시급 제외), 실수령은 3.3%만 | ✓ | ✓ | `Missions.kt`, `web/js/goal.js` "배달 미션" |
 | 이번 주 권 내 수락률·거절 여유 실시간 (운행 화면·알림줄), 시간당 완료(알림줄), 설정 '내 권역' (v112) | ✓ | ✓ | `AcceptRate.kt`, `TrackingService.buildNotif`, `home.js accLine`, `settings.js` |
-| 지사 콜지수·운행 인원 (운행 중 상단바 아이콘·알림, 설정 '지사 콜지수'). 상단바 신뢰도 글자 20↑ `T`·10~19 `N`·10미만 `L`+숫자·끊김 `–`, 알림줄 믿을만함/참고/사람 적음 (v150·153·154) | ✓ | – | `CallIndex.kt`, `TrackingService.buildNotif`, `settings.js callIndexCard`, `worker/callindex*.js` |
+| 지사 콜지수·운행 인원 (운행 중 상단바 아이콘·알림, 설정 '지사 콜지수'). 상단바 신뢰도 글자 20↑ `T`·10~19 `N`·10미만 `L`+숫자·끊김 `–`, 알림줄 믿을만함/참고/사람 적음 (v150·153·154, 지인용은 주소·키 입력한 사람만·하루치 업로드 없음) | ✓ | ✓ | `CallIndex.kt`, `TrackingService.buildNotif`, `settings.js callIndexCard`, `worker/callindex*.js` |
 | 쿠팡이츠 자동 인식 (v85, 금액은 완료 안내에서) | ✓ | ✓ | `CoupangRecognizer.kt` |
 | 배달 앱 화면 기록 (번호·주소·비밀번호·라이더 이름 가림) | ✓ | ✓ | `ScreenReaderService.kt` |
 | 오버레이 버튼(수동 기록·되돌리기) | ✓ | ✓ | `TrackingService.kt` |

@@ -43,7 +43,8 @@ class CallIndexTest {
         assertFalse(CallIndex.on(ctx))
         assertFalse(CallIndex.set(ctx, "http://a.b", "k"))
         assertTrue(CallIndex.set(ctx, "https://a.b/", "k"))
-        assertEquals(!BuildConfig.SHARE, CallIndex.on(ctx))
+        assertTrue(CallIndex.on(ctx)) // 배포용도 주소·키를 넣으면 켜짐
+        if (BuildConfig.SHARE) assertEquals(0, CallIndex.export(ctx, t) { _, _ -> true }) // 하루치 업로드는 개인용만
         assertFalse(CallIndex.stateJson(ctx).contains("\"k\""))
     }
 }

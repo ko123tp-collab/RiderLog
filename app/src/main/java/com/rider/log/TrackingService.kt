@@ -271,7 +271,7 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
         val acc = try { AcceptRate.line(AcceptRate.live(this)) } catch (e: Exception) { "" }
         // 실험 퀘스트 안내 한 줄은 10분 동안 알림 본문 맨 위에
         val exp = expLine?.takeIf { System.currentTimeMillis() < expLineUntil }
-        // 지사 콜지수 (2026-12-25 마스터, 개인용): 상단바 아이콘 = 지수, 알림을 내리면 인원까지
+        // 지사 콜지수 (2026-12-25 마스터): 상단바 아이콘 = 지수, 알림을 내리면 인원까지
         val ci = if (CallIndex.on(this)) CallIndex.poll(this) else null
         val ciLine = if (CallIndex.on(this)) CallIndex.line(ci, System.currentTimeMillis()) else ""
         val b = Notification.Builder(this, CHANNEL)

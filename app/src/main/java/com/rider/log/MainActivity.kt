@@ -899,7 +899,7 @@ class MainActivity : Activity() {
             }
         }
 
-        // ---------- 지사 콜지수 (개인용) ----------
+        // ---------- 지사 콜지수 ----------
 
         @JavascriptInterface
         fun callIndexState(): String = CallIndex.stateJson(this@MainActivity)

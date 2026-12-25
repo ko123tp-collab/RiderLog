@@ -16,8 +16,8 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * 지사 콜지수 (2026-12-25 마스터, 개인용만): 수집 Worker(worker/callindex.js)가 3분마다 모은 숫자를 운행 중에만 읽어
- * 상단바 아이콘 = 지수, 알림을 내리면 지수·운행 인원. 하루치는 riderlog-data index/날짜.json 으로(Sync).
+ * 지사 콜지수 (2026-12-25 마스터, 12/26부터 배포용도 — 주소·키를 넣은 사람만): 수집 Worker(worker/callindex.js)가 3분마다 모은 숫자를 운행 중에만 읽어
+ * 상단바 아이콘 = 지수, 알림을 내리면 지수·운행 인원. 하루치는 개인용만 riderlog-data index/날짜.json 으로(Sync).
  */
 object CallIndex {
     private const val PREFS = "callidx"
@@ -30,7 +30,7 @@ object CallIndex {
     @Volatile private var polledAt = 0L
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-    fun on(ctx: Context) = !BuildConfig.SHARE && !prefs(ctx).getString("url", "").isNullOrBlank() && !prefs(ctx).getString("key", "").isNullOrBlank()
+    fun on(ctx: Context) = !prefs(ctx).getString("url", "").isNullOrBlank() && !prefs(ctx).getString("key", "").isNullOrBlank()
 
     fun stateJson(ctx: Context): String = JSONObject()
         .put("url", prefs(ctx).getString("url", "")).put("hasKey", !prefs(ctx).getString("key", "").isNullOrBlank()).toString()
@@ -105,7 +105,7 @@ object CallIndex {
 
     /** 최근 근무일의 하루치를 올림. 끝난 날은 한 번만. 콜지수 때문에 본 동기화가 실패하면 안 되니 부르는 쪽에서 감쌈 */
     fun export(ctx: Context, now: Long, put: (String, ByteArray) -> Boolean): Int {
-        if (!on(ctx)) return 0
+        if (BuildConfig.SHARE || !on(ctx)) return 0
         val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.KOREA)
         val done = HashSet(prefs(ctx).getStringSet("done", emptySet()) ?: emptySet())
         var n = 0
