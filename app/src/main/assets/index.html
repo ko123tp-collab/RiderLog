@@ -689,6 +689,7 @@ function renderCams() {
 }
 const DIRS = ['북', '북동', '동', '남동', '남', '남서', '서', '북서'];
 function camDirText(c) {
+  if (c.fixedDir && c.dir != null) return '<span style="color:var(--ok)">공식 단속 방향 · ' + DIRS[Math.round(c.dir / 45) % 8] + '쪽으로 갈 때만 알림</span>';
   if (c.dir != null) return '<span style="color:var(--ok)">' + DIRS[Math.round(c.dir / 45) % 8] + '쪽으로 갈 때만 알림</span>';
   if (c.center) return '<span class="warn">도로 중앙 같아요 · 양방향 알림</span>';
   if (c.passes) return '방향 학습 중 (' + c.passes + '번 지나감' + (c.both ? '' : ', 반대 방향 기록 필요') + ')';

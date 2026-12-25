@@ -19,6 +19,7 @@ import kotlin.math.sqrt
 /**
  * 모든 기록은 폰 안의 SQLite 파일 하나에 저장된다.
  * 버전 5: events.app ('baemin' | 'coupang' | NULL=미확인). 버전 4 이하에서 올릴 때는 먼저 파일 백업.
+ * 버전 6: 카메라 공식 좌표·단속 방향 보정(2026-10-20 경찰청 표준데이터). cam_fixed_dir 표 추가, 이름 기준 보정.
  * version 이 5보다 작게 열린 경우(백업 실패로 업그레이드를 미룬 경우) app 칸이 없으므로 쓰지 않는다.
  */
 class Db private constructor(ctx: Context, private val ver: Int) : SQLiteOpenHelper(ctx, "rider.db", null, ver) {
@@ -30,7 +31,7 @@ class Db private constructor(ctx: Context, private val ver: Int) : SQLiteOpenHel
     val appReady: Boolean get() = hasApp
 
     companion object {
-        const val VERSION = 5
+        const val VERSION = 6
 
         @Volatile
         private var inst: Db? = null
@@ -198,6 +199,10 @@ class Db private constructor(ctx: Context, private val ver: Int) : SQLiteOpenHel
             // 기존 행은 채우지 않는다 (NULL = 업데이트 전 기록, 플랫폼 미확인)
             db.execSQL("ALTER TABLE events ADD COLUMN app TEXT")
         }
+        if (oldVersion < 6) {
+            // 공식 좌표·단속 방향 일회성 보정 (이름 기준). 없는 이름은 건너뜀.
+            applyCameraFixes(db)
+        }
     }
 
     // ---------- 후면 단속 카메라 ----------
@@ -250,6 +255,53 @@ class Db private constructor(ctx: Context, private val ver: Int) : SQLiteOpenHel
             cv.put("speed", speed)
             cv.put("confirmed", 0)
             db.insert("cameras", null, cv)
+        }
+        applyCameraFixes(db)
+    }
+
+    /** 공식 좌표 + A→B 단속 방향(°, 없으면 null = 좌표만 보정). dir=null 이면 방향은 자동 학습에 맡긴다. */
+    private data class CamFix(val name: String, val lat: Double, val lng: Double, val dir: Int?)
+
+    /**
+     * 2026-10-20 경찰청 전국무인교통단속카메라 표준데이터로 맞춘 공식 좌표·단속 방향.
+     * 이름으로 찾아 고치므로 시드(새 설치·지인 앱)와 기존 폰 모두에 같은 값이 들어간다.
+     * 방향은 부채꼴(±60°) 기준이라 반대 방향은 안 울린다. 못 맞춘 13대는 손대지 않는다(현장 확인용).
+     */
+    private val cameraFixes = listOf(
+        CamFix("매헌지하차도 (코스트코 양재점 앞)", 37.460863, 127.036653, null),
+        CamFix("강남대로 양재역 남쪽", 37.478612, 127.038201, 171),
+        CamFix("남부터미널역 사거리", 37.485098, 127.015951, null),
+        CamFix("효령로 국제전자센터 북쪽", 37.485309, 127.017888, 134),
+        CamFix("남부순환로 서울연구원 앞", 37.482653, 127.021372, 284),
+        CamFix("서초3동 SC제일은행 앞", 37.487241, 127.010109, null),
+        CamFix("서이초등학교 서쪽", 37.49151, 127.025029, null),
+        CamFix("방배본동 주민센터 남쪽", 37.491454, 126.987053, null),
+        CamFix("방배1동 주민센터 앞", 37.483445, 126.996206, 156),
+        CamFix("방배역 북쪽", 37.48095, 126.99637, null),
+        CamFix("방배 2호선 남쪽 (동덕여고 서쪽)", 37.475468, 126.987586, 264),
+        CamFix("잠원동 라이프미성2차 앞", 37.522752, 127.020119, null),
+        CamFix("신반포2차 앞 (반포한강공원 방향)", 37.507807, 126.999576, 142),
+        CamFix("서초소방서 앞", 37.49827, 126.991416, 222),
+        CamFix("학동초등학교 앞", 37.512702, 127.042794, 165),
+        CamFix("대치4동 (선릉역 남쪽)", 37.501419, 127.053082, null),
+        CamFix("개포주공6단지 앞", 37.486491, 127.068674, 145),
+        CamFix("써밋옆", 37.502429, 127.023484, 147)
+    )
+
+    private fun applyCameraFixes(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS cam_fixed_dir(cam_id INTEGER PRIMARY KEY, dir INTEGER NOT NULL)")
+        for (fx in cameraFixes) {
+            val cv = ContentValues()
+            cv.put("lat", fx.lat)
+            cv.put("lng", fx.lng)
+            cv.put("confirmed", 1)
+            if (db.update("cameras", cv, "name=?", arrayOf(fx.name)) <= 0) continue
+            if (fx.dir != null) {
+                db.rawQuery("SELECT id FROM cameras WHERE name=?", arrayOf(fx.name)).use { c ->
+                    if (c.moveToFirst())
+                        db.execSQL("INSERT OR REPLACE INTO cam_fixed_dir(cam_id, dir) VALUES(?, ?)", arrayOf<Any>(c.getLong(0), fx.dir))
+                }
+            }
         }
     }
 

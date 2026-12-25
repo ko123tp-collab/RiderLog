@@ -16,7 +16,7 @@ import kotlin.math.sin
  * 양쪽 거리가 비슷하면 '도로 중앙에 찍혔거나 좁은 길' → 양방향 다 알림.
  */
 object CamLearn {
-    class Learn(val dir: Float?, val center: Boolean, val nA: Int, val nB: Int, val distA: Double, val distB: Double, val dirA: Float, val dirB: Float?)
+    class Learn(val dir: Float?, val center: Boolean, val nA: Int, val nB: Int, val distA: Double, val distB: Double, val dirA: Float, val dirB: Float?, val fixed: Boolean = false)
 
     @Volatile
     private var ready = false
@@ -90,6 +90,23 @@ object CamLearn {
             else if (far - close < 8) center = true
             out[id] = Learn(dir, center, a.size, b.size, dA, dB, dirA, dirB)
         }
+        // 공식 단속 방향이 박힌 카메라는 학습 결과를 덮어쓴다 (부채꼴 ±60° 로 고정)
+        for ((id, dir) in fixedDirs(ctx)) {
+            val p = out[id]
+            out[id] = Learn(dir.toFloat(), false, p?.nA ?: 0, p?.nB ?: 0, p?.distA ?: 0.0, p?.distB ?: 0.0, p?.dirA ?: dir.toFloat(), p?.dirB, true)
+        }
+        return out
+    }
+
+    /** 공식 단속 방향(°) override. cam_fixed_dir 표가 없으면 빈 맵. */
+    private fun fixedDirs(ctx: Context): Map<Long, Int> {
+        val out = HashMap<Long, Int>()
+        try {
+            db(ctx).rawQuery("SELECT cam_id, dir FROM cam_fixed_dir", null).use { c ->
+                while (c.moveToNext()) out[c.getLong(0)] = c.getInt(1)
+            }
+        } catch (e: Exception) {
+        }
         return out
     }
 
@@ -103,6 +120,7 @@ object CamLearn {
             o.put("passes", l.nA + l.nB)
             if (l.dir != null) o.put("dir", l.dir.toDouble())
             if (l.center) o.put("center", true)
+            if (l.fixed) o.put("fixedDir", true)
             o.put("both", l.nA > 0 && l.nB > 0)
         }
         return arr.toString()
