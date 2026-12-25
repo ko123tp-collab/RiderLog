@@ -32,8 +32,9 @@ class CallIndexTest {
         assertTrue(line(25).endsWith("· 믿을만함"))   // 20명 이상
         assertTrue(line(15).endsWith("· 참고"))       // 10~19명
         assertTrue(line(7).endsWith("· 사람 적음"))    // 10명 미만
-        // 아이콘 글자: 20↑ T, 10~19 N, 10미만 –
+        // 아이콘 글자: 20↑ T50, 10~19 N50, 10미만 L50, 끊김만 –
         assertNotNull(CallIndex.icon(CallIndex.parse("""{"latest":{"ts":$t,"idx":50,"riders":7,"prev":null}}"""), t))
+        assertNotNull(CallIndex.icon(null, t)) // 끊김
     }
 
     @Test
