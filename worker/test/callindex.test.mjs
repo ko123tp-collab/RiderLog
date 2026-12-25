@@ -47,17 +47,18 @@ test('사이트 장애는 비밀번호 실패로 세지 않고, 로그인 뒤 �
   assert.equal(k, 3);
 });
 test('사이트 요청 모양과 응답 해석 (가짜 서버)', async () => {
-  const real = globalThis.fetch; const seen = []; let ci = { state: 'ready', score: 63, sourceAt: 1000, serverNow: 31_000 }, st = 200, live = true;
+  const real = globalThis.fetch; const seen = []; let ci = { state: 'ready', score: 63, sourceAt: 1000, serverNow: 31_000 }, st = 200, live = true, run = 51;
   globalThis.fetch = async (u, o) => { seen.push([u.pathname + u.search, o.method || 'GET', o.headers, o.body]);
     if (u.pathname === '/api/login') return Response.json(JSON.parse(o.body).password === 'p' ? { ok: true, token: 'tok' } : { ok: false, message: 'x' });
-    return Response.json({ ok: true, data: u.pathname === '/api/call-index' ? ci : { liveReady: live, summary: { runCount: 51 } } }, { status: st }); };
+    return Response.json({ ok: true, data: u.pathname === '/api/call-index' ? ci : { liveReady: live, summary: { runCount: run } } }, { status: st }); };
   try {
     const S = 'https://site.test';
     assert.equal(await login(S, 'i', 'p'), 'tok'); assert.equal(await login(S, 'i', 'no'), null);
     assert.deepEqual(JSON.parse(seen[0][3]), { loginId: 'i', password: 'p' });
     assert.deepEqual(await read(S, 'tok'), { idx: 63, riders: 51 }); assert.equal(seen[2][2].authorization, 'Bearer tok');
-    ci = { ...ci, serverNow: 999_000 }; assert.deepEqual(await read(S, 'tok'), {});
-    ci = { state: 'waiting' }; assert.deepEqual(await read(S, 'tok'), {});
+    ci = { ...ci, serverNow: 999_000 }; assert.match((await read(S, 'tok')).why, /오래된 값 17분/);
+    ci = { state: 'ready', score: '63' }; run = '51'; assert.deepEqual(await read(S, 'tok'), { idx: 63, riders: 51 });
+    ci = { state: 'waiting' }; run = null; assert.equal((await read(S, 'tok')).why, '콜지수 상태 waiting, 점수 없음, 인원 없음');
     st = 401; assert.equal(await read(S, 'tok'), null);
     st = 503; await assert.rejects(read(S, 'tok'));
   } finally { globalThis.fetch = real; }
@@ -91,4 +92,6 @@ test('알람이 안 돌아도 물어보면 바로 가져오고, 연달아 열어
   const bad = { login: async () => { throw new Error('login 503'); } };
   assert.match(await (await handle(req('/'), env(), T2 + 60 * MIN, bad)).text(), /연결하지 못했어요 \(login 503\)/);
   const e3 = env(); e3.SITE_PW = ''; assert.match(await (await handle(req('/'), e3, T2, site)).text(), /빠진 값이 있어요: SITE_PW$/);
+  const e4 = env(); assert.equal(await collect(e4, T2, { login: async () => 't', read: async () => ({ why: '인원 없음' }) }), 'no-data');
+  assert.match(await (await handle(req('/'), e4, T2 + 200 * MIN, { login: async () => 't', read: async () => ({ why: '인원 없음' }) })).text(), /\(인원 없음\)/);
 });
