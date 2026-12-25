@@ -2452,6 +2452,32 @@ def drop_wait_by_block(rows):
     return out
 
 
+def branch_index(src, d):
+    """근무일 d 의 지사 콜지수 index 행 [[ts, 지수, 인원, 지사 누적완료|null], …] (개인용만, 없으면 None)"""
+    if src.get('kind') != 'master':
+        return None
+    o = read_json(os.path.join(src.get('dir', ''), 'index', d.isoformat() + '.json'))
+    if not o:
+        return None
+    rows = o.get('rows') if isinstance(o, dict) else o
+    return rows or None
+
+
+def _branch_window(rows, a, b, pad=1200000):
+    """[a,b] 창의 지사 지표: 평균 지수·인원, 1명당 시간당 완료(±20분 창의 누적완료 양의 증가분 ÷ 인원 ÷ 시간). 인원으로 신뢰도(rel)."""
+    sel = [r for r in rows if a <= r[0] <= b]
+    if not sel:
+        return None
+    riders = round(sum(r[2] for r in sel) / len(sel), 1)
+    win = [r for r in rows if a - pad <= r[0] <= b + pad and len(r) > 3 and r[3] is not None]
+    inc = sum(max(0, win[i][3] - win[i - 1][3]) for i in range(1, len(win)))
+    span_h = (win[-1][0] - win[0][0]) / 3600000 if len(win) >= 2 else 0
+    done_ph = round(inc / riders / span_h, 2) if (riders and span_h > 0) else None
+    return {'idx': round(sum(r[1] for r in sel) / len(sel)), 'riders': riders,
+            'done_per_rider_h': done_ph,
+            'rel': 'high' if riders >= 20 else 'mid' if riders >= 10 else 'low'}
+
+
 def flow_report(src, d, data, atlas, now, value_rows, others=()):
     shifts = _shift_spans(data, now)
     hours = [kst(t).hour for a, b in shifts for t in range(a, b, 600000)]
@@ -2466,6 +2492,7 @@ def flow_report(src, d, data, atlas, now, value_rows, others=()):
     pts = data.get('points') or []
     es = _empty_spans(data, now)
     trips = [t for t in build_trips(data) if t.deliver]
+    brows = branch_index(src, d)
     gaps = []
     for a, b, k in _gaps_of(data, now):
         if (b - a) < 60000:
@@ -2513,6 +2540,10 @@ def flow_report(src, d, data, atlas, now, value_rows, others=()):
             alt.sort(key=lambda r: r['exp_wait_min'])
             here = next((r for r in hist['wait_map'].get(blk, []) if r['dong'] == g['empty_dong']), None)
             g['alternatives'] = {'here': here, 'nearby': alt[:5]}
+        if brows:
+            bw = _branch_window(brows, a, b)
+            if bw:
+                g['branch'] = bw
         gaps.append(g)
     byh = {}
     for o in offers:
@@ -2529,7 +2560,9 @@ def flow_report(src, d, data, atlas, now, value_rows, others=()):
             'over_min': round(sum(g['min'] for g in gaps if g['over']), 1),
             'offers_by_hour': sorted(byh.values(), key=lambda x: x['hour']),
             'deadend': de, 'wait_map': hist['wait_map'], 'honey': hist['honey'], 'drop_wait': drop_wait_by_block(value_rows or []),
+            'branch_day': _branch_window(brows, shifts[0][0], shifts[-1][1]) if (brows and shifts) else None,
             'note': '콜사 = 수락→다음 수락(출근 직후 start·마지막 수락 뒤 end 포함). over = 그 2시간대 본인 최근 28일 간격 p75 초과(end 제외). '
+                    'branch(구간)·branch_day(하루) = 지사 콜지수 index(개인용만): idx 평균 콜지수(진행 배달÷인원×50), riders 평균 운행 인원, done_per_rider_h 지사 1명당 시간당 완료(시장 처리율), rel 신뢰도(high ≥20명·mid 10~19·low <10명 — low면 지수 말고 인원·done_per_rider_h로). 없으면 null. '
                     'offers cls: accepted 받음, rejected_other 갈 만했는데 거름, deadend 데드엔드행, rare 모두 합쳐 거의 안 가는 곳(사당·남현 등), mart 마트·B마트, out_grid 격자 밖, no_decision 결정 없음. '
                     'good = accepted + rejected_other. wait_map = 그 시간대 그 동(행정동)에서 손이 비어 있을 때 갈 만한 콜(=받은 콜)까지 평균 분 = 빈손 분 ÷ 수락 수(최근 60일, 승인된 모든 사람 합산 — 배민·쿠팡 포함). '
                     'deadend·drop_wait도 모든 사람 합산(60일). thr(콜 간격 기준)만 본인 28일. '
