@@ -18,7 +18,7 @@
 
 ## 구조 한눈에
 안드로이드 네이티브(Kotlin) + 화면은 WebView 하나(`assets/index.html`). 기록은 폰 SQLite.
-개인용은 비공개 GitHub 저장소로 직접 업로드, 배포용은 Cloudflare Worker 수신함을 거쳐 업로드.
+개인용은 비공개 GitHub 저장소로 직접 업로드, 배포용은 Cloudflare Worker 수신함을 거쳐 업로드(AI 음성도 같은 Worker의 `/tts`).
 매일 아침 Claude 예약 작업이 기록을 분석해 마스터에게는 브리핑, 지인에게는 리포트 페이지를 만든다.
 자세한 건 `ARCHITECTURE.md`.
 

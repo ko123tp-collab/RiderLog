@@ -4,7 +4,7 @@
 - **Android 네이티브(Kotlin) + WebView 한 장.** `MainActivity`가 `assets/index.html`(`web/` 조각을 `tools/web-build.mjs`로 합친 한 장)을 `https://ko123tp-collab.github.io/` 기준 주소로 띄운다(네이버 지도 인증 도메인 때문).
 - **Bridge:** `MainActivity.Bridge`가 `@JavascriptInterface` 함수 약 117개를 `Android`라는 이름으로 노출. JS에서는 별칭 `A`로 부른다(`A.getData()`, `A.moneyState()` …).
 - **화면(JS):** 전역 함수 + 상태 객체 `st` 하나. `setTab()` → `render()`가 탭별 `renderXxx()`를 부른다. 앱 밖(브라우저)에서 열면 `mockAtlas()`·`mockMoney()` 가짜 데이터로 미리보기.
-- **저장:** 폰 SQLite `rider.db`(버전 6): `shifts`, `stores`, `events`, `points`, `cameras`, `cam_fixed_dir`(카메라 고정 단속 방향°, v6), `cam_pass`(후면 카메라 방향 학습, `CamLearn`이 지연 생성). 가계부·게임·설정은 SharedPreferences. (v5 events.app, v6 cam_fixed_dir + 공식 좌표·방향 일회성 보정 `Db.applyCameraFixes`)
+- **저장:** 폰 SQLite `rider.db`(버전 7): `shifts`, `stores`, `events`, `points`, `cameras`, `cam_fixed_dir`(카메라 고정 단속 방향°, v6), `cam_pass`(후면 카메라 방향 학습, `CamLearn`이 지연 생성). 가계부·게임·설정은 SharedPreferences. (v5 events.app, v6 cam_fixed_dir, v7 카메라 31대 고정 목록 `Db.applyFixedCameras` — 표 모양 변화 없음)
 - **자동 인식:** `ScreenReaderService`(접근성)가 고른 배달 앱 화면을 읽어 `Recognizer`(배민) / `CoupangRecognizer`(쿠팡)에 넘기고, 결과는 `TrackingService`가 `events`에 기록.
 
 ## 2. 두 가지 빌드 (같은 코드)
