@@ -385,6 +385,10 @@ class Db private constructor(ctx: Context, private val ver: Int) : SQLiteOpenHel
         }
     }
 
+    /** 이 운행의 마지막 배달 기록 시각 (없으면 0) */
+    fun lastWorkEvent(id: Long): Long =
+        readableDatabase.rawQuery("SELECT MAX(ts) FROM events WHERE shift_id=? AND type IN ('ACCEPT','ARRIVE','READY','PICKUP','DELIVER')", arrayOf(id.toString())).use { c -> if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else 0L }
+
     fun openShiftStart(): Long? {
         readableDatabase.rawQuery("SELECT start_ts FROM shifts WHERE end_ts IS NULL ORDER BY id DESC LIMIT 1", null).use { c ->
             return if (c.moveToFirst()) c.getLong(0) else null

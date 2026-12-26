@@ -355,7 +355,7 @@ class MainActivity : Activity() {
     private fun stopTracking() {
         if (TrackingService.running) {
             startService(Intent(this, TrackingService::class.java).setAction(TrackingService.ACTION_STOP))
-        }
+        } else TimeGoal.onStop(this)
         db.endShift(System.currentTimeMillis())
         main.postDelayed({ refreshWeb() }, 500)
     }
@@ -451,6 +451,7 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun pauseShift() {
             Secretary.markPause(this@MainActivity)
+            TimeGoal.markPause(this@MainActivity)
             runOnUiThread { stopTracking() }
         }
 
@@ -761,6 +762,18 @@ class MainActivity : Activity() {
 
         @JavascriptInterface
         fun moneySetBoss(json: String) = Money.setBoss(this@MainActivity, json)
+
+        // ---------- 시간 목표 · 금액 가리기 (2026-12-26) ----------
+
+        @JavascriptInterface
+        fun timeState(): String = try { TimeGoal.json(this@MainActivity) } catch (e: Exception) { "{}" }
+
+        @JavascriptInterface
+        fun timeHide(on: Boolean) { TimeGoal.setHide(this@MainActivity, on); TrackingService.instance?.refreshNow() }
+
+        /** 일시 정지 상태에서 그대로 퇴근 */
+        @JavascriptInterface
+        fun timeFinish() = TimeGoal.finish(this@MainActivity)
 
         // ---------- 배달 미션 ----------
 

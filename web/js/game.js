@@ -89,10 +89,10 @@ function renderAdv() {
   h += '<div class="card game"><div style="position:relative;z-index:1">';
   if (t.floors) {
     const top = t.gross >= t.boss;
-    const cu = t.count ? '건' : '원';
-    h += '<div style="font-size:12px;opacity:.75">🗼 오늘의 탑 · ' + (t.count ? '한 층 5건 (건수 목표)' : '한 층 1만 원 (실수령 기준)') + '</div>' +
+    const cu = t.count ? '건' : '원', nt = v => t.time ? tmDur(v) : num(v) + cu;
+    h += '<div style="font-size:12px;opacity:.75">🗼 오늘의 탑 · ' + (t.time ? '한 층 30분 (시간 목표)' : t.count ? '한 층 5건 (건수 목표)' : '한 층 1만 원 (실수령 기준)') + '</div>' +
       '<div style="font-size:34px;font-weight:900;letter-spacing:-1px">' + (top ? '👑 꼭대기' : t.cur + ' <small style="font-size:18px;opacity:.7">/ ' + t.floors + '층</small>') + (t.sky ? ' <small style="font-size:16px">☁️ 하늘 ' + t.sky + '층</small>' : '') + '</div>' +
-      '<div style="font-size:13px;opacity:.85;margin-top:2px">' + (top ? (t.count ? '오늘 목표 건수 달성! 지금부터는 하늘층이에요' : (appInfo().share ? '오늘 보스 처치! 지금부터는 하늘층(보너스)이에요' : '오늘 보스 처치! 지금부터는 하늘층(저축·보너스)이에요')) : '다음 층까지 <b>' + num(t.toNext) + cu + '</b> · 꼭대기까지 ' + num(t.boss - t.gross) + cu) + '</div>';
+      '<div style="font-size:13px;opacity:.85;margin-top:2px">' + (top ? (t.time ? '오늘 할 일 끝! 이제 언제 들어가도 괜찮아요' : t.count ? '오늘 목표 건수 달성! 지금부터는 하늘층이에요' : (appInfo().share ? '오늘 보스 처치! 지금부터는 하늘층(보너스)이에요' : '오늘 보스 처치! 지금부터는 하늘층(저축·보너스)이에요')) : '다음 층까지 <b>' + nt(t.toNext) + '</b> · 꼭대기까지 ' + nt(t.boss - t.gross)) + '</div>';
     h += '<div class="tower">';
     // 아래층부터 위로 (각 줄은 왼쪽→오른쪽으로 올라감)
     for (let r = Math.ceil(t.floors / 5) - 1; r >= 0; r--) for (let c = 0; c < 5; c++) {
@@ -101,11 +101,11 @@ function renderAdv() {
       const done = f <= t.cur, cp = f === t.cp1 || f === t.cp2, now = f === t.cur + 1 && !top;
       h += '<i class="' + (done ? 'on' : '') + (now ? ' now' : '') + '">' + (f === t.floors ? '👑' : cp ? '⛳' : '<small style="opacity:.6">' + f + '</small>') + '</i>';
     }
-    h += '</div><div style="font-size:11px;opacity:.7;margin-top:6px">⛳ 체크포인트 ' + t.cp1 + '층 · ' + t.cp2 + '층 — 여기까지 오르면 그만큼은 오늘 확보</div>';
+    h += '</div><div style="font-size:11px;opacity:.7;margin-top:6px">⛳ 체크포인트 ' + t.cp1 + '층 · ' + t.cp2 + '층' + (t.time ? '' : ' — 여기까지 오르면 그만큼은 오늘 확보') + '</div>';
   } else h += '<div style="font-size:12px;opacity:.75">🗼 오늘의 탑</div><div style="font-size:22px;font-weight:900;margin-top:4px">오늘은 탑이 없어요</div><div style="font-size:13px;opacity:.8">휴무일이거나 아직 오늘 목표가 안 잡혔어요. 번 만큼 다 보너스예요!</div>';
   h += '</div></div>';
   // 보스 조작 · 랭크 · 주간 레이드 (돈 탭에서 옮겨 옴)
-  try { const C = moneyCtx(); st.mc = C; if (C.work) h += bossCtl(C) + rankCard(C); h += weekCard(C); } catch (e) {}
+  try { const C = moneyCtx(); st.mc = C; if (C.work) h += bossCtl(C) + rankCard(C); if (!moneyHidden()) h += weekCard(C); } catch (e) {}
   // 콜사 · 계약
   const ct = a.contract || {};
   if (a.idle >= 0 || ct.leftMs != null) {
@@ -118,7 +118,8 @@ function renderAdv() {
   h += '<div class="card"><h2>오늘의 모험</h2><div class="grid">' +
     stat('지금 콤보', (a.combo || 0) + '콤보', '오늘 최고 ' + (a.bestCombo || 0)) + stat('콜사 돌파', (a.breaks || 0) + '번', a.maxDrought ? '최장 ' + a.maxDrought + '분' : '15분 넘게 버티고 잡기') +
     stat('20분 계약', ct.won ? '승리 🎉' : ct.over ? '정당한 퇴근' : (ct.count ? '진행' : '없음'), '집 1.5km 안 · 하루 2번') + '</div>';
-  if (a.grades && a.grades.length) {
+  if (moneyHidden()) h += '<div class="muted" style="font-size:12px;margin-top:10px">⏱️ 시간 성적표는 금액 가리기를 풀면 보여요.</div>';
+  else if (a.grades && a.grades.length) {
     h += '<div style="font-weight:800;margin:14px 0 6px">⏱️ 시간 성적표</div><div class="row" style="flex-wrap:wrap;gap:6px">' +
       a.grades.map(x => '<span class="gchip"><b style="color:' + GCOL[x.g] + '">' + x.g + '</b> ' + x.h + '시 · ' + num(dispMode() === 'net' ? Math.round(netOf(x.amt, x.n, curFee())) : x.amt) + '원 · ' + x.n + '건</span>').join('') + '</div>' +
       '<div class="muted" style="font-size:11px;margin-top:6px">S 2만 5천 이상 · A 1만 8천 · B 1만 2천 · C 그 아래 (40분 넘게 운행한 시간만)</div>';

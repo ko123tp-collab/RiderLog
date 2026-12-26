@@ -61,6 +61,7 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
         fun overlayEnabled(ctx: android.content.Context): Boolean =
             ctx.getSharedPreferences("app", android.content.Context.MODE_PRIVATE).getBoolean("overlay", false)
         private const val CHANNEL = "tracking"
+        private const val STILL_ID = 3
 
         @Volatile
         var running = false
@@ -146,9 +147,11 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
             return START_NOT_STICKY
         }
         shiftId = open ?: db.startShift(System.currentTimeMillis())
+        try { TimeGoal.onStart(this, shiftId, db.openShiftStart() ?: System.currentTimeMillis(), open == null) } catch (e: Exception) {}
         if (!running) {
             running = true
             instance = this
+            stillSince = System.currentTimeMillis(); stillAt = null; stillSentAt = 0L
             baeminSeen = getSharedPreferences("app", MODE_PRIVATE).getLong("bmShift", -1L) == shiftId
             db.purgeDropAddresses()
             alerter = Alerter(this)
@@ -217,6 +220,8 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
         if (!test) main.postDelayed({ Share.runAsync(applicationContext) }, 3000) // 운행 종료 기록 반영 뒤 공유
         alerter?.shutdown()
         alerter = null
+        clearStill()
+        try { TimeGoal.onStop(this) } catch (e: Exception) {} // 퇴근이면 금액 가리기가 풀려 마무리 인사에 금액이 나옴
         // 비서 마무리 인사 (따로 음성을 잠깐 띄워서 말하고 정리)
         try {
             val bye = if (test) (if (Secretary.level(this) > 0) "테스트 운행이라 기록은 안 남길게요, 마스터." else null) else Secretary.endLine(this)
@@ -268,7 +273,7 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
         )
         val r = try { Money.raid(this) } catch (e: Exception) { null }
         // 이번 주 권 내 수락률·시간당 완료 (2026-12-09): 알림 머리줄에 늘 보이게
-        val acc = try { AcceptRate.line(AcceptRate.live(this)) } catch (e: Exception) { "" }
+        val acc = try { AcceptRate.line(AcceptRate.live(this), !TimeGoal.isMode(this)) } catch (e: Exception) { "" }
         // 실험 퀘스트 안내 한 줄은 10분 동안 알림 본문 맨 위에
         val exp = expLine?.takeIf { System.currentTimeMillis() < expLineUntil }
         // 지사 콜지수 (2026-12-25 마스터): 상단바 아이콘 = 지수, 알림을 내리면 인원까지
@@ -307,6 +312,44 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
 
     @Volatile private var expLine: String? = null
     @Volatile private var expLineUntil = 0L
+
+    fun refreshNow() = refreshNotif()
+
+    // ---------------- 운행 끄는 걸 잊었을 때 (2026-12-26 마스터: 20분) ----------------
+    // 20분 동안 100m 넘게 움직이지 않았고 배달 기록도 없으면 알림을 한 번. 자동으로 끄지는 않는다.
+    @Volatile private var stillSince = 0L
+    @Volatile private var stillAt: Location? = null
+    @Volatile private var stillSentAt = 0L
+
+    private fun onMoved(loc: Location) {
+        if (loc.hasAccuracy() && loc.accuracy > 60) return
+        val a = stillAt
+        if (a != null && loc.distanceTo(a) <= 100f) return
+        stillAt = loc
+        if (a == null) return
+        stillSince = System.currentTimeMillis()
+        if (stillSentAt > 0) clearStill()
+    }
+
+    private fun clearStill() {
+        stillSentAt = 0L
+        try { getSystemService(NotificationManager::class.java)?.cancel(STILL_ID) } catch (e: Exception) {}
+    }
+
+    private fun stillCheck() {
+        val now = System.currentTimeMillis()
+        val lastEv = db.lastWorkEvent(shiftId)
+        if (stillSentAt > 0) { if (lastEv > stillSentAt) clearStill(); return }
+        if (now - maxOf(stillSince, lastEv) < TimeGoal.STILL_MS) return
+        stillSentAt = now
+        val nm = getSystemService(NotificationManager::class.java) ?: return
+        nm.createNotificationChannel(NotificationChannel("remind", "운행 알림", NotificationManager.IMPORTANCE_HIGH))
+        val pi = PendingIntent.getActivity(this, 8, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val t = "20분 동안 움직임도 배달 기록도 없어요. 쉬는 중이면 일시 정지를 눌러 주세요"
+        nm.notify(STILL_ID, Notification.Builder(this, "remind").setSmallIcon(R.drawable.ic_stat_r).setContentTitle("아직 운행 중이세요?")
+            .setContentText(t).setStyle(Notification.BigTextStyle().bigText(t)).setContentIntent(pi).setAutoCancel(true).build())
+    }
 
     private fun refreshNotif() {
         if (!running) return
@@ -368,6 +411,7 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
             prev.provider == LocationManager.GPS_PROVIDER && loc.time - prev.time < 15000
         ) return
         lastLoc = loc
+        try { onMoved(loc) } catch (e: Exception) {}
         val now = System.currentTimeMillis()
         if (now - lastPointTs >= 4000) {
             lastPointTs = now
@@ -389,6 +433,8 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
             Thread {
                 try { Adventure.poll(this@TrackingService) } catch (e: Exception) {}
                 try { Secretary.poll(this@TrackingService) } catch (e: Exception) {}
+                try { timeCheck() } catch (e: Exception) {}
+                try { stillCheck() } catch (e: Exception) {}
                 // 실험 퀘스트: 외곽 콜사 안내는 한 번만, 음성(음성 안내가 켜져 있을 때) + 알림줄 (2026-12-17)
                 try {
                     Experiment.poll(this@TrackingService) { voice, line ->
@@ -452,6 +498,13 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
             updateHandle()
             if (type != "OFFER" && !research) gameCheck()
         }
+    }
+
+    /** 시간 목표 음성: 비서가 켜져 있으면 멈췄을 때, 꺼져 있으면 바로 */
+    private fun timeCheck() {
+        val t = TimeGoal.check(this, Adventure.holdingNow(this)) ?: return
+        refreshNotif()
+        if (Secretary.level(this) > 0) Secretary.enqueueRaw(t) else main.post { if (running) alerter?.speak(t) }
     }
 
     /** 퀘스트·레벨 확인 후 달성하면 음성으로 축하 */

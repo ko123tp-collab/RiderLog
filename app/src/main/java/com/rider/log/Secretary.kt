@@ -190,12 +190,17 @@ object Secretary {
         val day = Money.dayKey(now)
         val gross = Money.dayGross(ctx, day)
         val v = HashMap<String, String>()
+        // 시간 목표·금액 가리기(2026-12-26): 값을 안 넣으면 그 값이 든 대사는 저절로 안 골라진다
+        val hide = TimeGoal.hidden(ctx)
+        val time = TimeGoal.isMode(ctx)
+        if (hide) return v
         v["gross"] = kw(gross)
         v["count"] = "${count(ctx, now)}"
         val hoursMs = Money.workMs(ctx, day)
-        v["hours"] = dur(hoursMs)
+        if (!time) v["hours"] = dur(hoursMs)
         val pace = if (hoursMs > 15 * 60_000L && gross > 0) gross * 3600_000.0 / hoursMs else 0.0
         if (pace > 0) v["pace"] = kw(Math.round(pace / 100) * 100)
+        if (time) return v
         val nextM = (gross / 20000 + 1) * 20000
         v["next"] = kw(nextM)
         val bj = try { JSONObject(Money.prefsBoss(ctx) ?: "{}") } catch (e: Exception) { JSONObject() }
@@ -365,7 +370,7 @@ object Secretary {
 
         // 오래 달림 (3시간부터 1시간마다)
         val h = (hoursMs / 3600_000L).toInt()
-        if (h >= 3 && !said(ctx, "h$h")) enqueue("long_drive", 2, mapOf("hours" to dur(h * 3600_000L)))
+        if (h >= 3 && !said(ctx, "h$h")) enqueue("long_drive", 2, if (TimeGoal.isMode(ctx)) emptyMap() else mapOf("hours" to dur(h * 3600_000L))) // 시간 목표면 몇 시간째인지는 말하지 않음
 
         // 새벽, 피크
         val cal = Calendar.getInstance()
@@ -470,6 +475,7 @@ object Secretary {
         if (BuildConfig.SHARE || level(ctx) == 0) return null
         if (System.currentTimeMillis() - prefs(ctx).getLong("pauseAt", 0L) < 60_000L) return PAUSE_LINES.random()
         val base = try { line(ctx, "end", vars(ctx)) } catch (e: Exception) { null }
+        if (TimeGoal.isMode(ctx)) return base // 시간 목표: 퇴근 뒤엔 돈 이야기를 더 얹지 않음
         return listOfNotNull(base, saveTomorrow(ctx)).joinToString(" ").ifBlank { null }
     }
 
@@ -489,8 +495,13 @@ object Secretary {
         val v = vars(ctx)
         val sb = StringBuilder()
         sb.append(try { line(ctx, "status_lead", v) } catch (e: Exception) { null } ?: "지금 상황이에요.")
-        sb.append(" 지금 ${v["gross"]}, ${v["count"]}건이에요.")
+        if (v["gross"] != null) sb.append(" 지금 ${v["gross"]}, ${v["count"]}건이에요.")
+        val tg = TimeGoal.cur(ctx)
         when {
+            tg != null -> {
+                if (v["pace"] != null) sb.append(" 시간당 ${v["pace"]}이에요.")
+                sb.append(if (tg.win) " 오늘 할 일은 다 하셨어요." else " 퇴근까지 ${dur(tg.leftMin * 60_000L)} 남았어요.")
+            }
             v["left"] != null -> {
                 sb.append(" 보스까지 ${v["left"]} 남았어요.")
                 if (v["pace"] != null && v["eta"] != null) sb.append(" 시간당 ${v["pace"]} 페이스라 약 ${v["eta"]} 더 하면 돼요.")

@@ -764,6 +764,7 @@ object Money {
     // 목표 금액은 화면(index.html)이 계산해서 넘겨 줌 (배민 앱 금액 기준 bossG/goalG/essG).
     // 여기서는 오늘 번 돈과 비교해서 페이즈 음성·상단 알림·경험치·보상 금고를 처리한다.
 
+    @Synchronized
     fun setBoss(ctx: Context, json: String) {
         val p = prefs(ctx)
         p.edit().putString("boss", json).apply()
@@ -772,13 +773,18 @@ object Money {
             if (j.has("rate")) p.edit().putFloat("feeRate", j.optDouble("rate", 0.04).toFloat()).apply()
             val day = j.optString("day")
             val log = try { JSONObject(p.getString("bossLog", "{}")) } catch (e: Exception) { JSONObject() }
-            if (day.isNotEmpty() && j.optInt("bossG") <= 0 && log.has(day)) {
+            // 시간 목표(2026-12-26): 금액 보스가 0이어도(고정비 없는 지인 등) 목표 시간이 있으면 기록함
+            val tm = if (j.optString("mode") == "time" && j.optBoolean("work", true)) j.optInt("timeTarget") else 0
+            if (day.isNotEmpty() && j.optInt("bossG") <= 0 && tm <= 0 && log.has(day)) {
                 log.remove(day) // 휴무로 바꾼 날은 기록에서 뺌
                 p.edit().putString("bossLog", log.toString()).apply()
             }
-            if (day.isNotEmpty() && j.optInt("bossG") > 0) {
-                val w = j.optBoolean("weak")
-                log.put(day, JSONObject().put("g", if (w) j.optInt("essG") else j.optInt("bossG")).put("G", if (w) j.optInt("essG") else j.optInt("goalG")).put("e", j.optInt("essG")).put("w", w).put("u", "net"))
+            if (day.isNotEmpty() && (j.optInt("bossG") > 0 || tm > 0)) {
+                val w = j.optBoolean("weak") && tm <= 0
+                val ct = log.optJSONObject(day)?.optBoolean("ct") == true
+                val en = JSONObject().put("g", if (w) j.optInt("essG") else j.optInt("bossG")).put("G", if (w) j.optInt("essG") else j.optInt("goalG")).put("e", j.optInt("essG")).put("w", w).put("u", "net")
+                if (tm > 0) { en.put("tm", tm); if (ct) en.put("ct", true) }
+                log.put(day, en)
                 // 70일 넘은 기록 정리
                 val old = dayKey(System.currentTimeMillis() - 70 * 24 * 3600_000L)
                 val ks = ArrayList<String>(); for (k in log.keys()) if (k < old) ks.add(k)
@@ -787,6 +793,24 @@ object Money {
             }
         } catch (e: Exception) {
         }
+    }
+
+    /** 근무일 시작 시각 (06:00) */
+    fun dayFrom(day: String): Long = keyToCal(day).timeInMillis
+
+    private fun bossLogRaw(ctx: Context): JSONObject = try { JSONObject(prefs(ctx).getString("bossLog", "{}") ?: "{}") } catch (e: Exception) { JSONObject() }
+
+    /** 그날의 시간 목표(분). 시간 목표가 아닌 날은 0 */
+    fun timeTarget(ctx: Context, day: String): Long = bossLogRaw(ctx).optJSONObject(day)?.optLong("tm") ?: 0L
+
+    /** 계약 퇴근 표시 (시간 목표인 날만) */
+    @Synchronized
+    fun markContract(ctx: Context, day: String, on: Boolean) {
+        val log = bossLogRaw(ctx)
+        val e = log.optJSONObject(day) ?: return
+        if (e.optLong("tm") <= 0 || e.optBoolean("ct") == on) return
+        if (on) e.put("ct", true) else e.remove("ct")
+        prefs(ctx).edit().putString("bossLog", log.toString()).apply()
     }
 
     /** 30분 스프린트 시작 */
@@ -880,9 +904,44 @@ object Money {
 
     private fun won(n: Long) = "%,d".format(n)
 
-    /** 상단 알림바 내용 */
+    /** 상단 알림바 내용: 목표 + 미션(2026-12-26). 미션 중엔 접힌 줄에 미션이 먼저 보인다 */
     fun raid(ctx: Context): Raid {
         val now = System.currentTimeMillis()
+        val hide = TimeGoal.hidden(ctx)
+        val mv = try { MissionLive.view(ctx, now, hide) } catch (e: Exception) { MissionLive.View(emptyList(), null) }
+        val s = TimeGoal.cur(ctx, now)
+        if (s != null) {
+            val lead = TimeGoal.lead(s, now)
+            val rows = ArrayList<String>()
+            if (mv.lines.isEmpty()) rows.add(lead) else { rows.addAll(mv.lines); if (!s.win) rows.add("${TimeGoal.clock(now + s.leftMs)} 퇴근 예상") }
+            mv.next?.let { rows.add(it) }
+            if (!hide) rows.add(todayLine(ctx, now))
+            val t = Adventure.Tower.time(s.target, s.doneMin)
+            return Raid(TimeGoal.title(s), mv.lines.firstOrNull() ?: lead, rows.joinToString("\n"), t.floors, t.cur)
+        }
+        val r = if (hide) Raid("Rider Log · 운행 중", "금액을 가리고 달리는 중이에요", "금액을 가리고 달리는 중이에요", 0, 0) else raidGoal(ctx, now)
+        val extra = mv.lines + listOfNotNull(mv.next)
+        if (extra.isEmpty()) return r
+        return Raid(r.title, mv.lines.firstOrNull() ?: r.text, extra.joinToString("\n") + "\n" + r.big, r.max, r.prog)
+    }
+
+    /** 오늘 시급(실수령, 미션 보상 제외). 15분 안 됐거나 번 게 없으면 0 */
+    private fun hourPay(ctx: Context, day: String): Long {
+        val h = workMs(ctx, day) / 3600_000.0
+        val g = dayGross(ctx, day)
+        return if (h >= 0.25 && g > 0) Math.round(g / h / 100.0) * 100 else 0L
+    }
+
+    /** "오늘 26건 · 105,000원 · 시간당 4.7건 · 19,100원" */
+    private fun todayLine(ctx: Context, now: Long): String {
+        val today = dayKey(now)
+        val n = dayCount(ctx, today)
+        val h = workMs(ctx, today) / 3600_000.0
+        val pay = hourPay(ctx, today)
+        return "오늘 ${n}건 · ${won(dayBoss(ctx, today))}원" + (if (h >= 0.25 && n > 0) " · 시간당 ${"%.1f".format(n / h)}건" + (if (pay > 0) " · ${won(pay)}원" else "") else "")
+    }
+
+    private fun raidGoal(ctx: Context, now: Long): Raid {
         val today = dayKey(now)
         val mBonus = Missions.bonusNet(ctx, today)
         val gross = dayGross(ctx, today) + mBonus
@@ -890,8 +949,10 @@ object Money {
         val j = try { JSONObject(prefs(ctx).getString("boss", null) ?: "{}") } catch (e: Exception) { JSONObject() }
         countGoal(j, today)?.let { ct ->
             val t = Adventure.Tower.count(ct, n)
-            return if (n < ct) Raid("🗼 ${t.cur} / ${t.floors}층 · 보스까지 ${ct - n}건", "오늘 ${n}건 / 목표 ${ct}건 · ${won(gross)}원", "보스까지 ${ct - n}건 · 다음 층까지 ${t.toNext}건\n오늘 ${n}건 · ${won(gross)}원", t.floors, t.cur)
-            else Raid("🏆 목표 ${ct}건 달성!", "오늘 ${n}건 · ${won(gross)}원", "목표 ${ct}건 달성! 오늘 ${n}건 · ${won(gross)}원", t.floors, t.floors)
+            val pay = hourPay(ctx, today)
+            val pt = if (pay > 0) " · 시간당 ${won(pay)}원" else ""
+            return if (n < ct) Raid("🗼 ${t.cur} / ${t.floors}층 · 보스까지 ${ct - n}건", "오늘 ${n}건 / 목표 ${ct}건 · ${won(gross)}원$pt", "보스까지 ${ct - n}건 · 다음 층까지 ${t.toNext}건\n오늘 ${n}건 · ${won(gross)}원$pt", t.floors, t.cur)
+            else Raid("🏆 목표 ${ct}건 달성!", "오늘 ${n}건 · ${won(gross)}원$pt", "목표 ${ct}건 달성! 오늘 ${n}건 · ${won(gross)}원$pt", t.floors, t.floors)
         }
         if (j.optString("day") != today || j.optInt("bossG") <= 0) {
             return Raid("Rider Log · 운행 중", "오늘 ${won(gross)}원 · ${n}건", "오늘 ${won(gross)}원 · ${n}건\n앱을 한 번 열면 오늘의 보스가 잡혀요", 0, 0)
@@ -962,6 +1023,7 @@ object Money {
         val now = System.currentTimeMillis()
         val today = dayKey(now)
         val j = try { JSONObject(p.getString("boss", null) ?: return null) } catch (e: Exception) { return null }
+        if (j.optString("mode") == "time") return null // 시간 목표: 음성은 TimeGoal.check 가 (절반·1시간 남음·완료)
         val ct = countGoal(j, today)
         if (ct != null) {
             // 건수 모드: 처치는 건수로 한 번만 (금액 보스 계산은 화면에서 계속 돎)
@@ -1013,6 +1075,7 @@ object Money {
         val log = try { JSONObject(p.getString("bossLog", "{}")) } catch (e: Exception) { return xp }
         for (k in log.keys()) {
             val e = log.optJSONObject(k) ?: continue
+            if (e.optLong("tm") > 0) { if (TimeGoal.doneMs(ctx, k) >= e.optLong("tm") * 60_000L) xp += 5000; continue }
             val g = if (e.optString("u") == "net") dayBoss(ctx, k) else dayRaw(ctx, k)
             val boss = e.optInt("g")
             if (boss <= 0) continue
@@ -1027,6 +1090,9 @@ object Money {
         val log = try { JSONObject(prefs(ctx).getString("bossLog", "{}")) } catch (e: Exception) { JSONObject() }
         // 예전 기록(배민 앱 기준으로 잡은 보스)은 배민 앱 금액과, 새 기록은 실수령과 비교
         for (k in log.keys()) log.optJSONObject(k)?.let { it.put("gross", if (it.optString("u") == "net") dayGross(ctx, k) else dayRaw(ctx, k)) }
+        // 시간 목표인 날: 탄 시간과, 아직 근무 중인 날인지(6시를 넘긴 근무를 '놓침'으로 세지 않게)
+        val on = if (TimeGoal.active(ctx)) TimeGoal.day(ctx) else ""
+        for (k in log.keys()) log.optJSONObject(k)?.let { if (it.optLong("tm") > 0) { it.put("tms", TimeGoal.doneMs(ctx, k)); if (k == on) it.put("on", true) } }
         return log
     }
 

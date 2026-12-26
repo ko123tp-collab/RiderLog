@@ -666,20 +666,38 @@ function applyThemeClass() {
   document.documentElement.classList.toggle('dark', dark);
 }
 function setThemeMode(m) { if (A.setTheme) A.setTheme(m); applyThemeClass(); render(); }
-function startShift() { try { localStorage.removeItem('paused'); } catch (e) {} try { moneyCtx(); } catch (e) {} A.startShift(); setTimeout(render, 900); }
+function startShift(go) {
+  let C = null; try { C = moneyCtx(); } catch (e) {}
+  if (!go && C && C.G.type === 'time' && A.timeHide) { st.startAsk = true; render(); return; } // 시간 목표: 금액을 볼지 먼저 고름
+  try { localStorage.removeItem('paused'); } catch (e) {}
+  A.startShift(); setTimeout(render, 900);
+}
 /* 일시 정지: 기록은 멈추지만 오늘 운행이 끝난 건 아님 (저지선 안 뜸) */
 function pausedInfo() {
-  try { const p = JSON.parse(localStorage.getItem('paused') || 'null'); if (p && p.day === key(workDate(Date.now()))) return p; } catch (e) {}
+  try { const p = JSON.parse(localStorage.getItem('paused') || 'null'); if (p && (p.day === key(workDate(Date.now())) || (Date.now() - p.ts < 3 * H && tmState().paused))) return p; } catch (e) {}
   return null;
 }
 function pauseShift() {
   try { localStorage.setItem('paused', JSON.stringify({ day: key(workDate(Date.now())), ts: Date.now() })); } catch (e) {}
   st.gate = false; if (A.pauseShift) A.pauseShift(); else A.endShift(); setTimeout(render, 700);
 }
-function resumeShift() { try { localStorage.removeItem('paused'); } catch (e) {} startShift(); }
+function resumeShift() { try { localStorage.removeItem('paused'); } catch (e) {} startShift(true); }
+/* 시간 목표의 퇴근 확인 문구 (막지 않고 한 번만 물음) */
+function timeEndText(T, free) {
+  if (T.win) return '오늘 할 일을 다 하셨어요. 푹 쉬세요!\n\n운행을 종료할까요?';
+  if (free) return '20분 계약을 끝까지 지키셨어요. 오늘은 계약 퇴근으로 적고, 연속 기록은 그대로예요.\n\n운행을 종료할까요?';
+  return '목표까지 ' + tmDur(Math.ceil(T.left / 60000)) + ' 남았어요. 남은 시간은 내일로 넘어가지 않아요.\n지금 퇴근하면 오늘은 미달성으로 적혀요.\n\n운행을 종료할까요?';
+}
 function finishPaused() {
   let C = null;
   try { if (A.moneyState) { C = moneyCtx(); st.mc = C; } } catch (e) {}
+  const T = tmState();
+  if (T.target) {
+    let free = false; try { free = !!JSON.parse(A.advState()).contractLeave; } catch (e) {}
+    if (!confirm(timeEndText(T, free))) return;
+  }
+  if (A.timeFinish) A.timeFinish();
+  if (T.target) { try { localStorage.removeItem('paused'); } catch (e) {} render(); return; }
   if (C && C.work && C.bossEff > 0 && C.gross < C.bossEff) { st.gate = true; st.gatePaused = true; render(); return; }
   try { localStorage.removeItem('paused'); } catch (e) {}
   render();
@@ -694,6 +712,8 @@ function endShift() {
   let C = null;
   try { if (A.moneyState) { C = moneyCtx(); st.mc = C; } } catch (e) {}
   let adv = null; try { adv = A.advState ? JSON.parse(A.advState()) : null; } catch (e) {}
+  const T = tmState();
+  if (T.target) { if (confirm(timeEndText(T, adv && adv.contractLeave))) { A.endShift(); setTimeout(render, 700); } return; }
   if (adv && adv.freeLeave) { if (confirm('20분 계약을 지키셨어요. 오늘은 정당한 퇴근이에요.\n\n운행을 종료할까요?')) { A.endShift(); setTimeout(render, 700); } return; }
   if (C && C.work && C.bossEff > 0 && C.gross < C.bossEff) { st.gate = true; render(); return; }
   if (confirm('운행을 종료할까요?')) { A.endShift(); setTimeout(render, 700); }

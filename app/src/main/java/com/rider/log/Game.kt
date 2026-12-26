@@ -262,7 +262,7 @@ object Game {
             }
         }
         val log = Money.bossLogJson(ctx)
-        val kills = days.count { k -> val e = log.optJSONObject(k); e != null && e.optInt("g") > 0 && e.optLong("gross") >= e.optInt("g") }
+        val kills = days.count { k -> val e = log.optJSONObject(k); e != null && (if (e.optLong("tm") > 0) e.optLong("tms") >= e.optLong("tm") * 60_000L else e.optInt("g") > 0 && e.optLong("gross") >= e.optInt("g")) }
         if (kills >= 3) grant(d, now, "보스 처치 3일 ($wk)", msgs)
         val clears = days.count { k -> scalarLong(d, "SELECT COUNT(*) FROM quests WHERE day=? AND done_ts IS NOT NULL", k) >= 3 }
         if (clears >= 3) grant(d, now, "미션 올클리어 3번 ($wk)", msgs)
