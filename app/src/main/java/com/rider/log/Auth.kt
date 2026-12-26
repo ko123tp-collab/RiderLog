@@ -72,7 +72,7 @@ object Auth {
         return r
     }
 
-    private fun send(ctx: Context, method: String, path: String, body: ByteArray, id: String, kid: String, timeout: Int): Res {
+    private fun send(ctx: Context, method: String, path: String, body: ByteArray, id: String, kid: String, timeout: Int, connect: Int = 15000): Res {
         val ts = System.currentTimeMillis() + prefs(ctx).getLong("offset", 0L)
         val nonce = Base64.encodeToString(ByteArray(18).also { SecureRandom().nextBytes(it) }, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
         val msg = listOf("RL1", method, path, HOST, id, kid, ts.toString(), nonce, hex(sha(body))).joinToString("\n")
@@ -80,12 +80,12 @@ object Auth {
         s.initSign(ks().getKey(ALIAS, null) as PrivateKey)
         s.update(msg.toByteArray())
         val sig = Base64.encodeToString(s.sign(), Base64.NO_WRAP)
-        return http(ctx, method, ORIGIN + path, body, timeout, mapOf("x-rl-id" to id, "x-rl-kid" to kid, "x-rl-ts" to ts.toString(), "x-rl-nonce" to nonce, "x-rl-sig" to sig))
+        return http(ctx, method, ORIGIN + path, body, timeout, mapOf("x-rl-id" to id, "x-rl-kid" to kid, "x-rl-ts" to ts.toString(), "x-rl-nonce" to nonce, "x-rl-sig" to sig), connect)
     }
 
-    fun http(ctx: Context, method: String, url: String, body: ByteArray, timeout: Int, headers: Map<String, String> = emptyMap()): Res {
+    fun http(ctx: Context, method: String, url: String, body: ByteArray, timeout: Int, headers: Map<String, String> = emptyMap(), connect: Int = 15000): Res {
         val c = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = method; connectTimeout = 15000; readTimeout = timeout; useCaches = false
+            requestMethod = method; connectTimeout = connect; readTimeout = timeout; useCaches = false
             setRequestProperty("Content-Type", "application/json")
             headers.forEach { (k, v) -> setRequestProperty(k, v) }
             if (method == "POST") doOutput = true
@@ -96,6 +96,19 @@ object Auth {
         val bytes = try { (if (code in 200..299) c.inputStream else c.errorStream)?.use { it.readBytes() } ?: ByteArray(0) } catch (e: Exception) { ByteArray(0) }
         c.disconnect()
         return Res(code, String(bytes).take(200), bytes)
+    }
+
+    /**
+     * AI 음성 전용: 업로드가 오래 걸리는 중에도 기다리지 않도록 잠금 없이 보낸다.
+     * (/tts 는 서버가 시각 순서를 검사하지 않아 순서가 섞여도 된다. 키가 없으면 새로 만들지 않고 실패)
+     */
+    fun tts(ctx: Context, body: ByteArray): Res {
+        val cert = ks().getCertificate(ALIAS) ?: throw Exception("기기 키 없음")
+        val id = Share.deviceId(ctx)
+        val kid = kid(Base64.encodeToString(cert.publicKey.encoded, Base64.NO_WRAP))
+        var r = send(ctx, "POST", "/tts", body, id, kid, 6000, 3000)
+        if (r.code == 401 && r.text.contains("stale")) r = send(ctx, "POST", "/tts", body, id, kid, 6000, 3000)
+        return r
     }
 
     /** 승인 전이면 등록 요청(1시간에 한 번까지). 승인됐으면 상태만 기록. */

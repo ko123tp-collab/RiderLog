@@ -20,6 +20,7 @@ import kotlin.math.sqrt
  * 모든 기록은 폰 안의 SQLite 파일 하나에 저장된다.
  * 버전 5: events.app ('baemin' | 'coupang' | NULL=미확인). 버전 4 이하에서 올릴 때는 먼저 파일 백업.
  * 버전 6: 카메라 공식 좌표·단속 방향 보정(2026-10-20 경찰청 표준데이터). cam_fixed_dir 표 추가, 이름 기준 보정.
+ * 버전 7: 후면 카메라 31대 좌표·제한속도·단속 방향을 고정 목록으로 맞춤(표 모양은 그대로).
  * version 이 5보다 작게 열린 경우(백업 실패로 업그레이드를 미룬 경우) app 칸이 없으므로 쓰지 않는다.
  */
 class Db private constructor(ctx: Context, private val ver: Int) : SQLiteOpenHelper(ctx, "rider.db", null, ver) {
@@ -31,7 +32,7 @@ class Db private constructor(ctx: Context, private val ver: Int) : SQLiteOpenHel
     val appReady: Boolean get() = hasApp
 
     companion object {
-        const val VERSION = 6
+        const val VERSION = 7
 
         @Volatile
         private var inst: Db? = null
@@ -199,109 +200,79 @@ class Db private constructor(ctx: Context, private val ver: Int) : SQLiteOpenHel
             // 기존 행은 채우지 않는다 (NULL = 업데이트 전 기록, 플랫폼 미확인)
             db.execSQL("ALTER TABLE events ADD COLUMN app TEXT")
         }
-        if (oldVersion < 6) {
-            // 공식 좌표·단속 방향 일회성 보정 (이름 기준). 없는 이름은 건너뜀.
-            applyCameraFixes(db)
+        if (oldVersion < 7) {
+            // 후면 카메라 고정 목록 적용 (이름 기준, 직접 추가한 카메라는 그대로)
+            applyFixedCameras(db)
         }
     }
 
     // ---------- 후면 단속 카메라 ----------
 
+    /** 고정 카메라 한 대: 좌표, 제한속도(km), 단속 방향(차가 가는 방향, 북=0°) */
+    private data class FixedCam(val name: String, val lat: Double, val lng: Double, val speed: Int, val dir: Int)
+
     /**
-     * 드림라이더 캡처(2026-11-28)를 보고 강남·서초 후면 단속 카메라 위치를 '대략' 잡은 초기 목록.
-     * 캡처에는 좌표가 없어서 주변 역·건물 기준 추정값이고, 앱에서 위치를 끌어 옮기면 '확인됨'이 된다.
-     * 확인 전(confirmed=0) 카메라는 알림을 울리지 않는다.
+     * 강남·서초 후면 단속 카메라 고정 목록 (버전 7, 2026-12-26 PC 편집 페이지에서 거리뷰로 31대 모두 확인).
+     * 개인용·배포용이 같은 값을 쓴다. 방향은 부채꼴(±60°)이라 반대 방향으로 갈 때는 안 울린다.
+     * 고칠 때: riderlog-app/cams/ 에서 내보낸 값으로 바꾸고 VERSION 을 올려 applyFixedCameras 를 다시 부른다.
      */
-    private val seedCameras = listOf(
-        Triple("매헌지하차도 (코스트코 양재점 앞)", doubleArrayOf(37.4627, 127.0412), 50),
-        Triple("강남대로 양재역 남쪽", doubleArrayOf(37.4800, 127.0357), 50),
-        Triple("남부터미널역 사거리", doubleArrayOf(37.4846, 127.0166), 50),
-        Triple("효령로 국제전자센터 북쪽", doubleArrayOf(37.4868, 127.0180), 50),
-        Triple("남부순환로 서울연구원 앞", doubleArrayOf(37.4832, 127.0238), 60),
-        Triple("서초3동 SC제일은행 앞", doubleArrayOf(37.4857, 127.0128), 50),
-        Triple("서운로 서운중학교 북쪽", doubleArrayOf(37.4905, 127.0192), 30),
-        Triple("서이초등학교 서쪽", doubleArrayOf(37.4879, 127.0182), 30),
-        Triple("방배본동 주민센터 남쪽", doubleArrayOf(37.4928, 126.9905), 30),
-        Triple("방배초등학교 앞 (7호선 내방역 서쪽)", doubleArrayOf(37.4867, 126.9873), 50),
-        Triple("방배1동 주민센터 앞", doubleArrayOf(37.4838, 126.9985), 50),
-        Triple("방배역 북쪽", doubleArrayOf(37.4822, 126.9976), 50),
-        Triple("이수중학교 앞", doubleArrayOf(37.4816, 126.9891), 30),
-        Triple("방배 2호선 남쪽 (동덕여고 서쪽)", doubleArrayOf(37.4768, 126.9902), 50),
-        Triple("잠원동 라이프미성2차 앞", doubleArrayOf(37.5196, 127.0213), 50),
-        Triple("잠원로 오티에르반포 앞 ①", doubleArrayOf(37.5152, 127.0106), 50),
-        Triple("잠원로 오티에르반포 앞 ②", doubleArrayOf(37.5146, 127.0101), 50),
-        Triple("잠원역 서쪽", doubleArrayOf(37.5126, 127.0106), 30),
-        Triple("반포역 서쪽 ①", doubleArrayOf(37.5079, 127.0085), 50),
-        Triple("반포역 ②", doubleArrayOf(37.5081, 127.0104), 50),
-        Triple("신반포2차 앞 (반포한강공원 방향)", doubleArrayOf(37.5112, 127.0008), 50),
-        Triple("신반포역", doubleArrayOf(37.5037, 126.9958), 50),
-        Triple("서울세화초 북쪽", doubleArrayOf(37.5025, 126.9897), 50),
-        Triple("서초소방서 앞", doubleArrayOf(37.4993, 126.9903), 50),
-        Triple("학동초등학교 앞", doubleArrayOf(37.5153, 127.0447), 50),
-        Triple("역삼 아르누보씨티 북쪽", doubleArrayOf(37.5033, 127.0437), 50),
-        Triple("대치4동 (선릉역 남쪽)", doubleArrayOf(37.4997, 127.0557), 50),
-        Triple("강남세브란스병원 앞", doubleArrayOf(37.4929, 127.0463), 50),
-        Triple("개포우성1차 앞 (양재천)", doubleArrayOf(37.4902, 127.0608), 30),
-        Triple("개포주공6단지 앞", doubleArrayOf(37.4871, 127.0690), 30)
+    private val fixedCameras = listOf(
+        FixedCam("매헌지하차도 (코스트코 양재점 앞)", 37.4610631, 127.0370285, 50, 53),
+        FixedCam("강남대로 양재역 남쪽", 37.4786205, 127.0382654, 50, 171),
+        FixedCam("남부터미널역 사거리", 37.4833285, 127.0171946, 50, 156),
+        FixedCam("효령로 국제전자센터 북쪽", 37.485309, 127.017888, 50, 81),
+        FixedCam("남부순환로 서울연구원 앞", 37.4827169, 127.0213666, 60, 86),
+        FixedCam("서초3동 SC제일은행 앞", 37.4873836, 127.0096753, 50, 160),
+        FixedCam("서운로 서운중학교 북쪽", 37.4950529, 127.0252682, 30, 329),
+        FixedCam("서이초등학교 서쪽", 37.4913969, 127.0247273, 30, 70),
+        FixedCam("방배본동 주민센터 남쪽", 37.4916604, 126.9873507, 30, 237),
+        FixedCam("방배초등학교 앞 (7호선 내방역 서쪽)", 37.4856613, 126.9855347, 50, 85),
+        FixedCam("방배1동 주민센터 앞", 37.4835919, 126.996147, 50, 156),
+        FixedCam("방배역 북쪽", 37.4812224, 126.9964773, 50, 245),
+        FixedCam("이수중학교 앞", 37.4811432, 126.9883725, 30, 331),
+        FixedCam("방배 2호선 남쪽 (동덕여고 서쪽)", 37.4754744, 126.9878354, 50, 284),
+        FixedCam("잠원동 라이프미성2차 앞", 37.5230945, 127.0200412, 50, 239),
+        FixedCam("잠원로 오티에르반포 앞 ①", 37.5201727, 127.0143622, 50, 234),
+        FixedCam("잠원로 오티에르반포 앞 ②", 37.5196071, 127.0138504, 50, 55),
+        FixedCam("잠원역 서쪽", 37.5124273, 127.0106965, 30, 60),
+        FixedCam("반포역 서쪽 ①", 37.5077203, 127.0094274, 50, 248),
+        FixedCam("반포역 ②", 37.5078796, 127.0111819, 50, 77),
+        FixedCam("신반포2차 앞 (반포한강공원 방향)", 37.507807, 126.999576, 50, 163),
+        FixedCam("신반포역", 37.5035213, 126.9956808, 50, 243),
+        FixedCam("서울세화초 북쪽", 37.5023495, 126.9912224, 50, 249),
+        FixedCam("서초소방서 앞", 37.49827, 126.991416, 50, 271),
+        FixedCam("학동초등학교 앞", 37.5127169, 127.0428825, 50, 165),
+        FixedCam("역삼 아르누보씨티 북쪽", 37.5045755, 127.0417038, 50, 156),
+        FixedCam("대치4동 (선릉역 남쪽)", 37.5013147, 127.0530136, 50, 249),
+        FixedCam("강남세브란스병원 앞", 37.4939126, 127.0461939, 50, 68),
+        FixedCam("개포우성1차 앞 (양재천)", 37.4902551, 127.0621339, 30, 255),
+        FixedCam("개포주공6단지 앞", 37.486491, 127.068674, 30, 81),
+        FixedCam("써밋옆", 37.5022864, 127.0235752, 30, 161)
     )
 
     private fun createCameras(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE IF NOT EXISTS cameras(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, lat REAL NOT NULL, lng REAL NOT NULL, speed INTEGER, confirmed INTEGER NOT NULL DEFAULT 0)")
-        for ((name, ll, speed) in seedCameras) {
-            val cv = ContentValues()
-            cv.put("name", name)
-            cv.put("lat", ll[0])
-            cv.put("lng", ll[1])
-            cv.put("speed", speed)
-            cv.put("confirmed", 0)
-            db.insert("cameras", null, cv)
-        }
-        applyCameraFixes(db)
+        applyFixedCameras(db)
     }
 
-    /** 공식 좌표 + A→B 단속 방향(°, 없으면 null = 좌표만 보정). dir=null 이면 방향은 자동 학습에 맡긴다. */
-    private data class CamFix(val name: String, val lat: Double, val lng: Double, val dir: Int?)
-
-    /**
-     * 2026-10-20 경찰청 전국무인교통단속카메라 표준데이터로 맞춘 공식 좌표·단속 방향.
-     * 이름으로 찾아 고치므로 시드(새 설치·지인 앱)와 기존 폰 모두에 같은 값이 들어간다.
-     * 방향은 부채꼴(±60°) 기준이라 반대 방향은 안 울린다. 못 맞춘 13대는 손대지 않는다(현장 확인용).
-     */
-    private val cameraFixes = listOf(
-        CamFix("매헌지하차도 (코스트코 양재점 앞)", 37.460863, 127.036653, null),
-        CamFix("강남대로 양재역 남쪽", 37.478612, 127.038201, 171),
-        CamFix("남부터미널역 사거리", 37.485098, 127.015951, null),
-        CamFix("효령로 국제전자센터 북쪽", 37.485309, 127.017888, 134),
-        CamFix("남부순환로 서울연구원 앞", 37.482653, 127.021372, 284),
-        CamFix("서초3동 SC제일은행 앞", 37.487241, 127.010109, null),
-        CamFix("서이초등학교 서쪽", 37.49151, 127.025029, null),
-        CamFix("방배본동 주민센터 남쪽", 37.491454, 126.987053, null),
-        CamFix("방배1동 주민센터 앞", 37.483445, 126.996206, 156),
-        CamFix("방배역 북쪽", 37.48095, 126.99637, null),
-        CamFix("방배 2호선 남쪽 (동덕여고 서쪽)", 37.475468, 126.987586, 264),
-        CamFix("잠원동 라이프미성2차 앞", 37.522752, 127.020119, null),
-        CamFix("신반포2차 앞 (반포한강공원 방향)", 37.507807, 126.999576, 142),
-        CamFix("서초소방서 앞", 37.49827, 126.991416, 222),
-        CamFix("학동초등학교 앞", 37.512702, 127.042794, 165),
-        CamFix("대치4동 (선릉역 남쪽)", 37.501419, 127.053082, null),
-        CamFix("개포주공6단지 앞", 37.486491, 127.068674, 145),
-        CamFix("써밋옆", 37.502429, 127.023484, 147)
-    )
-
-    private fun applyCameraFixes(db: SQLiteDatabase) {
+    /** 이름이 같은 카메라는 고정값으로 맞추고, 없으면 넣는다. 사용자가 직접 추가한(이름이 다른) 카메라는 건드리지 않는다. */
+    private fun applyFixedCameras(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE IF NOT EXISTS cam_fixed_dir(cam_id INTEGER PRIMARY KEY, dir INTEGER NOT NULL)")
-        for (fx in cameraFixes) {
+        for (f in fixedCameras) {
             val cv = ContentValues()
-            cv.put("lat", fx.lat)
-            cv.put("lng", fx.lng)
+            cv.put("lat", f.lat)
+            cv.put("lng", f.lng)
+            cv.put("speed", f.speed)
             cv.put("confirmed", 1)
-            if (db.update("cameras", cv, "name=?", arrayOf(fx.name)) <= 0) continue
-            if (fx.dir != null) {
-                db.rawQuery("SELECT id FROM cameras WHERE name=?", arrayOf(fx.name)).use { c ->
-                    if (c.moveToFirst())
-                        db.execSQL("INSERT OR REPLACE INTO cam_fixed_dir(cam_id, dir) VALUES(?, ?)", arrayOf<Any>(c.getLong(0), fx.dir))
-                }
+            val old = db.rawQuery("SELECT id FROM cameras WHERE name=? ORDER BY id LIMIT 1", arrayOf(f.name)).use { c -> if (c.moveToFirst()) c.getLong(0) else -1L }
+            val id = if (old >= 0) {
+                db.update("cameras", cv, "id=?", arrayOf(old.toString()))
+                old
+            } else {
+                cv.put("name", f.name)
+                db.insertOrThrow("cameras", null, cv)
             }
+            db.execSQL("INSERT OR REPLACE INTO cam_fixed_dir(cam_id, dir) VALUES(?, ?)", arrayOf<Any>(id, f.dir))
         }
     }
 

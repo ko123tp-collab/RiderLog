@@ -9,7 +9,8 @@
 //   Text    REPO            ko123tp-collab/riderlog-share — 기존 값 그대로
 //   Text    REPORTS_REPO    ko123tp-collab/riderlog-reports
 //   Text    TRANSITION_UNTIL  예: 2026-12-20 — 이 날 한국 시간 밤 23:59까지(그날 포함) 서명 없는 옛 앱 업로드 허용
-//   KV      NONCES          읽기 요청 재전송 방지
+//   KV      NONCES          읽기 요청 재전송 방지, AI 음성 사용량(tc:)·카메라 음성(ta:)
+//   Secret  TTS_KEY         구글 클라우드 Text-to-Speech API 키 (없으면 /tts는 503, 나머지는 그대로 동작)
 //
 // riderlog-share 안의 보안 파일 (Worker는 auth/keys.json을 절대 쓰지 않는다)
 //   auth/keys.json          {"riders": {"<id>": {"keys": {"<kid>": {"pub": "<SPKI base64>", "status": "active"|"revoked"}}}}}
@@ -35,6 +36,10 @@ const LIMITS = {
   nonceTtlSec: 120,
   pendingMax: 20,
 };
+
+// AI 음성(구글 Chirp 3 HD, 매달 100만 자까지 무료). 한 사람 몫 = 전체 ÷ 사람 수(최소 10명으로 계산)
+// → 사람마다 자기 몫에서 멈추므로 합쳐도 전체를 못 넘는다. 남는 15만 자는 개인용 앱(다른 경로) 몫.
+const TTS = { monthChars: 850000, minRiders: 10, dayCalls: 50, textMax: 300 };
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
@@ -191,6 +196,40 @@ async function useNonce(env, kid, nonce) {
   return true;
 }
 
+// ---------- AI 음성 ----------
+const VOICE = /^ko-KR-Chirp3-HD-[A-Z][a-z]{2,20}$/;
+async function googleTts(env, text, name, rate) {
+  const audio = { audioEncoding: 'MP3' };
+  if (rate !== 1) audio.speakingRate = rate;
+  return fetch('https://texttospeech.googleapis.com/v1/text:synthesize', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json; charset=utf-8', 'x-goog-api-key': env.TTS_KEY },
+    body: JSON.stringify({ input: { text }, voice: { languageCode: 'ko-KR', name }, audioConfig: audio }),
+  });
+}
+const mp3 = bytes => new Response(bytes, { status: 200, headers: { 'content-type': 'audio/mpeg', 'cache-control': 'no-store', 'x-rl-time': String(Date.now()) } });
+// 서명은 부르는 쪽에서 확인함. 본문까지 서명되므로 훔친 요청으로는 같은 문장만 다시 만들 수 있고, 그것도 그 사람 몫에서 깎인다.
+async function speak(env, id, riderCount, j) {
+  const text = j && typeof j.text === 'string' ? j.text.trim() : '', name = j && j.name, rate = Number(j && j.rate);
+  if (!text || text.length > TTS.textMax || !VOICE.test(name || '') || !(rate >= 0.8 && rate <= 1.4)) return res(400, 'bad tts');
+  // 카메라 경고는 모두 같은 문장이라 한 번 만든 걸 같이 쓴다
+  const shared = text.includes('후면 단속 카메라') ? 'ta:' + (await sha256(enc.encode(name + '|' + rate + '|' + text))) : null;
+  if (shared) { const hit = await env.NONCES.get(shared, 'arrayBuffer'); if (hit) return mp3(hit); }
+  // 사용량을 먼저 적고 나서 구글에 보낸다(적지 못하면 보내지 않음). 달·날짜는 구글 청구 기준(태평양 시간)에 맞춤
+  const day = new Date(Date.now() - 8 * 3600000).toISOString().slice(0, 10);
+  const k = 'tc:' + day.slice(0, 7) + ':' + id;
+  const u = JSON.parse((await env.NONCES.get(k)) || '{}');
+  const chars = (u.c || 0) + text.length, calls = (u.d === day ? u.n : 0) + 1;
+  if (chars > Math.floor(TTS.monthChars / Math.max(TTS.minRiders, riderCount)) || calls > TTS.dayCalls) return res(429, 'tts limit');
+  await env.NONCES.put(k, JSON.stringify({ c: chars, d: day, n: calls }), { expirationTtl: 40 * 86400 });
+  const r = await googleTts(env, text, name, rate);
+  if (r.status !== 200) { console.log('tts google', r.status); return res(502, 'tts upstream ' + r.status); }
+  const bytes = unb64((await r.json()).audioContent || '');
+  if (!bytes.length) return res(502, 'tts empty');
+  if (shared) try { await env.NONCES.put(shared, bytes, { expirationTtl: 90 * 86400 }); } catch (e) { /* 저장 못 해도 소리는 보냄 */ }
+  return mp3(bytes);
+}
+
 // ---------- 대기 기록 ----------
 async function recordPending(env, id, info) {
   const path = 'auth/pending/' + id + '.json';
@@ -265,7 +304,7 @@ export default {
     try {
       if (req.method === 'GET' && p === '/') { // 배포 후 설정 확인용(비밀값·id 없음)
         const end = transitionEnd(env);
-        return res(200, 'Rider Log inbox v2\n' + (end === null ? 'transition: ended or invalid (' + String(env.TRANSITION_UNTIL || 'unset').slice(0, 20) + ')' : 'transition: open until ' + env.TRANSITION_UNTIL + ' 23:59 KST'));
+        return res(200, 'Rider Log inbox v2\n' + (end === null ? 'transition: ended or invalid (' + String(env.TRANSITION_UNTIL || 'unset').slice(0, 20) + ')' : 'transition: open until ' + env.TRANSITION_UNTIL + ' 23:59 KST') + '\ntts: ' + (env.TTS_KEY ? 'on' : 'off'));
       }
 
       // 10분 링크 (서명 헤더 없음, 토큰으로 확인)
@@ -323,6 +362,17 @@ export default {
           if (end === null || !(Date.now() < end)) return res(401, 'update required');
         }
         return p === '/upload' ? storeUpload(env, j) : storeCapture(env, j);
+      }
+
+      // AI 음성: 승인된 기기만 (서명 필수)
+      if (req.method === 'POST' && p === '/tts') {
+        if (!env.TTS_KEY) return res(503, 'tts not configured');
+        const body = await readBody(req, LIMITS.smallBytes); if (!body) return res(413, 'too large');
+        const riders = await keysFile(env);
+        const a = await checkSigned(req, url, env, body, riders);
+        if (!a.ok) return res(a.code, a.why);
+        let j; try { j = JSON.parse(dec.decode(body)); } catch (e) { return res(400, 'bad json'); }
+        return speak(env, a.id, Object.keys(riders).length, j);
       }
 
       // 앱 안 열람·링크 발급·내 상태 (모두 서명 + nonce)

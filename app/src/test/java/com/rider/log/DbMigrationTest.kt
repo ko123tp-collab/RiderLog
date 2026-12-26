@@ -91,9 +91,16 @@ class DbMigrationTest {
         }
         val db = Db.get(ctx)
         val d = db.readableDatabase
-        assertEquals(6, d.version)
+        assertEquals(7, d.version)
         assertNull(Db.blocked)
-        for (t in listOf("shifts", "stores", "points", "cameras")) assertEquals(t, before[t], dump(d, t))
+        for (t in listOf("shifts", "stores", "points")) assertEquals(t, before[t], dump(d, t))
+        // 직접 추가한 카메라는 그대로, 고정 카메라 31대는 새로 들어감
+        d.rawQuery("SELECT id, lat, lng, speed, confirmed FROM cameras WHERE name='가짜카메라'", null).use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals(1L, c.getLong(0)); assertEquals(37.49, c.getDouble(1), 1e-9); assertEquals(127.01, c.getDouble(2), 1e-9)
+            assertEquals(50, c.getInt(3)); assertEquals(1, c.getInt(4))
+        }
+        assertEquals(32, TestDb.count(d, "cameras"))
         assertEquals(before["events"], dump(d, "events", "id, shift_id, ts, type, lat, lng, store_id, amount, note, source, addr"))
         assertEquals(9, d.rawQuery("SELECT COUNT(*) FROM events WHERE app IS NULL", null).use { c -> c.moveToFirst(); c.getInt(0) })
     }
@@ -128,7 +135,7 @@ class DbMigrationTest {
         assertEquals(origSha, sha(f))
         assertFalse(File(f.path + "-wal").exists() && File(f.path + "-wal").length() > 0)
         SQLiteDatabase.openDatabase(f.path, null, SQLiteDatabase.OPEN_READONLY).use { assertEquals(4, it.version) }
-        assertEquals(6, Db.get(ctx).readableDatabase.version)
+        assertEquals(7, Db.get(ctx).readableDatabase.version)
         assertEquals(1, Db.backups(ctx).size)
     }
 

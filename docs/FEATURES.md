@@ -59,7 +59,7 @@ P = 개인용, S = 배포용.
 | --- | --- | --- | --- |
 | 운행 비서(상황별 대사, 3일 반복 금지, 멈췄을 때만 수다, v99 응원 말투·조사 자동 맞춤·시간/돈 읽기) | ✓ | 기본 꺼짐 | `Secretary.kt`, `assets/lines.json`, "운행 비서" |
 | 매일 맞춤 대사(`lines/<날짜>.json`) | ✓ | | `Secretary.fetchDaily()` |
-| AI 음성(구글 Chirp 3 HD, 실패 시 폰 음성) | ✓ | ✓ | `CloudVoice.kt`, `Alerter.kt` |
+| AI 음성(구글 Chirp 3 HD, 실패 시 폰 음성). 개인용은 폰에 넣은 키로 직접, 배포용은 키 없이 서버 `/tts` 경유(승인된 폰만, 안내·카메라 경고만) | ✓ | ✓ | `CloudVoice.kt`, `Alerter.kt`, `Auth.tts`, `worker/inbox.js` |
 | 후면 단속 카메라(제한속도 안내, 공식 좌표·방향 보정 v151, 방향 자동 학습 또는 지도 톡으로 직접 지정 `cam_fixed_dir`, 부채꼴 ±60°·알림 거리 150m·과속 +3km/h, 위치는 '위치 옮기기' 버튼으로만 끌림) | ✓ | ✓ | `CamLearn.kt`, `Db` cameras/cam_fixed_dir, `TrackingService.checkCameras`, "화면: 후면 단속 카메라" |
 
 ## 공유 · 리포트 · 앱 관리

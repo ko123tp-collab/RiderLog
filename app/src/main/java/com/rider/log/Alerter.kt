@@ -86,6 +86,13 @@ class Alerter(ctx: Context) {
 
     /** 단속카메라 경고 전용: 음성 안내 스위치와 상관없이 말함 (카메라 경고 스위치는 부르는 쪽에서 확인) */
     fun speakAlert(text: String) {
+        if (BuildConfig.SHARE && CloudVoice.enabled(app) && CloudVoice.cached(app, text) == null) {
+            // 배포용: 아직 못 받은 경고는 서버를 기다리지 않고 폰 음성으로 바로 말하고, 다음을 위해 받아 둠
+            ++seq
+            localSpeak(text)
+            Thread { try { CloudVoice.synth(app, text) } catch (e: Exception) {} }.start()
+            return
+        }
         say(text)
     }
 
