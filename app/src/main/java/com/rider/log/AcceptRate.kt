@@ -220,11 +220,11 @@ object AcceptRate {
     }
 
     /** 알림줄 한 줄: "권 내 수락 84% · 거절 여유 3 · 시간당 4.2건" */
-    fun line(j: JSONObject): String {
+    fun line(j: JSONObject, withPace: Boolean = true): String {
         val p = ArrayList<String>()
         if (j.has("rate")) p.add("권 내 수락 ${fmt(j.getDouble("rate"))}%" + (if (j.has("spare")) " · 거절 여유 ${j.getInt("spare")}" else ""))
         else if (!j.isNull("zone")) p.add("권 내 수락 아직 없음")
-        if (j.has("perHour")) p.add("시간당 ${fmt(j.getDouble("perHour"))}건")
+        if (withPace && j.has("perHour")) p.add("시간당 ${fmt(j.getDouble("perHour"))}건")
         return p.joinToString(" · ")
     }
 

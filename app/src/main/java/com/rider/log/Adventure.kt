@@ -69,20 +69,22 @@ object Adventure {
 
     // ---------------- 탑 ----------------
 
-    /** 금액 탑(한 층 1만 원). 건수 모드면 Tower.count(목표 건수, 오늘 건수): 한 층 5건 */
-    class Tower(val boss: Long, val goal: Long, val gross: Long, val unit: Long = FLOOR, val isCount: Boolean = false) {
+    /** 금액 탑(한 층 1만 원). 건수 모드면 Tower.count(목표 건수, 오늘 건수): 한 층 5건. 시간 모드면 Tower.time(목표 분, 탄 분): 한 층 30분, 하늘층 없음 */
+    class Tower(val boss: Long, val goal: Long, val gross: Long, val unit: Long = FLOOR, val isCount: Boolean = false, val isTime: Boolean = false) {
         companion object {
             fun count(target: Long, n: Long) = Tower(target, target, n, 5L, true)
+            fun time(target: Long, doneMin: Long) = Tower(target, target, doneMin, TimeGoal.FLOOR_MIN, false, true)
         }
         val floors = if (boss > 0) ((boss + unit - 1) / unit).toInt() else 0
         val cur = if (boss > 0) minOf(floors.toLong(), gross / unit).toInt() else 0
         val cp1 = Math.round(floors / 3.0).toInt()
         val cp2 = Math.round(floors * 2 / 3.0).toInt()
-        val sky = if (boss in 1..gross) ((gross - boss) / unit).toInt() else 0
+        val sky = if (!isTime && boss in 1..gross) ((gross - boss) / unit).toInt() else 0
         val toNext = if (boss <= 0) 0L else if (gross < boss) minOf(boss, (gross / unit + 1) * unit) - gross else unit - (gross - boss) % unit
     }
 
     fun tower(ctx: Context): Tower {
+        TimeGoal.cur(ctx)?.let { return Tower.time(it.target, it.doneMin) }
         val day = Money.dayKey(System.currentTimeMillis())
         val gross = Money.dayBoss(ctx, day)
         val bj = try { JSONObject(Money.prefsBoss(ctx) ?: "{}") } catch (e: Exception) { JSONObject() }
@@ -235,13 +237,17 @@ object Adventure {
         val d = dayObj(ctx, day)
         val l = life(ctx)
         val t = tower(ctx)
+        val hide = TimeGoal.hidden(ctx) // 금액 가리기: 기록은 그대로 하고 금액·건수가 든 말만 안 함
         // 오늘 처음이면 지난날까지의 최고 기록을 따로 적어 둠 (신기록 비교용)
         if (!d.has("prev")) d.put("prev", JSONObject().put("bestCombo", l.optInt("bestCombo")).put("bestCount", l.optInt("bestCount")).put("days", l.optInt("days")))
         val prev = d.getJSONObject("prev")
         val seasoned = prev.optInt("days") >= 3
 
         // ---- 탑: 새로 오른 층 ----
-        if (t.boss > 0) {
+        if (t.isTime) {
+            // 시간 목표: 층마다 말하지 않음(시계 소리처럼 들림). 안내는 TimeGoal.check 가 세 번만
+            if (TimeGoal.cur(ctx)?.let { TimeGoal.firstWin(ctx, it) } == true) inc(l, "towers")
+        } else if (t.boss > 0) {
             val said = d.optInt("floorSaid", -1)
             if (said < 0) d.put("floorSaid", t.cur) // 오늘 처음 보면 지금까지 오른 층은 조용히
             else if (t.cur > said) {
@@ -296,7 +302,8 @@ object Adventure {
                 val hr = Calendar.getInstance().apply { timeInMillis = hStart }.get(Calendar.HOUR_OF_DAY)
                 val rec = seasoned && amt > l.optLong("bestHour") && l.optLong("bestHour") > 0
                 maxTo(l, "bestHour", amt)
-                if (rec) Secretary.say(ctx, "record", 3, mapOf("what" to "한 시간 최고 수입", "amt" to Secretary.kw(amt)))
+                if (hide) {}
+                else if (rec) Secretary.say(ctx, "record", 3, mapOf("what" to "한 시간 최고 수입", "amt" to Secretary.kw(amt)))
                 else if (g == "S" || g == "A") Secretary.say(ctx, "grade_$g", 2, mapOf("hour" to Secretary.hourName(hr), "amt" to Secretary.kw(amt), "n" to "$n"))
                 // B·C 등급은 말하지 않음(비대칭 안내). 기록(grades)은 그대로 남김
             } else {
@@ -319,7 +326,8 @@ object Adventure {
             val pb = prev.optInt("bestCombo")
             val recCombo = seasoned && pb >= 5 && combo == pb + 1
             maxTo(l, "bestCombo", combo.toLong())
-            if (combo >= 5 && combo % 5 == 0) {
+            if (hide) {}
+            else if (combo >= 5 && combo % 5 == 0) {
                 val sit = if (hasTitle(ctx, "cb10") && Math.random() < 0.5) "combo_pro" else "combo"
                 Secretary.say(ctx, sit, 3, mapOf("combo" to "$combo"))
             } else if (recCombo) Secretary.say(ctx, "record", 3, mapOf("what" to "최고 콤보", "amt" to "${combo}콤보"))
@@ -334,7 +342,7 @@ object Adventure {
         d.put("idle", idleMin)
         if (idleMin >= 12 && lastDel != null && !d.optBoolean("data_${lastDel.id}")) {
             d.put("data_${lastDel.id}", true)
-            comfort(ctx, lastDel.ts)?.let { Secretary.say(ctx, "drought_data", 2, it) }
+            if (!hide) comfort(ctx, lastDel.ts)?.let { Secretary.say(ctx, "drought_data", 2, it) }
         }
         // 콜사가 길어지면 숫자 대신 '어디로 가 볼지' (지난 4주 같은 시간대에 콜을 많이 잡은 동)
         // 시점은 13~18분 사이 무작위(마스터 결정: 고정이면 "벌써 ○분째"로 느껴짐). 같은 콜사 안에선 같은 값
@@ -368,7 +376,7 @@ object Adventure {
         val pc = prev.optInt("bestCount")
         if (seasoned && pc > 0 && cnt > pc && !d.optBoolean("recCount")) {
             d.put("recCount", true)
-            Secretary.say(ctx, "record", 3, mapOf("what" to "하루 최다 건수", "amt" to "${cnt}건"))
+            if (!hide) Secretary.say(ctx, "record", 3, mapOf("what" to "하루 최다 건수", "amt" to "${cnt}건"))
         }
         maxTo(l, "bestCount", cnt.toLong())
 
@@ -396,7 +404,7 @@ object Adventure {
                 Secretary.say(ctx, "contract_win", 4, emptyMap())
             } else if (now - start >= CONTRACT_MS) {
                 d.put("ctOver", true); d.put("freeLeave", now)
-                Secretary.say(ctx, "contract_end", 4, emptyMap())
+                Secretary.say(ctx, if (t.isTime) "t_contract_end" else "contract_end", 4, emptyMap())
             }
             return
         }
@@ -408,7 +416,8 @@ object Adventure {
         if (ap.first > HOME_R || ap.second < 200) return
         // 계약 시작
         d.put("ctStart", now); d.put("ctCount", n + 1); d.remove("ctOver"); d.remove("ctWon")
-        Secretary.say(ctx, "contract_offer", 4, mapOf("left" to Secretary.kw(t.boss - t.gross)))
+        if (t.isTime) Secretary.say(ctx, "t_contract_offer", 4, emptyMap())
+        else Secretary.say(ctx, "contract_offer", 4, mapOf("left" to Secretary.kw(t.boss - t.gross)))
     }
 
     /** 이 시간대 기록으로 위로: 콜사 뒤 다음 콜까지 평균 몇 분, 그 콜 평균 단가, 30분 평균 수입 */
@@ -517,6 +526,28 @@ object Adventure {
         return t > 0 && System.currentTimeMillis() - t < 2 * 3600_000L
     }
 
+    /** 20분 계약을 끝까지 지켰고 그 뒤로 새 콜을 잡지 않았나 → 시간 목표의 '계약 퇴근' (2026-12-26) */
+    fun contractLeave(ctx: Context): Boolean {
+        if (!freeLeave(ctx)) return false
+        val d = dayObj(ctx, Money.dayKey(System.currentTimeMillis()))
+        if (!d.optBoolean("ctOver") || d.optBoolean("ctWon")) return false // 두 번째 계약이 아직 진행 중이거나 콜을 잡았음
+        val since = d.optLong("ctStart")
+        Db.get(ctx).readableDatabase.rawQuery("SELECT COUNT(*) FROM events WHERE ts>? AND type IN ('ACCEPT','ARRIVE','PICKUP')", arrayOf(since.toString())).use { c ->
+            return c.moveToFirst() && c.getInt(0) == 0
+        }
+    }
+
+    /** 지금 배달이나 미리 수락한 콜을 들고 있나 (시간 목표 완료 안내용) */
+    fun holdingNow(ctx: Context): Boolean {
+        val now = System.currentTimeMillis()
+        val evs = ArrayList<Ev>()
+        Db.get(ctx).readableDatabase.rawQuery(
+            "SELECT e.id, e.ts, e.type, e.amount, s.name, e.note FROM events e LEFT JOIN stores s ON s.id=e.store_id WHERE e.ts>=? AND e.ts<=? AND e.type IN ('ACCEPT','PICKUP','DELIVER') ORDER BY e.ts, e.id",
+            arrayOf((now - 3 * 3600_000L).toString(), now.toString())
+        ).use { c -> while (c.moveToNext()) evs.add(Ev(c.getLong(0), c.getLong(1), c.getString(2), if (c.isNull(3)) null else c.getInt(3), c.getString(4), c.getString(5))) }
+        return holding(evs, now, now)
+    }
+
     fun dayBestCombo(ctx: Context, dayFrom: Long): Int = dayObj(ctx, Money.dayKey(dayFrom + 60_000L)).optInt("bestCombo")
     fun dayBreaks(ctx: Context, dayFrom: Long): Int = dayObj(ctx, Money.dayKey(dayFrom + 60_000L)).optInt("breaks")
 
@@ -575,7 +606,7 @@ object Adventure {
         val t = tower(ctx)
         val o = JSONObject()
         o.put("tower", JSONObject().put("boss", t.boss).put("goal", t.goal).put("gross", t.gross).put("floors", t.floors).put("cur", t.cur)
-            .put("cp1", t.cp1).put("cp2", t.cp2).put("sky", t.sky).put("toNext", t.toNext).put("count", t.isCount))
+            .put("cp1", t.cp1).put("cp2", t.cp2).put("sky", t.sky).put("toNext", t.toNext).put("count", t.isCount).put("time", t.isTime))
         val g = JSONArray()
         val grades = d.optJSONObject("grades") ?: JSONObject()
         val ks = grades.keys().asSequence().toList().sorted()
@@ -588,6 +619,7 @@ object Adventure {
         if (d.optLong("ctStart") > 0 && !d.optBoolean("ctOver")) ct.put("leftMs", maxOf(0L, CONTRACT_MS - (now - d.optLong("ctStart"))))
         o.put("contract", ct)
         o.put("freeLeave", freeLeave(ctx))
+        o.put("contractLeave", contractLeave(ctx))
         o.put("life", life(ctx))
         o.put("titles", titlesJson(ctx))
         o.put("home", homeJson(ctx))

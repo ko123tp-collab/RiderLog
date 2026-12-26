@@ -1,12 +1,13 @@
-/* ===== 목표 (금액 자동 / 금액 직접 / 건수) + 주간 프로모션 ===== */
+/* ===== 목표 (금액 자동 / 금액 직접 / 건수 / 시간) + 주간 프로모션 ===== */
+const TIME_DEF = 480, TIME_MIN = 60, TIME_MAX = 960; // 하루 목표 시간(분): 기본 8시간, 30분 단위
 function goalCfg(M) {
   const g = (M.settings && M.settings.goal) || {};
-  return { type: g.type === 'count' ? 'count' : 'money', money: Object.assign({ mode: 'auto', amount: 0 }, g.money || {}), count: Object.assign({ daily: 0 }, g.count || {}), promo: g.promo || null };
+  return { type: g.type === 'count' || g.type === 'time' ? g.type : 'money', money: Object.assign({ mode: 'auto', amount: 0 }, g.money || {}), count: Object.assign({ daily: 0 }, g.count || {}), time: Object.assign({ daily: TIME_DEF }, g.time || {}), promo: g.promo || null };
 }
 function setGoal(patch) {
   const G = goalCfg({ settings: mSettings() });
   const n = Object.assign({}, G, patch);
-  for (const k of ['money', 'count']) if (patch[k]) n[k] = Object.assign({}, G[k], patch[k]);
+  for (const k of ['money', 'count', 'time']) if (patch[k]) n[k] = Object.assign({}, G[k], patch[k]);
   setMoney({ goal: n });
 }
 function askNum(msg, cur, min, max) {
@@ -14,6 +15,37 @@ function askNum(msg, cur, min, max) {
   if (v == null) return null;
   const n = Math.round(Number(String(v).replace(/[^0-9]/g, '')));
   return isFinite(n) && n >= min && n <= max ? n : (alert(min + ' ~ ' + num(max) + ' 사이로 넣어 주세요'), null);
+}
+/* ===== 시간 목표 · 금액 가리기 (2026-12-26). 탄 시간·판정은 앱(TimeGoal.kt)이 세고 화면은 보여 주기만 함 ===== */
+function tmState() { try { return A.timeState ? JSON.parse(A.timeState()) : {}; } catch (e) { return {}; } }
+function moneyHidden() { return !!tmState().hidden; }
+function tmDur(min) { const h = Math.floor(min / 60), m = min % 60; return h ? h + '시간' + (m ? ' ' + m + '분' : '') : m + '분'; }
+function setHideMoney(on) { if (A.timeHide) A.timeHide(!!on); render(); }
+function timeStep(d) { const c = goalCfg({ settings: mSettings() }).time.daily; setGoal({ time: { daily: Math.max(TIME_MIN, Math.min(TIME_MAX, c + d)) } }); }
+/* 운행 시작을 누르면 고르는 창 (시간 목표만, 일시 정지 뒤 다시 시작할 땐 안 뜸) */
+function startSheet() {
+  const last = !!tmState().hide;
+  const b = (on, t, s) => '<button class="btn' + (last === on ? ' pri' : '') + '" style="width:100%;margin-top:10px;padding:16px;text-align:left;white-space:normal;line-height:1.5" onclick="startWith(' + on + ')"><b style="font-size:16px">' + t + '</b><br><span style="font-size:12px;opacity:.8">' + s + '</span></button>';
+  return '<div class="msheet" onclick="if(event.target===this){st.startAsk=false;render()}"><div class="in"><b style="font-size:19px">오늘은 어떻게 달릴까요?</b>' +
+    b(false, '👀 금액 보고 시작', '번 돈·건수·시급이 상단바와 홈에 보여요') + b(true, '🙈 금액 가리고 시작', '남은 시간만 보여요. 퇴근하면 다시 다 보여요') +
+    '<div class="muted" style="font-size:12px;margin-top:10px;text-align:center">운행 중에도 홈 화면에서 언제든 바꿀 수 있어요</div></div></div>';
+}
+function startWith(hide) { st.startAsk = false; if (A.timeHide) A.timeHide(!!hide); startShift(true); render(); }
+function hideBtn(T) {
+  if (!T.active) return '';
+  return '<button class="btn" style="width:100%;margin-top:8px" onclick="setHideMoney(' + !T.hide + ')">' + (T.hide ? '👀 금액 보기' : '🙈 금액 가리기') + '</button>';
+}
+function timeBar(T) {
+  const p = Math.min(100, T.done / Math.max(1, T.target * 60000) * 100), left = Math.ceil(T.left / 60000);
+  return '<div class="mbar"><i class="' + (T.win ? 'goal' : '') + '" style="width:' + p.toFixed(1) + '%"></i></div><div class="muted" style="font-size:12px;margin-top:6px">' +
+    (T.win ? '오늘 할 일 끝! · ' + tmDur(Math.floor(T.done / 60000)) + ' 탔어요' : tmDur(Math.floor(T.done / 60000)) + ' 탐 · <b>' + tmDur(left) + ' 남음</b>' + (T.active && !T.paused ? ' · ' + clock(Date.now() + T.left) + ' 퇴근 예상' : '')) + '</div>' +
+    (!T.win && T.phrase && T.active ? '<div style="font-size:13px;font-weight:700;margin-top:6px">' + esc(T.phrase) + '</div>' : '');
+}
+/* 최근 2주 시급(실수령)으로 본 목표 시간의 예상 수입: 정하는 화면에만 보여 줌 */
+function timeIncome(C, min) {
+  const f = dayFrom(addDays(C.today, -14)), t = dayFrom(C.today), d = load(f, t), s = stats(d, f, t), h = s.work / H;
+  if (h < 5) return null;
+  return Math.round(netOf(s.income, feeCount(d.events), C.fee) / h * (min / 60) / 1000) * 1000;
 }
 /* 건수 보스 예상 처치 시각: 최근 90분 운행 속도, 30분 미만이면 오늘 전체 속도 */
 function countEta(C) {
@@ -29,25 +61,32 @@ function countEta(C) {
 }
 /** 예상 보스(12/11): 입금 안 된 근무일이 있으면 '정산이 안 들어오면 ○○원' 보조 줄 */
 function unsettledText(C) {
-  if (!C || C.bossRaw == null || !C.unsettled || C.countT) return '';
+  if (!C || C.bossRaw == null || !C.unsettled || C.countT || C.timeT) return '';
   const ds = C.unsettled.days.map(k => { const d = parseKey(k); return (d.getMonth() + 1) + '월 ' + d.getDate() + '일'; });
   return '정산(' + ds.join('·') + '분 ' + num(C.unsettled.net) + '원)이 안 들어오면 ' + num(C.bossRaw) + '원';
 }
 function unsettledLine(C, mt) { const t = unsettledText(C); return t ? '<div class="muted" style="font-size:11px;margin-top:' + (mt == null ? 4 : mt) + 'px">' + t + '</div>' : ''; }
 function moneyGoal(C) {
-  const G = C.G, cur = G.type === 'count' ? 'count' : G.money.mode === 'manual' ? 'manual' : 'auto';
+  const G = C.G, cur = G.type === 'count' || G.type === 'time' ? G.type : G.money.mode === 'manual' ? 'manual' : 'auto';
   let h = '<div class="card"><h2>목표 방식</h2><div class="seg" style="margin:0">' +
-    [['auto', '금액 자동'], ['manual', '금액 직접'], ['count', '건수']].map(m => '<button class="' + (cur === m[0] ? 'on' : '') + '" onclick="setGoal(' +
-      (m[0] === 'count' ? '{type:\'count\'}' : '{type:\'money\',money:{mode:\'' + m[0] + '\'}}') + ')">' + m[1] + '</button>').join('') + '</div>';
+    [['auto', '금액 자동'], ['manual', '금액 직접'], ['count', '건수'], ['time', '시간']].map(m => '<button class="' + (cur === m[0] ? 'on' : '') + '" onclick="setGoal(' +
+      (m[0] === 'count' || m[0] === 'time' ? '{type:\'' + m[0] + '\'}' : '{type:\'money\',money:{mode:\'' + m[0] + '\'}}') + ')">' + m[1] + '</button>').join('') + '</div>';
   if (cur === 'auto') h += '<div class="muted" style="font-size:12px;margin-top:8px">고정비·생활비로 하루 보스를 자동으로 정해요 (지금까지 방식).</div>';
   if (cur === 'manual') h += item('하루 목표 (실수령 기준)', G.money.amount ? num(G.money.amount) + '원' : '아직 안 정했어요', '<button class="btn" onclick="const n=askNum(\'하루 목표 금액 (실수령 기준, 원)\',' + (+G.money.amount || 0) + ',1000,2000000);if(n!=null)setGoal({money:{amount:n}})">바꾸기</button>') +
     '<div class="muted" style="font-size:12px">정산 나눠 담기·저축 계획은 지금처럼 고정비 기준으로 계산해요.</div>';
   if (cur === 'count') h += item('하루 목표 건수', G.count.daily ? G.count.daily + '건' : '아직 안 정했어요', '<button class="btn" onclick="const n=askNum(\'하루 목표 건수 (1~200)\',' + (G.count.daily || 'null') + ',1,200);if(n!=null)setGoal({count:{daily:n}})">바꾸기</button>');
+  if (cur === 'time') {
+    const m = G.time.daily; let inc = null; try { inc = timeIncome(C, m); } catch (e) {}
+    h += item('하루 목표 시간', tmDur(m), '<div class="row" style="gap:6px"><button class="btn" onclick="timeStep(-30)">−30분</button><button class="btn" onclick="timeStep(30)">+30분</button></div>') +
+      (inc != null ? '<div class="muted" style="font-size:12px;margin-top:6px">최근 2주 시급이면 ' + tmDur(m) + '에 약 <b>' + num(inc) + '원</b>' + (C.work && C.bossG > 0 ? ' · 오늘 필요한 돈 ' + num(C.bossG) + '원' : '') + '</div>' : '') +
+      '<div class="muted" style="font-size:12px;margin-top:6px;line-height:1.6">실제로 운행한 시간만 세요(일시 정지 제외). 밤을 넘겨 오전 6시가 지나도 퇴근할 때까지 이어지고, 못 채운 시간은 다음 날로 넘어가지 않아요.' + (appInfo().share ? '' : ' 고정비·정산 나눠 담기는 지금처럼 계산해요.') + '</div>';
+  }
   h += '</div>';
   // 오늘 진행
   h += '<div class="card"><h2>오늘 진행</h2>';
   if (!C.work) h += '<div class="muted">오늘은 휴무일이에요.</div>';
   else if (cur === 'count') h += C.countT ? '<div class="mbar"><i class="' + (C.n >= C.countT ? 'goal' : '') + '" style="width:' + Math.min(100, C.n / C.countT * 100).toFixed(1) + '%"></i></div><div class="muted" style="font-size:12px;margin-top:6px">' + C.n + '건 / ' + C.countT + '건' + (C.n >= C.countT ? ' · 처치!' : ' · 보스까지 ' + (C.countT - C.n) + '건' + countEta(C)) + '</div>' : '<div class="muted">목표 건수를 정해 주세요.</div>';
+  else if (cur === 'time') { const T = tmState(); h += T.target ? timeBar(T) : '<div class="muted">목표 시간을 정하면 여기 보여요.</div>'; }
   else h += '<div class="mbar"><i class="' + (C.gross >= C.bossG ? 'goal' : '') + '" style="width:' + Math.min(100, C.gross / Math.max(1, C.bossG) * 100).toFixed(1) + '%"></i></div><div class="muted" style="font-size:12px;margin-top:6px">' + num(Math.round(C.gross)) + '원 / ' + num(C.bossG) + '원 (실수령)</div>' + unsettledLine(C);
   h += '</div>';
   if (C.SP) {
@@ -192,8 +231,10 @@ function missionLine(data) {
   const now = Date.now();
   const ms = missionsOfDay(data, dayFrom(workDate(now)), now).filter(x => x.phase !== 'wait' || x.m.from - now < 3 * H);
   if (!ms.length) return '';
+  const hide = moneyHidden();
   return '<div class="muted" style="font-size:12px;margin-top:6px">🎯 ' + ms.map(x => {
     const top = x.tiers.length ? x.tiers[x.tiers.length - 1] : [0, 0];
+    if (hide) return '미션 ' + x.n + '/' + top[0] + '건 (' + clock(x.m.from) + '~' + clock(x.m.to) + ')' + (x.got && !x.next ? ' · 완료!' : '');
     return '미션 ' + x.n + '/' + top[0] + '건 (' + clock(x.m.from) + '~' + clock(x.m.to) + ')' + (x.got ? ' · +' + num(missionShow(x.got)) + '원 보스 반영' : x.phase === 'end' ? ' · 미달성' : ' · 달성 시 +' + num(missionShow(top[1])) + '원');
   }).join(' · ') + '</div>';
 }
@@ -902,7 +943,7 @@ function saveCard(C) {
 }
 /** 모험 탭: 보스 조작 (스프린트·약한 날 모드) */
 function bossCtl(C) {
-  if (!C.work) return '';
+  if (!C.work || C.timeT) return ''; // 시간 목표에는 스프린트·약한 날(금액) 조작이 없음
   const g = C.gross, killed = g >= C.bossEff;
   const btns = (!killed ? '<button class="btn" style="flex:1" onclick="startSprint()">⏱ 30분 스프린트</button>' : '') +
     (C.weak ? '<button class="btn" style="flex:1" onclick="toggleWeak();render()">약한 날 모드 끄기</button>' : (!killed && C.essG < C.bossG && C.weakUsed < 2 ? '<button class="btn" style="flex:1" onclick="if(confirm(\'오늘은 필수선 ' + num(C.essG) + '원만 목표로 할까요? (한 주 2번까지, 이번 주 ' + C.weakUsed + '번 사용)\')){toggleWeak();render()}">🛡️ 약한 날 모드</button>' : ''));
@@ -921,6 +962,11 @@ function moneyHomeCard() {
   try { C = moneyCtx(); st.mc = C; } catch (e) { return ''; }
   const next = C.P.occ.find(o => o.kind === 'bill' && !o.paid && o.i >= 0);
   const B = C.bossEff, G = C.goalEff, g = C.gross;
+  if (C.timeT) {
+    const T = tmState();
+    return '<div class="card" onclick="setTab(\'money\')" style="cursor:pointer"><div class="row between"><h2 style="margin:0">🗼 오늘의 목표 ' + tmDur(T.target || C.timeT) + '</h2><span class="reward">' + C.rank.icon + ' ' + C.rank.name + ' · 🔥' + C.rank.streak + '</span></div>' + (T.target ? timeBar(T) : '') +
+      (appInfo().share ? '' : '<div class="grid two" style="margin-top:10px">' + stat('써도 되는 돈', C.free == null ? '-' : won(C.free)) + stat(next ? esc(next.name) + ' ' + ddText(next) : '다음 고정비', next ? won(next.amount) : '-', next ? (next.short ? num(next.short) + '원 모자람' : '다 모임') : '') + '</div>') + '</div>';
+  }
   if (C.countT) {
     // 건수 모드: 화면은 건수 보스 (금액 보스 계산은 안에서 계속 돎)
     const T = C.countT, n = C.n;

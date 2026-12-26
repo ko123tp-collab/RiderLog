@@ -531,7 +531,7 @@ function moneyCtx(again) {
   const mon = key(wkStart(today));
   const weakUsed = weakDays.filter(k => k >= mon && k !== tk).length;
   const bossEff = weak ? essG : bossG, goalEff = weak ? essG : goalG;
-  if (A.moneySetBoss) A.moneySetBoss(JSON.stringify({ day: tk, boss, goal, rate: fee.rate, bossG, goalG, essG, weak, work, mode: G.type === 'count' ? 'count' : 'money', countTarget: G.type === 'count' ? G.count.daily : 0 }));
+  if (A.moneySetBoss) A.moneySetBoss(JSON.stringify({ day: tk, boss, goal, rate: fee.rate, bossG, goalG, essG, weak, work, mode: G.type, countTarget: G.type === 'count' ? G.count.daily : 0, timeTarget: G.type === 'time' ? G.time.daily : 0 }));
   let spent = 0;
   for (const t of M.txs) if (t.kind === 'out' && t.target.indexOf('cat:') === 0 && key(workDate(t.ts)) === tk) spent += t.amount;
   return {
@@ -539,7 +539,7 @@ function moneyCtx(again) {
     // 휴무일엔 다음 근무일 근무비를 남겨 두고 남는 돈만 '오늘 써도 되는 돈'
     free: bank == null ? null : (bank - pendingSum - passHeld < 0 ? bank - pendingSum - passHeld : Math.max(0, bank - pendingSum - passHeld - workHold)),
     sd, netToday: netOf(sd.income, feeCount(sdData.events), fee), boss, goal, bossG, goalG, essG, weak, weakUsed, bossEff, goalEff, parts, bind: PE.bind, bossExp: boss, bossRaw, unsettled, PE, EP, gross: netOf(sd.income, feeCount(sdData.events), fee) + mission.net, mission, appGross: sd.income, work, spent,
-    G, SP, n: sd.c.DELIVER, countT: G.type === 'count' && work ? G.count.daily : 0,
+    G, SP, n: sd.c.DELIVER, countT: G.type === 'count' && work ? G.count.daily : 0, timeT: G.type === 'time' && work ? G.time.daily : 0,
     rank: rankState(M, tk), hours: sd.work / H, sprint: M.sprint && M.sprint.day === tk && Date.now() < M.sprint.end ? M.sprint : null,
     ask: M.txs.filter(t => t.status === 'ask')
   };
@@ -552,6 +552,12 @@ function rankState(M, tk) {
   let pts = 0, streak = 0, best = 0, kills = 0;
   for (const k of days) {
     const e = log[k], g = e.gross || 0;
+    if (e.tm > 0) { // 시간 목표인 날: 탄 시간으로 판정. 계약 퇴근(ct)은 연속 기록만 지키고 점수는 그대로
+      if (k > tk) continue;
+      if ((e.tms || 0) >= e.tm * 60000) { pts++; kills++; streak++; best = Math.max(best, streak); }
+      else if (!(k === tk || e.on || e.ct)) { streak = 0; const t = tierOf(pts); pts = t > 0 ? TIERS[t - 1][0] : 0; }
+      continue;
+    }
     if (!(e.g > 0)) continue;
     if (k === tk && g < e.g) continue; // 오늘은 아직 진행 중
     if (k > tk) continue;

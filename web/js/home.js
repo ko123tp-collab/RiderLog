@@ -50,7 +50,7 @@ function rpgStageText() {
 }
 
 /* 이번 주 권 내 수락률 (2026-12-09): 건수 프로모션 조건(배민 80%)이라 운행 화면에 늘 보이게. 계산은 앱(AcceptRate.kt) */
-function accLine() {
+function accLine(hide) { // hide = 금액 가리기: 이번 주 완료 건수가 든 줄은 뺌
   let j; try { j = JSON.parse(A.acceptLive ? A.acceptLive() : '{}'); } catch (e) { return ''; }
   if (!j || !('zone' in j)) return '';
   const small = t => '<div class="muted" style="font-size:12px;margin-top:8px">' + t + '</div>';
@@ -63,8 +63,8 @@ function accLine() {
   return '<div style="margin-top:12px;padding:10px 12px;border-radius:12px;background:var(--card2)">' +
     '<div class="row between"><b>이번 주 권 내 수락률</b><b style="font-size:22px;color:var(' + (bad ? '--bad' : '--ok') + ')">' + j.rate + '%</b></div>' +
     '<div style="font-size:13px;margin-top:4px">' + msg + '</div>' +
-    '<div class="muted" style="font-size:11px;margin-top:4px">목표 ' + j.target + '% · ' + (bm ? '완료 ' + j.done + ' · 권 내 거절 ' : '수락 ' + j.inAccept + ' · 거절 ') + j.inReject + (j.inCancel ? ' · 취소 의심 ' + j.inCancel : '') +
-    ' · 수요일 06시부터 · 권 밖·마트' + (j.nightFree != null && /배민/.test(j.zone) ? '·새벽 0~6시' : '') + ' 콜 제외' + (j.unknown ? ' · 판정 못 한 콜 ' + j.unknown : '') + (j.waiting ? ' · 결정 대기 ' + j.waiting : '') + '</div></div>';
+    (hide ? '' : '<div class="muted" style="font-size:11px;margin-top:4px">목표 ' + j.target + '% · ' + (bm ? '완료 ' + j.done + ' · 권 내 거절 ' : '수락 ' + j.inAccept + ' · 거절 ') + j.inReject + (j.inCancel ? ' · 취소 의심 ' + j.inCancel : '') +
+    ' · 수요일 06시부터 · 권 밖·마트' + (j.nightFree != null && /배민/.test(j.zone) ? '·새벽 0~6시' : '') + ' 콜 제외' + (j.unknown ? ' · 판정 못 한 콜 ' + j.unknown : '') + (j.waiting ? ' · 결정 대기 ' + j.waiting : '') + '</div>') + '</div>';
 }
 
 /* ================= 화면: 홈 ================= */
@@ -84,18 +84,21 @@ function renderHome() {
     if (pre.length) h += '<div class="card" style="margin-top:-4px"><b style="font-size:13px">이번 업데이트에서 바뀌는 것</b>' + notesHtml(pre, 1) + '</div>';
   }
   h += '<div class="card">';
-  const pz = pausedInfo();
+  const pz = pausedInfo(), T = tmState(), hide = !!T.hidden;
   if (running) h += '<div class="row between" style="margin-bottom:12px"><div><div class="muted">운행 중 · ' + clock(startTs) + ' 시작</div><div style="font-size:26px;font-weight:800;letter-spacing:-0.8px">' + hm(Date.now() - startTs) + '</div></div></div>' +
     '<div class="row"><button class="big" style="flex:1;background:var(--card2);color:var(--ink);border:1px solid var(--line)" onclick="pauseShift()">⏸ 일시 정지</button><button class="big stop" style="flex:1" onclick="endShift()">운행 종료</button></div>';
   else if (pz) h += '<div class="muted" style="margin-bottom:10px">⏸ 일시 정지 중 · ' + hm(Date.now() - pz.ts) + '째 · 업데이트나 휴식 후 이어서 하세요</div><button class="big" onclick="resumeShift()">▶ 다시 시작</button>' +
     '<button class="btn" style="width:100%;margin-top:8px" onclick="finishPaused()">오늘 운행 끝내기</button>';
   else h += '<button class="big" onclick="startShift()">운행 시작</button>';
+  if ((running || pz) && goalCfg({ settings: mSettings() }).type === 'time') h += hideBtn(T);
   let netNow = null; try { const C0 = st.mc || moneyCtx(); netNow = netOf(s.income, feeCount(data.events), C0.fee); } catch (e) {}
   const unk = unknownCount(data.events), info = unk ? ' <span onclick="alert(\'이 금액에는 업데이트 전 계산 방식이 쓰였어요. 플랫폼을 확인해서 계산한 값이 아니에요. (미확인 ' + unk + '건)\')">ⓘ</span>' : '';
   let promoLine = '';
   try { promoLine += missionLine(data); } catch (e) {}
-  try { const ps = promoState(JSON.parse(A.moneyState()), Date.now()); if (ps) promoLine += '<div class="muted" style="font-size:12px;margin-top:6px">이번 주 누적 ' + ps.count + '건' + (ps.target ? ' / 목표 ' + ps.target + '건' : '') + (ps.unknown ? ' (미확인 ' + ps.unknown + '건 별도)' : '') + '</div>'; } catch (e) {}
-  h += '<div class="grid" style="margin-top:12px">' + stat('오늘 완료', s.c.DELIVER + '건') +
+  try { const ps = promoState(JSON.parse(A.moneyState()), Date.now()); if (ps && !hide) promoLine += '<div class="muted" style="font-size:12px;margin-top:6px">이번 주 누적 ' + ps.count + '건' + (ps.target ? ' / 목표 ' + ps.target + '건' : '') + (ps.unknown ? ' (미확인 ' + ps.unknown + '건 별도)' : '') + '</div>'; } catch (e) {}
+  if (hide) h += '<div class="grid two" style="margin-top:12px">' + stat('근무', hmShort(s.work)) + stat('금액·건수', '🙈', '퇴근하면 다 보여요') + '</div>' + promoLine + accLine(true) +
+    '<div class="muted" style="margin-top:8px;font-size:12px">주행 ' + kmf(s.km) + '</div></div>';
+  else h += '<div class="grid" style="margin-top:12px">' + stat('오늘 완료', s.c.DELIVER + '건') +
     (dispMode() === 'gross' ? stat('앱 금액', won(s.income), netNow != null ? '실수령 ' + num(Math.round(netNow)) : '')
       : stat('실수령', won(netNow != null ? Math.round(netNow) : s.income) + info, netNow != null ? '배민 앱 ' + num(s.income) : '')) + stat('근무', hmShort(s.work)) + '</div>' + promoLine +
     accLine() +

@@ -28,6 +28,7 @@ window.goBack = function () {
     if (st.repList) { st.repList = 0; render(); return true; }
     if (st.frList) { st.frList = 0; render(); return true; }
     if (st.mbList) { st.mbList = 0; render(); return true; }
+    if (st.startAsk) { st.startAsk = false; render(); return true; }
     if (st.gate) { st.gate = false; render(); return true; }
     if (st.tab === 'money') {
       if (st.mix) { st.mix = null; render(); return true; }
@@ -65,7 +66,7 @@ function render() {
   { const mb = document.querySelector('nav button[data-tab="money"]'); if (mb && mb.lastChild) mb.lastChild.textContent = appInfo().share ? '목표' : '돈'; }
   const fn = { home: renderHome, money: renderMoney, rec: renderRec, map: renderMap, dex: renderDexTab, settings: renderSettings, cams: renderCams, vault: renderVault, adv: renderAdv, rpg: renderAdv }[st.tab] || renderHome;
   try {
-    document.getElementById('view').innerHTML = fn() + (st.gate ? gateSheet() : '') + (st.repList ? reportListSheet() : '') + (st.frList ? freportListSheet() : '') + (st.mbList ? myBriefListSheet() : '') + (st.notesAll ? notesSheet() : '') + (!st.repOpen && st.notesPop ? notesPopup() : '');
+    document.getElementById('view').innerHTML = fn() + (st.startAsk ? startSheet() : '') + (st.gate ? gateSheet() : '') + (st.repList ? reportListSheet() : '') + (st.frList ? freportListSheet() : '') + (st.mbList ? myBriefListSheet() : '') + (st.notesAll ? notesSheet() : '') + (!st.repOpen && st.notesPop ? notesPopup() : '');
   } catch (e) {
     document.getElementById('view').innerHTML = '<div class="card warn">화면 오류: ' + esc(e.message) + '</div>';
   }
@@ -84,7 +85,7 @@ function renderReportView() {
 window.refresh = function () {
   if (st.tab === 'rpg') { if (window.RPGAPP && document.getElementById('rpgCv')) RPGAPP.resume(); else render(); return; }
   if (st.tab === 'cams' || st.tab === 'map' || (st.tab === 'rec' && st.trip != null)) return;
-  if (st.gate || st.repOpen || st.notesPop || st.notesAll) return;
+  if (st.startAsk || st.gate || st.repOpen || st.notesPop || st.notesAll) return;
   if (st.tab === 'settings' && document.activeElement && document.activeElement.tagName === 'INPUT') return;
   if (st.tab === 'dex' && document.activeElement && document.activeElement.tagName === 'INPUT') return;
   if (st.tab === 'money' && (st.assign != null || st.bill || st.xfer || st.mix || (document.activeElement && document.activeElement.tagName === 'INPUT'))) return;
@@ -94,6 +95,6 @@ window.onUpdateInfo = function (info) { st.update = info; if (st.tab === 'home' 
 if (A.checkUpdate) A.checkUpdate();
 if (A.rpgLoad) loadRpgCode().then(() => { if (st.tab === 'home') render(); }).catch(() => {});
 document.getElementById('nav').addEventListener('click', e => { const b = e.target.closest('button'); if (b) setTab(b.dataset.tab); });
-setInterval(() => { if (st.tab === 'home' && !st.repOpen) render(); }, 30000);
+setInterval(() => { if (st.tab === 'home' && !st.repOpen && !st.startAsk) render(); }, 30000);
 render();
 loadNotes();

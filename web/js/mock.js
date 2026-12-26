@@ -123,6 +123,13 @@ function makeMock() {
     shiftStart: () => String((shifts.find(s => s.end == null) || {}).start || ''),
     startShift: () => shifts.push({ id: shifts.length + 1, start: Date.now(), end: null }),
     endShift: () => shifts.forEach(s => { if (s.end == null) s.end = Date.now(); }),
+    timeHide: v => { window._hide = !!v; }, timeFinish: () => {},
+    timeState: () => {
+      const g = goalCfg({ settings: window._mm.settings }), active = shifts.some(s => s.end == null), o = { active, paused: false, hide: !!window._hide, hidden: !!window._hide && active && g.type === 'time' };
+      if (g.type !== 'time') return JSON.stringify(o);
+      const f = dayFrom(workDate(Date.now())), done = shifts.filter(s => s.start >= f && s.start < f + DAY).reduce((a, s) => a + (s.end || Date.now()) - s.start, 0), left = Math.max(0, g.time.daily * 60000 - done);
+      return JSON.stringify(Object.assign(o, { day: key(workDate(Date.now())), target: g.time.daily, done, left, win: !left }, left ? { phrase: '🎬 영화 한 편 보고 조금 더' } : {}));
+    },
     getData: (f, t) => JSON.stringify({ shifts: shifts.filter(s => s.start < +t && (s.end == null || s.end > +f)), events: events.filter(e => e.ts >= +f && e.ts < +t), stores }),
     getTrack: () => '[]',
     replayCue: () => {}, replayVideo: () => 'ok',
