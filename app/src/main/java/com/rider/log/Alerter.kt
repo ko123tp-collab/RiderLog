@@ -192,6 +192,46 @@ class Alerter(ctx: Context) {
         }.start()
     }
 
+    /** 과속 경고음 '삐삐': 띠링과 헷갈리지 않게 짧고 높은 두 번. 음성·음악의 소리 줄이기는 건드리지 않음 */
+    fun overBeep() {
+        Thread {
+            try {
+                val sr = 44100
+                val on = (sr * 0.12).toInt()
+                val gap = (sr * 0.07).toInt()
+                val buf = ShortArray(on * 2 + gap)
+                for (n in 0 until 2) for (k in 0 until on) {
+                    val t = k.toDouble() / sr
+                    val env = min(1.0, min(k, on - k) / (sr * 0.004))
+                    val v = sin(2 * PI * 2093.0 * t) * 0.75 + sin(2 * PI * 6279.0 * t) * 0.2
+                    buf[n * (on + gap) + k] = (v * env * 0.95 * 32767).toInt().toShort()
+                }
+                val track = AudioTrack.Builder()
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    )
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(sr)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                            .build()
+                    )
+                    .setBufferSizeInBytes(buf.size * 2)
+                    .setTransferMode(AudioTrack.MODE_STATIC)
+                    .build()
+                track.write(buf, 0, buf.size)
+                track.play()
+                Thread.sleep(450)
+                track.release()
+            } catch (e: Exception) {
+            }
+        }.start()
+    }
+
     fun shutdown() {
         try { player?.release() } catch (e: Exception) {}
         player = null

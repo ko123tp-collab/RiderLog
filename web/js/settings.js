@@ -64,8 +64,8 @@ function renderCams() {
   const need = cams.filter(c => !c.confirmed).length;
   const on = A.getCamAlert();
   let h = '<div class="card list" style="padding-top:4px;padding-bottom:4px">';
-  h += item('후면 카메라 음성 알림', '카메라가 있는 길가 쪽으로 가까이 지나갈 때 "전방 50킬로, 후면 단속 카메라입니다", 지나가면 \'띠링\'. 제한속도를 넘고 있으면 "속도를 줄이세요"를 붙여요.', '<label class="sw"><input type="checkbox" ' + (on ? 'checked' : '') + ' onchange="A.setCamAlert(this.checked)"><span></span></label>');
-  h += item('미리 듣기', '', '<span class="row"><button class="btn" onclick="A.testVoice()">음성</button><button class="btn" onclick="A.testChime()">띠링</button></span>');
+  h += item('후면 카메라 음성 알림', '카메라가 있는 길가 쪽으로 가까이 지나갈 때 "전방 50킬로, 후면 단속 카메라입니다", 지나가면 \'띠링\'. 제한속도를 3km 넘게 넘고 있으면 "속도를 줄이세요"를 붙이고, 카메라를 지나갈 때까지 줄이지 않으면 경고음이 계속 울려요.', '<label class="sw"><input type="checkbox" ' + (on ? 'checked' : '') + ' onchange="A.setCamAlert(this.checked)"><span></span></label>');
+  h += item('미리 듣기', '', '<span class="row"><button class="btn" onclick="A.testVoice()">음성</button><button class="btn" onclick="A.testOverBeep&&A.testOverBeep()">과속음</button><button class="btn" onclick="A.testChime()">띠링</button></span>');
   h += '</div>';
   if (need) h += '<div class="card update"><b>위치 확인이 필요한 카메라 ' + need + '곳</b><div class="muted" style="margin-top:4px">드림라이더 캡처를 보고 위치를 대략 잡아 둔 거예요. <b style="color:#F59E0B">주황색</b> 카메라를 정확한 자리로 끌어다 놓으면 <b style="color:#E11D2E">빨간색</b>(확인됨)이 되고, 그때부터 알림이 울려요. 위치가 맞으면 눌러서 \'위치 맞음\'을 누르세요.</div></div>';
   const centers = cams.filter(c => c.confirmed && c.center);
@@ -179,7 +179,7 @@ function soundItems() {
   const cam = A.getCamAlert ? A.getCamAlert() : true;
   const gc = A.getGameChime ? A.getGameChime() : true;
   const sw = (on, fn) => '<label class="sw"><input type="checkbox" ' + (on ? 'checked' : '') + ' onchange="' + fn + '(this.checked);render()"><span></span></label>';
-  return item('🚨 단속카메라 경고', '카메라에 다가가면 음성, 지나가면 \'띠링\'. 음성 비서를 꺼도 따로 켜 둘 수 있어요.',
+  return item('🚨 단속카메라 경고', '카메라에 다가가면 음성, 과속이면 줄일 때까지 경고음, 지나가면 \'띠링\'. 음성 비서를 꺼도 따로 켜 둘 수 있어요.',
       '<div class="row" style="gap:6px"><button class="btn" onclick="A.testVoice&&A.testVoice()">들어보기</button>' + sw(cam, 'A.setCamAlert') + '</div>') +
     item('🎮 게임 효과음', '퀘스트·레벨·보스 달성 때 \'띠링\'.', '<div class="row" style="gap:6px"><button class="btn" onclick="A.testChime&&A.testChime()">들어보기</button>' + sw(gc, 'setGameChime') + '</div>');
 }
