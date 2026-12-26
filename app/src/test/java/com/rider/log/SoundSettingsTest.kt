@@ -19,7 +19,7 @@ class SoundSettingsTest {
     fun 기본값() {
         assertTrue(Alerter.gameChimeOn(ctx))
         assertTrue(TrackingService.camAlertEnabled(ctx))
-        assertTrue(Alerter.speakOn(ctx) == !BuildConfig.SHARE)
+        assertTrue(Alerter.speakOn(ctx)) // 두 앱 모두 기본 켜짐
     }
 
     @Test

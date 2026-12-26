@@ -21,8 +21,8 @@ import kotlin.math.sin
 class Alerter(ctx: Context) {
 
     companion object {
-        /** 음성 비서 전체 켜기/끄기 (배포용은 처음에 꺼져 있음) */
-        fun speakOn(ctx: Context): Boolean = ctx.getSharedPreferences("voice_master", Context.MODE_PRIVATE).getBoolean("on", !BuildConfig.SHARE)
+        /** 음성 비서 전체 켜기/끄기 (두 앱 모두 처음에 켜져 있음. 직접 끈 사람은 그대로 꺼짐, 2026-12-26) */
+        fun speakOn(ctx: Context): Boolean = ctx.getSharedPreferences("voice_master", Context.MODE_PRIVATE).getBoolean("on", true)
         fun setSpeakOn(ctx: Context, on: Boolean) = ctx.getSharedPreferences("voice_master", Context.MODE_PRIVATE).edit().putBoolean("on", on).apply()
         /** 게임 효과음(퀘스트·레벨·보스 띠링) 켜기/끄기. 음성 안내와 따로 */
         fun gameChimeOn(ctx: Context): Boolean = ctx.getSharedPreferences("app", Context.MODE_PRIVATE).getBoolean("gameChime", true)
