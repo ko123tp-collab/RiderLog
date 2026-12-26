@@ -16,6 +16,9 @@ import java.security.MessageDigest
 object CloudVoice {
     private const val PREFS = "voice"
     const val DEFAULT_VOICE = "ko-KR-Chirp3-HD-Aoede"
+    /** 배포용은 목소리·속도를 고정(바꾸는 설정 없음, 2026-12-26 마스터 결정): Leda, 조금 빠르게 */
+    private const val SHARE_VOICE = "ko-KR-Chirp3-HD-Leda"
+    private const val SHARE_RATE = 1.15f
 
     /** 자주 나오는 문장: 키를 넣으면 미리 받아 둬서 운행 중 바로 재생 */
     val PREWARM = listOf(
@@ -37,8 +40,8 @@ object CloudVoice {
 
     /** 배포용(S) 앱에는 키를 두지 않는다 */
     fun key(ctx: Context): String = if (BuildConfig.SHARE) "" else prefs(ctx).getString("key", "") ?: ""
-    fun voice(ctx: Context): String = prefs(ctx).getString("name", DEFAULT_VOICE) ?: DEFAULT_VOICE
-    fun rate(ctx: Context): Float = prefs(ctx).getFloat("rate", 1.05f)
+    fun voice(ctx: Context): String = if (BuildConfig.SHARE) SHARE_VOICE else prefs(ctx).getString("name", DEFAULT_VOICE) ?: DEFAULT_VOICE
+    fun rate(ctx: Context): Float = if (BuildConfig.SHARE) SHARE_RATE else prefs(ctx).getFloat("rate", 1.05f)
     fun enabled(ctx: Context): Boolean = prefs(ctx).getBoolean("on", true) && (if (BuildConfig.SHARE) serverReady(ctx) else key(ctx).isNotBlank())
     /** 배포용: 기록 공유가 켜져 있고 승인된 폰만 서버 음성을 쓸 수 있음 */
     fun serverReady(ctx: Context): Boolean = Share.enabled(ctx) && Auth.approved(ctx)
