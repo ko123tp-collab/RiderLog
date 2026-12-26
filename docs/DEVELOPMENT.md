@@ -34,5 +34,5 @@
 ## 비밀값
 - GitHub 토큰: 개인용 앱 설정에만(코드에 없음). 수신함 토큰: Cloudflare Worker Secret `GH_TOKEN`.
 - 콜지수 Worker(`riderlog-callindex`): Secret `SITE_ID`·`SITE_PW`·`READ_KEY`, 변수 `SITE_URL`, KV 바인딩 `DATA`, Cron. 코드는 `node worker/build-callindex.mjs` → `worker/dist/callindex.js`를 편집기에 붙여 넣는다. 시험 `node --test worker/test/*.test.mjs`(CI에는 없음).
-- 구글 TTS 키: 앱 설정에만. 네이버 지도 Client ID는 도메인 제한용 공개값이라 코드에 있다.
+- 구글 TTS 키: 개인용은 앱 설정에만, 배포용은 수신함 Worker Secret `TTS_KEY`에만(Text-to-Speech API만 허용한 별도 키). 켜졌는지는 Worker 첫 화면 `tts: on`. 네이버 지도 Client ID는 도메인 제한용 공개값이라 코드에 있다.
 - 이 저장소는 공개다. 위 값들을 코드·로그·커밋·문서에 넣지 않는다.
