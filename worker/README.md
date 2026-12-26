@@ -10,6 +10,7 @@
 | `POST /pair` | 앱 | 기기 키 등록 요청 → 대기 + 확인 코드(XXXX-XXXX) |
 | `GET /me`, `/report/list`, `/report/<날짜>` | 앱 | 서명 + 1회용 nonce. 본인 리포트 원본만 비공개 저장소에서 읽어 줌 |
 | `POST /report/link` | 앱 | 10분짜리 외부 브라우저 링크 발급 |
+| `POST /tts` | 앱 | 승인된 기기의 문장을 구글 Chirp 3 HD 음성(mp3)으로 바꿔 줌. 한 사람 한 달 8만 5천 자(전체 85만 자 ÷ 10명)·하루 50번까지, 넘으면 429 → 앱은 폰 음성 |
 | `GET /v/<토큰>` | 브라우저 | 링크가 유효하고 키가 폐기되지 않았을 때만 원본 표시 |
 
 Worker는 `auth/keys.json`(승인 목록)을 **절대 쓰지 않습니다.** 승인·폐기는 사람이 GitHub에서 직접 고칩니다.
@@ -23,7 +24,8 @@ Worker는 `auth/keys.json`(승인 목록)을 **절대 쓰지 않습니다.** 승
 | `REPO` | 변수 | 업로드 저장소 (owner/riderlog-share) |
 | `REPORTS_REPO` | 변수 | 리포트 원본 저장소 (owner/riderlog-reports) |
 | `TRANSITION_UNTIL` | 변수 | 옛 앱 업로드 허용 마지막 날(YYYY-MM-DD). **그날 한국 시간 23:59까지 포함.** 형식이 틀리면 '끝남'으로 처리 → 배포 후 `GET /`로 확인 |
-| `NONCES` | KV 바인딩 | 열람 요청 재사용 방지 (120초 보관) |
+| `NONCES` | KV 바인딩 | 열람 요청 재사용 방지 (120초 보관), AI 음성 사용량(`tc:`)·카메라 음성(`ta:`) |
+| `TTS_KEY` | Secret | 구글 클라우드 API 키. **Cloud Text-to-Speech API만** 허용하도록 제한한 배포용 전용 키. 없으면 음성만 꺼지고 나머지는 그대로. `GET /`의 `tts: on`으로 확인 |
 
 ## 배포할 파일
 Cloudflare 편집기에는 **`worker/dist/worker.js`** 내용을 붙여 넣는다(`node worker/build.mjs`로 만든 것, 시험용 export를 뺀 같은 코드). `inbox.js`를 고치면 다시 만든다.

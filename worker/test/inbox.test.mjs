@@ -1,6 +1,6 @@
 // Worker v2 자동 시험: 가짜 GitHub(Contents API)와 가짜 KV로 실제 네트워크 없이 돌린다.
 // 실행: node worker/test/inbox.test.mjs
-import worker, { LIMITS, canonical, reportFolder, kidOf, codeOf } from '../inbox.js';
+import worker, { LIMITS, TTS, canonical, reportFolder, kidOf, codeOf } from '../inbox.js';
 
 const enc = new TextEncoder();
 const HOST = 'https://riderlog-inbox.example.workers.dev';
@@ -17,7 +17,12 @@ let shaN = 0;
 const putFile = (repo, path, bytes) => store.set(repo + '|' + path, { content: bytes, sha: 'sha' + (++shaN) });
 const getText = (repo, path) => { const f = store.get(repo + '|' + path); return f ? new TextDecoder().decode(f.content) : null; };
 const b64 = u => Buffer.from(u).toString('base64');
+const google = { calls: [], status: 200 };
 globalThis.fetch = async (url, init = {}) => {
+  if (String(url).startsWith('https://texttospeech.googleapis.com/')) {
+    google.calls.push({ url: String(url), headers: init.headers, body: JSON.parse(init.body) });
+    return google.status === 200 ? Response.json({ audioContent: b64(enc.encode('MP3!')) }) : new Response('secret detail', { status: google.status });
+  }
   const m = String(url).match(/^https:\/\/api\.github\.com\/repos\/([^/]+\/[^/]+)\/contents\/(.*)$/);
   if (!m) throw new Error('unexpected fetch ' + url);
   const [, repo, path] = m; const k = repo + '|' + path; const method = init.method || 'GET';
@@ -199,6 +204,32 @@ const pendingCount = [...store.keys()].filter(k => k.startsWith(SHARE + '|auth/p
 ok(`대기 기록 최대 ${LIMITS.pendingMax}개`, pendingCount <= LIMITS.pendingMax, pendingCount);
 ok('Worker가 auth/keys.json을 쓰지 않음(내용 변화 없음)', JSON.parse(getText(SHARE, 'auth/keys.json')).riders[A].keys[dA2.kid].status === 'active');
 r = await call(new Request(HOST + '/v/garbage')); ok('엉터리 링크 → 404', r.status === 404);
+
+console.log('7-2. AI 음성(/tts)');
+{ const tenv = { ...env, TTS_KEY: 'G-KEY' }, name = 'ko-KR-Chirp3-HD-Aoede';
+  const say = (text, o = {}) => ({ text, name, rate: 1.05, ...o });
+  r = await call(await signed(dA2, 'POST', '/tts', say('안녕하세요'))); ok('키를 안 넣었으면 503', r.status === 503);
+  r = await call(new Request(HOST + '/'), tenv); ok('첫 화면에 tts 상태만(키 없음)', (t => t.includes('tts: on') && !t.includes('G-KEY'))(await r.text()));
+  r = await call(plain('/tts', say('안녕하세요')), tenv); ok('서명 없으면 거절', r.status === 401);
+  const bad = await device(X); r = await call(await signed(bad, 'POST', '/tts', say('안녕하세요')), tenv); ok('미승인 기기 거절', r.status === 403);
+  ok('거절된 요청은 구글에 안 감', google.calls.length === 0);
+  r = await call(await signed(dA2, 'POST', '/tts', say('안녕하세요')), tenv);
+  ok('승인된 기기는 mp3', r.status === 200 && r.headers.get('content-type') === 'audio/mpeg' && (await r.text()) === 'MP3!');
+  ok('키는 헤더로만, 속도 전달', !google.calls[0].url.includes('G-KEY') && google.calls[0].headers['x-goog-api-key'] === 'G-KEY' && google.calls[0].body.audioConfig.speakingRate === 1.05);
+  for (const b of [say(''), say('가'.repeat(301)), say('가', { name: 'en-US-Studio-O' }), say('가', { rate: 9 })]) { r = await call(await signed(dA2, 'POST', '/tts', b), tenv); ok('잘못된 값 → 400', r.status === 400); }
+  const cam = '전방 50킬로, 후면 단속 카메라입니다.'; let n = google.calls.length;
+  for (let i = 0; i < 2; i++) { r = await call(await signed(dA2, 'POST', '/tts', say(cam)), tenv); ok('카메라 문장 ' + (i + 1), r.status === 200 && (await r.text()) === 'MP3!'); }
+  ok('카메라 문장은 한 번만 만듦', google.calls.length === n + 1);
+  google.status = 403; r = await call(await signed(dA2, 'POST', '/tts', say('오류')), tenv); ok('구글 오류 내용은 숨김', r.status === 502 && !(await r.text()).includes('secret')); google.status = 200;
+  const key = [...kv.keys()].find(k => k.startsWith('tc:')), u = JSON.parse(kv.get(key));
+  ok('사용 글자 수 기록', u.c === 5 + cam.length + 2 && u.n === 3, u);
+  const cap = Math.floor(TTS.monthChars / TTS.minRiders);
+  n = google.calls.length;
+  kv.set(key, JSON.stringify({ ...u, c: cap - 2 })); r = await call(await signed(dA2, 'POST', '/tts', say('세글자')), tenv); ok('한 달 몫을 넘으면 429', r.status === 429);
+  kv.set(key, JSON.stringify({ ...u, c: 0, n: TTS.dayCalls })); r = await call(await signed(dA2, 'POST', '/tts', say('세글자')), tenv); ok('하루 횟수를 넘으면 429', r.status === 429);
+  ok('막힌 요청은 구글에 안 감', google.calls.length === n);
+  ok('다 합쳐도 무료 100만 자 안', TTS.monthChars < 1e6 - 100000);
+}
 
 console.log('8. 배포 파일(dist/worker.js)');
 { const dist = (await import('../dist/worker.js')).default;

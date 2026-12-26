@@ -809,6 +809,22 @@ function soundItems() {
       '<div class="row" style="gap:6px"><button class="btn" onclick="A.testVoice&&A.testVoice()">들어보기</button>' + sw(cam, 'A.setCamAlert') + '</div>') +
     item('🎮 게임 효과음', '퀘스트·레벨·보스 달성 때 \'띠링\'.', '<div class="row" style="gap:6px"><button class="btn" onclick="A.testChime&&A.testChime()">들어보기</button>' + sw(gc, 'setGameChime') + '</div>');
 }
+/* 배포용: AI 목소리(서버를 거침, 키 입력 없음) */
+function serverVoiceItem() {
+  if (!A.voiceState) return '';
+  const v = JSON.parse(A.voiceState());
+  if (!v.server) return '';
+  const note = !v.ready ? '기록 공유를 켜고 승인을 받으면 나와요. 그 전에는 폰 기본 목소리로 말해요.'
+    : v.on ? '카메라 경고와 목표 안내를 자연스러운 목소리로 말해요. 인터넷이 안 되면 폰 기본 목소리로 말해요. 읽을 문장만 서버와 구글로 보내요.'
+    : '꺼짐 · 폰 기본 목소리로 말해요.';
+  return item('🗣️ AI 목소리', note, '<div class="row" style="gap:6px">' + (v.ready && v.on ? '<button class="btn" onclick="serverVoiceTest()">들어보기</button>' : '') +
+    (v.ready ? '<label class="sw"><input type="checkbox" ' + (v.on ? 'checked' : '') + ' onchange="A.voiceSet(JSON.stringify({on:this.checked}));render()"><span></span></label>' : '') + '</div>');
+}
+function serverVoiceTest() {
+  const v = JSON.parse(A.voiceState());
+  st.voicePending = null; st.serverTest = 1;
+  A.voicePreview(v.name, String(v.rate), '전방 50킬로, 후면 단속 카메라입니다.');
+}
 function setGameChime(on) { if (A.setGameChime) A.setGameChime(on); else window._gc = on; }
 function basicCard() {
   if (!A.moneyState) return '';
@@ -820,7 +836,7 @@ function basicCard() {
     '<div class="row" style="gap:6px"><button class="btn" onclick="homeHere()">지금 위치</button><button class="btn" onclick="homePick()">지도</button></div>');
   if (!info.share) h += item('🏦 주거래 통장 이름', '정산이 들어오는 통장 (화면에 보이는 이름): ' + esc(S.bankName || '통장'), '<button class="btn" onclick="const v=prompt(\'통장 이름 (예: 국민은행, 토스뱅크)\',\'' + esc(S.bankName || '') + '\');if(v)setMoney({bankName:v.slice(0,12)})">바꾸기</button>');
   h += item('🎙️ 음성 비서', '운행 중 목표·콜사·퇴근을 말로 알려 줘요.', '<label class="sw"><input type="checkbox" ' + (sp ? 'checked' : '') + ' onchange="A.setSpeakOn&&A.setSpeakOn(this.checked);render()"><span></span></label>');
-  h += soundItems();
+  h += soundItems() + (info.share ? serverVoiceItem() : '');
   h += '</div>';
   if (info.share) return h; // 지인용: 집 위치·소리만 (금고·통장·저축 방식 없음)
   // 금고
@@ -1178,7 +1194,7 @@ function renderSettings() {
   h += item('후면 단속 카메라', camSummary(), '<button class="btn" onclick="setTab(\'cams\')">열기</button>');
   h += item('배터리 최적화 제외', '삼성 폰은 이걸 해야 운행 중 기록이 끊기지 않아요.', '<button class="btn" onclick="A.openBatterySettings()">열기</button>');
   h += '</div>';
-  if (!appInfo().share) h += voiceCard() + secCard(); // 배포용(S): AI 음성·운행 비서 없음
+  if (!appInfo().share) h += voiceCard() + secCard(); // 배포용(S): 운행 비서 없음, AI 목소리는 기본 설정의 스위치(서버 경유)
   h += '<div class="sec">배달 화면 자동 인식 · 화면 기록</div>' + captureCard(true);
   h += (appInfo().share ? shareCard() : syncCard()) + callIndexCard();
   h += '<div class="sec">데이터</div><div class="card list" style="padding-top:4px;padding-bottom:4px">';
@@ -1249,6 +1265,7 @@ function voiceTest() {
   A.voicePreview(v.name, String(v.rate), '전방에 후면단속 카메라가 있습니다. 2페이즈 돌파! 이제 마지막 페이즈예요.');
 }
 window.voiceResult = function (r) {
+  if (st.serverTest) { st.serverTest = 0; if (r !== 'ok') alert('지금은 AI 목소리를 받지 못했어요. 당분간 폰 기본 목소리로 말해요.'); return; }
   if (r === 'ok') {
     if (st.voicePending) { A.voiceSet(JSON.stringify({ name: st.voicePending })); st.voiceMsg = '✓ ' + st.voicePending.replace('ko-KR-Chirp3-HD-', '') + ' 목소리로 바꿨어요.'; st.voicePending = null; }
     else st.voiceMsg = '✓ 재생 중';
