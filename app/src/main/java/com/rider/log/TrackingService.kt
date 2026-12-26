@@ -395,11 +395,31 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
         } catch (e: Exception) {
         }
         try {
-            lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 2000L, 0f, this, Looper.getMainLooper())
+            lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, CamBeep.GPS_SLOW_MS, 0f, this, Looper.getMainLooper())
+            gpsFast = false
         } catch (e: Exception) {
         }
         try {
             lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 10000L, 0f, this, Looper.getMainLooper())
+        } catch (e: Exception) {
+        }
+    }
+
+    private var gpsFast = false
+    private var gpsMoveTs = 0L
+
+    /** 카메라 300m 안에서 달리는 동안만 GPS 를 1초마다 받음 (같은 수신기로 다시 요청하면 간격만 바뀜) */
+    @SuppressLint("MissingPermission")
+    private fun tuneGps(loc: Location) {
+        val now = System.currentTimeMillis()
+        if (!loc.hasSpeed() || loc.speed >= 2.0f) gpsMoveTs = now
+        val nearest = if (cams.isEmpty() || !camAlertEnabled(this)) Double.MAX_VALUE else cams.minOf { Db.dist(loc.latitude, loc.longitude, it.lat, it.lng) }
+        val want = CamBeep.fast(gpsFast, nearest, now - gpsMoveTs)
+        if (want == gpsFast) return
+        val lm = getSystemService(LocationManager::class.java) ?: return
+        try {
+            lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, if (want) CamBeep.GPS_FAST_MS else CamBeep.GPS_SLOW_MS, 0f, this, Looper.getMainLooper())
+            gpsFast = want
         } catch (e: Exception) {
         }
     }
@@ -421,7 +441,10 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
                 if (loc.hasAccuracy()) loc.accuracy else null
             )
         }
-        if (loc.provider == LocationManager.GPS_PROVIDER) checkCameras(loc)
+        if (loc.provider == LocationManager.GPS_PROVIDER) {
+            checkCameras(loc)
+            tuneGps(loc)
+        }
         try { Adventure.onLocation(loc) } catch (e: Exception) {}
         try { Secretary.tick(this, loc) { t -> main.post { if (running) alerter?.speak(t) } } } catch (e: Exception) {}
     }
@@ -572,12 +595,13 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
     private var headingTs = 0L
     private var lastSpeakTs = 0L
     private var lastChimeTs = 0L
+    private var lastBeepTs = 0L
 
     /** "전방 50킬로, 후면 단속 카메라입니다." (제한속도를 넘고 있으면 "속도를 줄이세요") */
     private fun camMessage(limit: Int, kmh: Double): String {
         if (limit <= 0) return "전방에 후면 단속 카메라가 있습니다."
         val base = "전방 ${limit}킬로, 후면 단속 카메라입니다."
-        return if (kmh > limit + 3) "$base 속도를 줄이세요." else base
+        return if (CamBeep.over(limit, kmh)) "$base 속도를 줄이세요." else base
     }
 
     private fun reloadCameras() {
@@ -615,7 +639,8 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
     }
 
     /**
-     * 진행 방향 앞쪽(좌우 ±35도) 300m 안, 이동선에서 옆으로 45m 이내에 카메라가 있으면 음성 안내.
+     * 진행 방향 앞쪽(좌우 ±35도) 150m 안, 이동선에서 옆으로 45m 이내에 카메라가 있으면 음성 안내.
+     * 안내한 뒤에도 카메라를 지나갈 때까지 과속이면 줄일 때까지 경고음(CamBeep).
      * 카메라를 지나치거나(뒤쪽으로 넘어감) 멀어지면 '띠링'.
      */
     private fun checkCameras(loc: Location) {
@@ -691,6 +716,13 @@ class TrackingService : Service(), LocationListener, Recognizer.Sink {
                     if (now - lastChimeTs > 3000) {
                         lastChimeTs = now
                         alerter?.chime()
+                    }
+                } else {
+                    val dir = camLearn[c.id]?.dir
+                    val kmh = if (loc.hasSpeed()) loc.speed * 3.6 else 0.0
+                    if (h != null && CamBeep.should(c.speed, kmh, dir?.let { angleDiff(h, it) }, now - lastSpeakTs, now - lastBeepTs)) {
+                        lastBeepTs = now
+                        alerter?.overBeep()
                     }
                 }
             }

@@ -985,6 +985,12 @@ class MainActivity : Activity() {
             runOnUiThread { previewAlerter().speakAlert("전방 50킬로, 후면 단속 카메라입니다.") }
         }
 
+        /** 과속 경고음 미리 듣기 */
+        @JavascriptInterface
+        fun testOverBeep() {
+            runOnUiThread { previewAlerter().overBeep() }
+        }
+
         @JavascriptInterface
         fun testChime() {
             runOnUiThread { previewAlerter().chime() }
