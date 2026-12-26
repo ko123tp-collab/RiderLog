@@ -43,18 +43,18 @@ class DbBaselineTest {
     @Test
     fun 새로_만든_DB는_버전5_스키마() {
         val d = Db.get(ctx).readableDatabase
-        assertEquals(6, d.version)
+        assertEquals(7, d.version)
         assertEquals(listOf("cam_fixed_dir", "cameras", "events", "points", "shifts", "stores"), TestDb.tables(d))
         assertEquals(eventCols, TestDb.columns(d, "events"))
         assertEquals(listOf("id", "start_ts", "end_ts"), TestDb.columns(d, "shifts"))
         assertEquals(listOf("id", "name", "lat", "lng"), TestDb.columns(d, "stores"))
         assertEquals(listOf("id", "shift_id", "ts", "lat", "lng", "speed", "acc"), TestDb.columns(d, "points"))
         assertEquals(listOf("id", "name", "lat", "lng", "speed", "confirmed"), TestDb.columns(d, "cameras"))
-        assertEquals(30, TestDb.count(d, "cameras"))
-        // 버전 6: 공식 방향 보정 — 시드 30대 중 방향 박힌 9대(써밋옆은 시드에 없음)
+        assertEquals(31, TestDb.count(d, "cameras"))
+        // 버전 7: 고정 목록 31대 모두 방향이 있음
         assertEquals(listOf("cam_id", "dir"), TestDb.columns(d, "cam_fixed_dir"))
-        assertEquals(9, TestDb.count(d, "cam_fixed_dir"))
-        // 공식 좌표로 보정됐는지 (개포주공6단지: 시드 37.4871 → 공식 37.486491) + 확인됨
+        assertEquals(31, TestDb.count(d, "cam_fixed_dir"))
+        // 고정 좌표인지 + 확인됨
         d.rawQuery("SELECT lat, lng, confirmed FROM cameras WHERE name='개포주공6단지 앞'", null).use { c ->
             assertTrue(c.moveToFirst())
             assertEquals(37.486491, c.getDouble(0), 1e-6)
@@ -80,9 +80,9 @@ class DbBaselineTest {
             d.version = 1
         }
         val d = Db.get(ctx).readableDatabase
-        assertEquals(6, d.version)
+        assertEquals(7, d.version)
         assertEquals(eventCols, TestDb.columns(d, "events"))
-        assertEquals(30, TestDb.count(d, "cameras"))
+        assertEquals(31, TestDb.count(d, "cameras"))
         d.rawQuery("SELECT shift_id, ts, type, store_id, amount, note, source, addr, app FROM events", null).use { c ->
             assertTrue(c.moveToFirst())
             assertEquals(1L, c.getLong(0)); assertEquals(1500L, c.getLong(1)); assertEquals("DELIVER", c.getString(2))
@@ -111,9 +111,9 @@ class DbBaselineTest {
             d.version = 3
         }
         val d = Db.get(ctx).readableDatabase
-        assertEquals(6, d.version)
+        assertEquals(7, d.version)
         assertEquals(eventCols, TestDb.columns(d, "events"))
-        assertEquals(1, TestDb.count(d, "cameras")) // 3→6 에서는 카메라를 다시 넣지 않음(이름 다른 가짜카메라는 보정 안 됨)
+        assertEquals(32, TestDb.count(d, "cameras")) // 직접 추가한 가짜카메라 1 + 고정 31
         d.rawQuery("SELECT note, source, addr FROM events", null).use { c ->
             assertTrue(c.moveToFirst())
             assertEquals("가짜가게 · 배민", c.getString(0)); assertEquals("auto", c.getString(1)); assertTrue(c.isNull(2))
